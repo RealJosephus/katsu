@@ -1,6 +1,6 @@
 import { jointPalette, type Quaternion, type TransformNode } from '../assets/transforms'
 import { shapeEvaluator } from './shapes'
-import type { RiggedScene } from './unity'
+import type { GeometryScene } from './geometry'
 import type { Point } from './camera'
 
 const zero: Point = [0, 0, 0]
@@ -39,7 +39,7 @@ export interface PoseFrame {
 }
 
 /** Session-local pose, independent of GPU lifetime. The source remains immutable. */
-export function createPose({ parts }: RiggedScene) {
+export function createPose({ parts }: GeometryScene) {
   const rotations = new Map<bigint, Point>()
   const rows = parts.map(({ mesh, rig }) => {
     const evaluate = shapeEvaluator(mesh.vertexCount, mesh.blendShapes)
@@ -48,6 +48,13 @@ export function createPose({ parts }: RiggedScene) {
     const frame: PoseFrame = { revision: 1, world: rig.world, ...evaluate(weights) }
     return { rig, weights, evaluate, frame, jointsDirty: false, shapesDirty: false }
   })
+  const groups = new Map<bigint, typeof rows>()
+  for (const row of rows) {
+    const id = row.rig.rendererId
+    const group = groups.get(id)
+    if (group) group.push(row)
+    else groups.set(id, [row])
+  }
 
   function getRotation(id: bigint): Point {
     return rotations.get(id) ?? zero
@@ -72,9 +79,11 @@ export function createPose({ parts }: RiggedScene) {
     const previous = getWeight(part, channel)
     if (!Number.isFinite(Math.fround(value))) throw new RangeError('Invalid blend shape weight')
     if (previous === Math.fround(value)) return
-    const row = rows[part]!
-    row.weights[channel] = value
-    row.shapesDirty = true
+    // glTF weights belong to the node, including every primitive it instantiates.
+    for (const row of groups.get(rows[part]!.rig.rendererId)!) {
+      row.weights[channel] = value
+      row.shapesDirty = true
+    }
   }
   function reset() {
     for (const id of rotations.keys()) rotate(id, zero)
@@ -85,6 +94,7 @@ export function createPose({ parts }: RiggedScene) {
   }
   function frames(): readonly PoseFrame[] {
     const matrices = new Map<bigint, Float64Array>()
+    const changed = [...rotations.keys()]
     function rotation(node: TransformNode) {
       const angles = rotations.get(node.id)
       return angles ? relative(node.rotation, angles) : node.rotation
@@ -94,7 +104,7 @@ export function createPose({ parts }: RiggedScene) {
       let world = row.frame.world
       if (row.jointsDirty) {
         const { nodes, bones } = row.rig
-        world = Array.from(rotations.keys()).some((id) => nodes.has(id))
+        world = changed.some((id) => nodes.has(id))
           ? jointPalette(nodes, bones, matrices, rotation)
           : row.rig.world
       }

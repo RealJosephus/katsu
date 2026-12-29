@@ -1,4 +1,5 @@
 import type { BlendShapes } from '../assets/mesh'
+import type { LinearTargets } from './geometry'
 
 type Knot = { weight: number; frame: number | null }
 
@@ -20,8 +21,32 @@ function curve(shapes: BlendShapes, channel: number) {
   return knots
 }
 
-/** Keep the sparse channels until all their local contributions are known. */
-export function shapeEvaluator(vertexCount: number, shapes: BlendShapes) {
+function linearTargets(vertexCount: number, shapes: LinearTargets) {
+  return (weights: Float32Array) => {
+    function sum(key: 'positions' | 'normals') {
+      let output: Float32Array | undefined
+      for (const [index, target] of shapes.channels.entries()) {
+        const values = target[key]
+        const weight = weights[index]
+        if (!weight || !values) continue
+        output ??= new Float32Array(vertexCount * 3)
+        for (let i = 0; i < values.length; i++) output[i] = output[i]! + values[i]! * weight
+      }
+      return output
+    }
+    const delta = sum('positions')
+    const normalDelta = sum('normals')
+    return { ...(delta && { delta }), ...(normalDelta && { normalDelta }) }
+  }
+}
+
+/** Match the native weight domain of each input without converting to percentages. */
+export function shapeEvaluator(vertexCount: number, shapes: BlendShapes | LinearTargets) {
+  if (!('frames' in shapes)) return linearTargets(vertexCount, shapes)
+  return sparseFrames(vertexCount, shapes)
+}
+
+function sparseFrames(vertexCount: number, shapes: BlendShapes) {
   const curves = shapes.channels.map((_, i) => curve(shapes, i))
   return (weights: Float32Array) => {
     if (weights.length > curves.length) throw new Error('Unexpected blend shape weights')
