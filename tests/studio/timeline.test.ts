@@ -8,6 +8,22 @@ import { snapshot } from '../../src/io/patch'
 const xml = Buffer.from(sampleTimeline()).toString()
 const spare = Uint8Array.of(0x92, 0xff, 0x21, 0, 1)
 
+it('distinguishes a global clock, a native root and a dangling guide path', async () => {
+  const track = (index: number) =>
+    '<interpolable owner="Timeline" id="guideObjectPos" objectIndex="' +
+    index +
+    '" guideObjectPath="" />'
+  const bytes = scene(xml.replace('</root>', track(0) + track(9) + '</root>'))
+  const file = await inspectFile(snapshot(new Blob([bytes])), 'Tracks.png')
+  expect(file.trackLinks).toMatchObject([
+    { id: 'track/0', keys: 2, source: 'Scene', target: 'global', bound: true },
+    { id: 'track/1', source: 'Index 0', target: 'Object 10 · root', bound: true },
+    { id: 'track/2', source: 'Index 9', target: 'Missing object at index 9', bound: false },
+  ])
+  const { copy } = await prepareCopy(file.source, [{ field: 'track/0/key/1', value: 0.1234 }])
+  expect((await inspectFile(snapshot(copy), 'Reopen.png')).trackLinks).toEqual(file.trackLinks)
+})
+
 function scene(text = xml, version = 0, fov = 23, tail = spare) {
   const body = Buffer.from(sampleStudio())
   body.writeFloatLE(fov, 513)

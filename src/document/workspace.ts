@@ -15,6 +15,14 @@ export interface Field {
   readonly unit?: 'degrees' | 'weight' | 'flag' | 'scale'
   readonly choices?: readonly string[]
 }
+export interface TrackLink {
+  readonly id: string
+  readonly channel: string
+  readonly source: string
+  readonly keys: number
+  readonly bound: boolean
+  readonly target: string
+}
 export interface Asset {
   readonly source: Snapshot
   readonly name: string
@@ -25,6 +33,7 @@ export interface Asset {
   readonly timeScales?: readonly TimelineTrack[]
   readonly cast?: SceneBindings
   readonly inspection?: { readonly range: Span; readonly bytes: Uint8Array<ArrayBuffer> }
+  readonly trackLinks?: readonly TrackLink[]
 }
 export interface Edit {
   readonly field: string

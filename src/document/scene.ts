@@ -1,4 +1,6 @@
-import { readStudio } from '../formats/studio'
+import { readStudio, type StudioScene } from '../formats/studio'
+import { locatePlugins } from '../formats/studio/plugins'
+import { studioTargets, readConstraintPlugin } from '../timeline/targets'
 import {
   bindingPlugin,
   maxBindingBytes,
@@ -6,7 +8,7 @@ import {
   type SceneBindings,
 } from '../formats/studio/bindings'
 import { locatePlugin, verifyStudio, type StudioEdit } from '../formats/studio/extension'
-import { blobSource, type ByteSource } from '../io/source'
+import { blobSource, type ByteSource, type Span } from '../io/source'
 import type { Snapshot } from '../io/patch'
 import { isTimeScale, type TimelineTrack } from '../timeline'
 import {
@@ -15,7 +17,56 @@ import {
   verifyTimelinePlugin,
   maxTimelinePluginBytes,
 } from '../timeline/plugin'
-import type { Field, Value } from './workspace'
+import type { Field, Value, TrackLink } from './workspace'
+
+async function links(
+  source: ByteSource,
+  scene: StudioScene,
+  tracks: readonly TimelineTrack[],
+  entry: Span | undefined,
+  sections: string[],
+  signal?: AbortSignal,
+) {
+  let constraints: ReturnType<typeof readConstraintPlugin> = []
+  if (entry) {
+    try {
+      if (entry.length > 16 * 1024 * 1024) throw new RangeError('Oversized constraint plugin')
+      constraints = readConstraintPlugin(await source.read(entry.offset, entry.length, signal))
+      sections.push('Constraints ' + constraints.length)
+    } catch (error) {
+      signal?.throwIfAborted()
+      sections.push(
+        'Constraints preserved only · ' + (error instanceof Error ? error.message : String(error)),
+      )
+    }
+  }
+  const lookup = studioTargets({ sceneId: source.token, objects: scene.objects, constraints })
+  return tracks.map((track): TrackLink => {
+    const result = lookup.resolve(track)
+    const { objectIndex, guideObjectPath, parameter } = track.attributes
+    const ref = guideObjectPath ?? parameter
+    const origin = [objectIndex === undefined ? '' : 'Index ' + objectIndex, ref]
+      .filter(Boolean)
+      .join(' · ')
+    return {
+      id: track.id,
+      channel: track.owner + ' / ' + track.channel,
+      keys: track.keys.length,
+      source: origin || 'Scene',
+      bound: result.status === 'bound',
+      target:
+        result.status === 'unbound'
+          ? result.message
+          : [
+              result.target.objectKey === null ? '' : 'Object ' + result.target.objectKey,
+              result.target.kind,
+              result.target.path,
+            ]
+              .filter(Boolean)
+              .join(' · '),
+    }
+  })
+}
 
 export function readTracks(tracks: readonly TimelineTrack[], base = 0) {
   const timeScales = tracks.filter(isTimeScale)
@@ -47,10 +98,26 @@ export async function inspectScene(source: ByteSource, signal?: AbortSignal) {
   const fields: Field[] = [...scene.fields]
   const timeScales: TimelineTrack[] = []
   let cast: SceneBindings | undefined
+  let trackLinks: TrackLink[] = []
   if (scene.extension) {
+    let plugins: Map<string, Span>
+    try {
+      plugins = await locatePlugins(
+        source,
+        scene,
+        ['timeline', 'nodesConstraints', bindingPlugin],
+        signal,
+      )
+    } catch (error) {
+      signal?.throwIfAborted()
+      sections.push(
+        'KKEx preserved only · ' + (error instanceof Error ? error.message : String(error)),
+      )
+      plugins = new Map()
+    }
     // Unknown plugin versions can still be preserved around independent camera edits.
     try {
-      const entry = await locatePlugin(source, scene, 'timeline', signal)
+      const entry = plugins.get('timeline')
       if (entry) {
         if (entry.length > maxTimelinePluginBytes) throw new RangeError('Oversized Timeline plugin')
         const raw = await source.read(entry.offset, entry.length, signal)
@@ -59,6 +126,14 @@ export async function inspectScene(source: ByteSource, signal?: AbortSignal) {
         for (const field of result.fields) fields.push(field)
         sections.push(...result.sections)
         for (const track of result.timeScales) timeScales.push(track)
+        trackLinks = await links(
+          source,
+          scene,
+          timeline.tracks,
+          plugins.get('nodesConstraints'),
+          sections,
+          signal,
+        )
       }
     } catch (error) {
       signal?.throwIfAborted()
@@ -67,7 +142,7 @@ export async function inspectScene(source: ByteSource, signal?: AbortSignal) {
       )
     }
     try {
-      const entry = await locatePlugin(source, scene, bindingPlugin, signal)
+      const entry = plugins.get(bindingPlugin)
       if (entry) {
         if (entry.length > maxBindingBytes) throw new RangeError('Oversized binding record')
         cast = readBindings(
@@ -110,6 +185,7 @@ export async function inspectScene(source: ByteSource, signal?: AbortSignal) {
     fields,
     sections,
     timeScales,
+    trackLinks,
     ...(cast && { cast }),
   }
 }

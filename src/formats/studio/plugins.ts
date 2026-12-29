@@ -43,6 +43,7 @@ export async function pluginIndex(
   scene: StudioScene,
   name: string | null,
   signal?: AbortSignal,
+  visit?: (id: string, entry: PluginEntry) => void,
 ): Promise<PluginIndex> {
   signal?.throwIfAborted()
   assertOrigin(source, scene.roots)
@@ -99,10 +100,26 @@ export async function pluginIndex(
     names.add(id)
     const value = r.offset
     await skip(0)
+    if (visit) visit(id, { start, value, end: r.offset })
     if (id === name) match = { start, value, end: r.offset }
   }
   if (r.remaining) r.fail('Trailing bytes after KKEx plugin map')
   return { count, width: body - offset, body, ...(match && { match }) }
+}
+
+/** Collect selected plugin spans in one traversal. Publish only after validating the entire map. */
+export async function locatePlugins(
+  source: ByteSource,
+  scene: StudioScene,
+  names: readonly string[],
+  signal?: AbortSignal,
+) {
+  const wanted = new Set(names)
+  const result = new Map<string, ReturnType<typeof span>>()
+  await pluginIndex(source, scene, null, signal, (id, range) => {
+    if (wanted.has(id)) result.set(id, span(source, range.value, range.end - range.value))
+  })
+  return result
 }
 
 export function checkedPlugin(value: Uint8Array, offset = 0) {
