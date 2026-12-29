@@ -1,20 +1,22 @@
 import { span, type Origin } from '../io/source'
 
 // Different registries may contain the same name or slot.
-export type AssetKind =
-  | 'manifest'
-  | 'base'
-  | 'sideloader'
-  | 'shader'
-  | 'character'
-  | 'outfit'
-  | 'pose'
-  | 'scene'
-  | 'model'
-  | 'stage'
-  | 'prop'
-  | 'texture'
-  | 'motion'
+const kinds = [
+  'manifest',
+  'base',
+  'sideloader',
+  'shader',
+  'character',
+  'outfit',
+  'pose',
+  'scene',
+  'model',
+  'stage',
+  'prop',
+  'texture',
+  'motion',
+] as const
+export type AssetKind = (typeof kinds)[number]
 
 export interface AssetRef {
   readonly kind: AssetKind
@@ -85,7 +87,14 @@ function isIndex(value: number) {
   return Number.isSafeInteger(value) && value >= 0
 }
 
-function checkIdentity(value: Pick<AssetRef, 'token' | 'version' | 'digest'>) {
+function checkIdentity(
+  value: Pick<AssetRef, 'token' | 'version' | 'digest' | 'guid' | 'manifestVersion'>,
+) {
+  // Metadata may arrive from JSON or persistent storage. Validate selector
+  // types before replacing the old registration or publishing an IDB batch.
+  const fields = [value.token, value.version, value.digest, value.guid, value.manifestVersion]
+  if (fields.some((v) => v !== undefined && typeof v !== 'string'))
+    throw new Error('Invalid asset identity field')
   if (value.digest !== undefined && !/^[\da-f]{64}$/.test(value.digest))
     throw new Error('Invalid asset SHA-256')
   if (value.token?.trim() === '' || value.version?.trim() === '')
@@ -93,6 +102,7 @@ function checkIdentity(value: Pick<AssetRef, 'token' | 'version' | 'digest'>) {
 }
 
 export function copyRef(ref: AssetRef) {
+  if (!kinds.includes(ref.kind)) throw new Error('Unknown asset kind')
   checkIdentity(ref)
   if (ref.path !== undefined) logicalPath(ref.path)
   if (ref.name?.trim() === '') throw new Error('Empty asset name')
@@ -119,6 +129,12 @@ export function snapshot(source: AssetPackage): AssetPackage {
     throw new Error('Invalid asset source')
   if (source.modified !== undefined && !Number.isSafeInteger(source.modified))
     throw new Error('Invalid modification time')
+  if (
+    source.gameLabels !== undefined &&
+    (!Array.isArray(source.gameLabels) ||
+      source.gameLabels.some((label) => typeof label !== 'string'))
+  )
+    throw new Error('Invalid asset game labels')
   if (source.directoryOffset !== undefined) span(source, source.directoryOffset, 0)
   const entries = source.entries.map((entry) => {
     copyRef(entry)
@@ -130,7 +146,15 @@ export function snapshot(source: AssetPackage): AssetPackage {
     if (entry.range) span(source, entry.range.offset, entry.range.length)
     const addresses = new Set<string>()
     const targets = entry.targets?.map((target) => {
-      if (!target.id || !target.channel || (target.kind !== 'root' && !target.path)) {
+      if (
+        typeof target.id !== 'string' ||
+        !target.id ||
+        typeof target.channel !== 'string' ||
+        !target.channel ||
+        typeof target.path !== 'string' ||
+        !['root', 'work', 'gaze', 'bone'].includes(target.kind) ||
+        (target.kind !== 'root' && !target.path)
+      ) {
         throw new Error('Incomplete control target')
       }
       const key = JSON.stringify([target.kind, target.id, target.channel])

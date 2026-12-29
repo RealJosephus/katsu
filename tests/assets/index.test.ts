@@ -180,6 +180,24 @@ describe('package and entry identity', () => {
     expect(index.revision).toBe(1)
     expect(index.resolve(use('valid')).status).toBe('resolved')
   })
+
+  it('rejects invalid serialized selector types before replacing a live registration', () => {
+    const index = new AssetIndex()
+    const source = { ...pack('valid', [part]), guid: ref.guid }
+    index.upsert(source)
+    for (const invalid of [
+      { guid: 42 },
+      { manifestVersion: 7 },
+      { gameLabels: [null] },
+      { entries: [{ ...part, kind: 'unknown' }] },
+    ]) {
+      const imported: AssetPackage = JSON.parse(JSON.stringify({ ...source, ...invalid }))
+      expect(() => index.upsert(imported)).toThrow()
+      expect(index.revision).toBe(1)
+      expect(index.get(source.token)).toEqual(source)
+      expect(index.resolve(ref).status).toBe('resolved')
+    }
+  })
 })
 
 describe('dependency changes', () => {
