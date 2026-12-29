@@ -99,19 +99,49 @@ export async function readMotion(source: ByteSource, signal?: AbortSignal) {
   return { version: 'VMD 0002', fields, sections, tail: span(source, pos, source.size - pos) }
 }
 
+/** Keep the source order intact, including when a file contains unsorted camera keys. */
+export function cameraSampler(keys: readonly CameraField[]) {
+  const sorted = keys.toSorted((a, b) => a.frame - b.frame)
+  let duplicate: number | undefined
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i]!.frame === sorted[i - 1]!.frame) {
+      duplicate = sorted[i]!.frame
+      break
+    }
+  }
+  return {
+    start: sorted[0]?.frame ?? 0,
+    end: sorted.at(-1)?.frame ?? 0,
+    sample(frame: number, edits: ReadonlyMap<string, number>) {
+      if (duplicate !== undefined) throw new Error('Ambiguous camera keys at frame ' + duplicate)
+      let lo = 0,
+        hi = sorted.length
+      while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2)
+        if (sorted[mid]!.frame <= frame) lo = mid + 1
+        else hi = mid
+      }
+      return interpolate(sorted[lo - 1], sorted[lo], frame, edits)
+    },
+  }
+}
+
 /** Sample the incoming FOV curve at a source frame, including fractional frames. */
 export function sampleFov(
   keys: readonly CameraField[],
   frame: number,
   edits: ReadonlyMap<string, number>,
 ) {
+  return cameraSampler(keys).sample(frame, edits)
+}
+
+function interpolate(
+  left: CameraField | undefined,
+  right: CameraField | undefined,
+  frame: number,
+  edits: ReadonlyMap<string, number>,
+) {
   if (!Number.isFinite(frame)) throw new RangeError('Expected a finite frame')
-  let left: CameraField | undefined
-  let right: CameraField | undefined
-  for (const key of keys) {
-    if (key.frame <= frame && (!left || key.frame > left.frame)) left = key
-    if (key.frame > frame && (!right || key.frame < right.frame)) right = key
-  }
   if (!left && !right) throw new Error('No camera track')
   const value = (key: CameraField) => edits.get(key.id) ?? key.value
   if (!left) return value(right!)

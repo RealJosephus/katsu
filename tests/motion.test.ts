@@ -26,6 +26,9 @@ it('indexes each segment and samples the original and edited camera track', asyn
   const reversed = [{ ...fields[1]!, curve: [0, 127, 0, 0] as const }, fields[0]!]
   expect(sampleFov(reversed, 15, edits)).toBeCloseTo(31.5)
   expect(sampleFov(reversed, 30, edits)).toBe(42)
+  expect(sampleFov(reversed, -0.5, edits)).toBe(30)
+  expect(sampleFov(reversed, 32, edits)).toBe(42)
+  expect(() => sampleFov([...fields, fields[0]!], 0, edits)).toThrow('Ambiguous')
 })
 
 it('locates camera records after large bone tracks and keeps display keys and opaque tails', async () => {
