@@ -8,6 +8,7 @@ import { readZipDirectory } from '../assets/zip'
 import { copyZipEntry, readZipEntry, storedZipRange } from '../assets/zipContent'
 import { unityFile, type UnityDirectory } from '../assets/unity'
 import { readSerializedFile } from '../assets/serialized'
+import { readObjectLinks } from '../assets/objectLinks'
 import { blockDecoder } from '../assets/decoder'
 
 export interface BundleInput {
@@ -21,6 +22,7 @@ export type Request =
   | { kind: 'digest'; file: Blob }
   | { kind: 'open'; source: Snapshot; name: string }
   | ({ kind: 'objects' } & BundleInput)
+  | ({ kind: 'links'; pathId: bigint; offset: number; length: number } & BundleInput)
   | ({ kind: 'logical'; range: Span } & BundleInput)
   | {
       kind: 'member'
@@ -41,6 +43,7 @@ export async function execute(request: Request) {
   }
   const { source } = request
   switch (request.kind) {
+    case 'links':
     case 'objects':
     case 'logical': {
       const input = await inspectionReader(source, request.inspection)
@@ -51,6 +54,19 @@ export async function execute(request: Request) {
         return { kind: request.kind, bytes }
       }
       const data = await readSerializedFile(file)
+      if (request.kind === 'links') {
+        const record = data.objects.get(request.pathId)
+        if (
+          !record ||
+          record.range.offset !== request.offset ||
+          record.range.length !== request.length
+        )
+          throw new Error('The object directory changed. Reopen this bundle.')
+        const tree = data.types[record.typeIndex]!.nodes
+        if (!tree) throw new Error('This type has no embedded layout.')
+        const links = await readObjectLinks(file, data, request.pathId)
+        return { kind: request.kind, links, tree }
+      }
       const objects = Array.from(
         data.objects.values(),
         ({ pathId, classId, typeIndex, range }) => ({
