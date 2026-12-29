@@ -11,6 +11,9 @@ import { readSerializedFile } from '../assets/serialized'
 import { readObjectLinks } from '../assets/objectLinks'
 import { decodeUnityBlock } from '../assets/decoder'
 import { readRiggedScene } from '../scene/unity'
+import { readVrmScene } from '../scene/vrm'
+
+export type AvatarInput = { source: Snapshot; inspection: Asset['inspection'] }
 
 export interface BundleInput {
   source: Snapshot
@@ -24,6 +27,7 @@ export type Request =
   | { kind: 'open'; source: Snapshot; name: string }
   | ({ kind: 'objects' } & BundleInput)
   | ({ kind: 'geometry' } & BundleInput)
+  | ({ kind: 'avatarGeometry' } & AvatarInput)
   | ({ kind: 'links'; pathId: bigint; offset: number; length: number } & BundleInput)
   | ({ kind: 'logical'; range: Span } & BundleInput)
   | {
@@ -45,6 +49,11 @@ export async function execute(request: Request) {
   }
   const { source } = request
   switch (request.kind) {
+    case 'avatarGeometry': {
+      const input = await inspectionReader(source, request.inspection)
+      const scene = readVrmScene(await input.read(0, input.size))
+      return { kind: request.kind, scene }
+    }
     case 'links':
     case 'objects':
     case 'geometry':

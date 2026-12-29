@@ -12,6 +12,8 @@ export interface Orbit {
   readonly depth: number
   readonly yaw: number
   readonly pitch: number
+  /** Source-facing direction for right-handed avatars. Left-handed sources use +Z view depth. */
+  readonly rightHandedFront?: '+Z' | '-Z'
 }
 
 export interface View {
@@ -25,7 +27,10 @@ export interface View {
   readonly matrix: Float32Array<ArrayBuffer>
 }
 
-export function fit(bounds: readonly Bounds[]): Orbit {
+export function fit(
+  bounds: readonly Bounds[],
+  rightHandedFront?: Orbit['rightHandedFront'],
+): Orbit {
   if (!bounds.length) throw new RangeError('Nothing visible to frame')
   function interval(i: 0 | 1 | 2) {
     let low = Infinity
@@ -49,6 +54,7 @@ export function fit(bounds: readonly Bounds[]): Orbit {
     depth: size * 4,
     yaw: 0,
     pitch: 0,
+    ...(rightHandedFront && { rightHandedFront }),
   }
 }
 
@@ -56,7 +62,7 @@ function dot(a: Point, b: Point) {
   return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-/** Keep source axes through skinning. The front view looks along positive Z. */
+/** Apply source handedness and facing in the camera only, including the inverse pick ray. */
 export function project(camera: Orbit, width: number, height: number): View {
   if (
     ![width, height].every((n) => Number.isSafeInteger(n) && n > 0) ||
@@ -68,9 +74,11 @@ export function project(camera: Orbit, width: number, height: number): View {
     cy = Math.cos(camera.yaw)
   const sp = Math.sin(camera.pitch),
     cp = Math.cos(camera.pitch)
-  const right: Point = [cy, 0, -sy]
-  const up: Point = [-sp * sy, cp, -sp * cy]
-  const forward: Point = [cp * sy, sp, cp * cy]
+  const horizontal = camera.rightHandedFront === '-Z' ? -1 : 1
+  const depth = camera.rightHandedFront === '+Z' ? -1 : 1
+  const right: Point = [horizontal * cy, 0, -depth * sy]
+  const up: Point = [-horizontal * sp * sy, cp, -depth * sp * cy]
+  const forward: Point = [horizontal * cp * sy, sp, depth * cp * cy]
   const unitsPerPixel = (camera.extent * 2) / Math.min(width, height)
   const x = 2 / (width * unitsPerPixel),
     y = 2 / (height * unitsPerPixel),

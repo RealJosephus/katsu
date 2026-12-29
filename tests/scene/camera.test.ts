@@ -8,6 +8,26 @@ const camera = fit([
 const point: Point = [1.32, 2.4, -0.75]
 
 describe('source-space orthographic view', () => {
+  it.each(['+Z', '-Z'] as const)(
+    'faces a right-handed %s avatar without mirroring its pose',
+    (front) => {
+      const source = fit([{ min: [-1, -1, -1], max: [1, 1, 1] }], front)
+      const view = project(source, 300, 300)
+      const sign = front === '+Z' ? 1 : -1
+      expect(view.right[0]).toBe(sign)
+      expect(view.forward[2]).toBe(-sign)
+      expect(unproject(view, 200, 100, 0.25)[2]).toBe(sign * 2)
+      const rotated = project(orbit(source, -0.5, 0.3), 400, 300)
+      const m = rotated.matrix
+      const p = unproject(rotated, 120, 105, 0.125)
+      for (const [i, value] of [-0.4, 0.3, 0.125].entries()) {
+        expect(m[i]! * p[0] + m[i + 4]! * p[1] + m[i + 8]! * p[2] + m[i + 12]!).toBeCloseTo(
+          value,
+          6,
+        )
+      }
+    },
+  )
   it('unions the measured bounds and keeps the shorter screen side in frame', () => {
     expect(camera.target).toEqual([0, 3, 0])
     for (const [w, h] of [
