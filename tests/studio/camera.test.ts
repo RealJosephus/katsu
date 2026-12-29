@@ -227,6 +227,36 @@ describe('Studio cameras', () => {
     }
   })
 
+  it('distinguishes character attachment groups from hidden control keys', async () => {
+    const { data, at } = embedded()
+    const records = at + 5380
+    const camera = sampleStudio().subarray(
+      tree + 4 + 4 + 45 + 8 + 4,
+      tree + 4 + 4 + 45 + 8 + 4 + 59,
+    )
+    const controls = Buffer.alloc(2 * 48 + 12)
+    for (const pos of [0, 48]) {
+      controls.writeInt32LE(1, pos)
+      controls.writeInt32LE(2000, pos + 4) // Dictionary index, outside the dicKey namespace
+      controls.writeInt32LE(500 + pos, pos + 8)
+    }
+    controls.writeInt32LE(1, 96)
+    controls.writeInt32LE(1234, 100)
+    controls.writeInt32LE(1, 104)
+    const file = Buffer.concat([
+      data.subarray(0, records),
+      controls,
+      camera,
+      data.subarray(records + 12),
+    ])
+    const scene = await readStudio(memorySource(file))
+    expect(scene.nextKey).toBe(549)
+    expect(scene.objects[1]).toMatchObject({ key: 11, parent: 0, attachment: 1234, kind: 5 })
+    const mouth = scene.fields.find((field) => field.id === 'character/0/mouth')!
+    file.writeInt32LE(987, mouth.offset + 5)
+    expect((await readStudio(memorySource(file))).nextKey).toBe(988)
+  })
+
   it('saves expressions after a camera edit, preserving the other actor and both sidecars', async () => {
     const { file } = twoActors()
     const source = snapshot(new Blob([file]))

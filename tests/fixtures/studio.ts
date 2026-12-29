@@ -1,7 +1,12 @@
 import { samplePreview } from './kk'
+import { rootFolder, type StudioFolder } from '../../src/formats/studio/folder'
 
 // A scene with a folder, a camera object, an independent working view and ten saved views.
 export function sampleStudio(): Uint8Array<ArrayBuffer> {
+  return sampleStudioWithFolders([])
+}
+
+export function sampleStudioWithFolders(folders: readonly StudioFolder[]): Uint8Array<ArrayBuffer> {
   const out = [...samplePreview()]
   const bytes = new Uint8Array(4)
   const view = new DataView(bytes.buffer)
@@ -35,11 +40,17 @@ export function sampleStudio(): Uint8Array<ArrayBuffer> {
     string(name)
   }
   string('1.0.4.2')
-  integers(1, 10)
+  integers(1 + folders.length, 10)
   node(3, 10, 'Cameras')
   integers(1)
   node(5, 11, 'Close-up')
   out.push(0)
+  const keys = new Set([10, 11])
+  for (const folder of folders) {
+    if (keys.has(folder.key)) throw new Error('Duplicate Studio object key')
+    keys.add(folder.key)
+    for (const byte of rootFolder(folder)) out.push(byte)
+  }
 
   integers(-1)
   transform()

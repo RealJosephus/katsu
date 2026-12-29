@@ -1,4 +1,4 @@
-import { byteLength, type ByteSource } from '../../io/source'
+import { byteLength, span, type ByteSource } from '../../io/source'
 
 const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 const windowSize = 16384
@@ -11,6 +11,7 @@ export class SceneReader {
   private page = new Uint8Array()
   private base = 0
   private cursor: number
+  private highestKey = -1
 
   constructor(source: ByteSource, start: number, signal?: AbortSignal) {
     this.source = source
@@ -23,6 +24,9 @@ export class SceneReader {
   }
   get remaining() {
     return this.source.size - this.cursor
+  }
+  get nextKey() {
+    return this.highestKey + 1
   }
 
   fail(detail: string): never {
@@ -49,10 +53,26 @@ export class SceneReader {
     return new DataView(this.page.buffer, this.page.byteOffset + this.cursor - this.base, size)
   }
 
+  async take(size: number) {
+    const data = await this.peek(size)
+    this.skip(size)
+    return data
+  }
+
   async int() {
-    const n = (await this.peek(4)).getInt32(0, true)
-    this.skip(4)
-    return n
+    return (await this.take(4)).getInt32(0, true)
+  }
+
+  // Hidden control targets share the key space with visible scene objects.
+  async key() {
+    const value = await this.int()
+    this.highestKey = Math.max(this.highestKey, value)
+    return value
+  }
+
+  async target() {
+    await this.key()
+    this.skip(36)
   }
 
   async float() {
@@ -68,6 +88,7 @@ export class SceneReader {
       if (bytes.getUint8(i) > 1) this.fail('Invalid flag')
       this.skip(1)
     }
+    return bytes.getUint8(0) === 1
   }
 
   async count(minimumBytes: number) {
@@ -120,6 +141,8 @@ export class SceneReader {
     if ((await this.int()) !== version) this.fail('Unsupported KKEx version')
     const size = await this.int()
     if (size <= 0) this.fail('Invalid KKEx size')
+    const payload = span(this.source, this.cursor, size)
     this.skip(size)
+    return payload
   }
 }

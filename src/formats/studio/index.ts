@@ -13,6 +13,23 @@ interface StudioField {
   readonly unit: 'degrees' | 'weight' | 'flag'
 }
 
+export type StudioVector = readonly [number, number, number]
+
+export interface StudioObject {
+  readonly key: number
+  readonly kind: number
+  readonly parent: number | null
+  readonly attachment: number | null
+  readonly name: string | null
+  readonly position: StudioVector
+  readonly rotation: StudioVector
+  readonly scale: StudioVector
+  readonly visible: boolean
+  readonly treeState: number
+  /** Type tag through the end of this subtree, excluding the root's dictionary key. */
+  readonly range: Span
+}
+
 export interface StudioScene {
   readonly version: string
   readonly rootCount: number
@@ -20,6 +37,13 @@ export interface StudioScene {
   readonly characterCount: number
   readonly sidecars: readonly Span[]
   readonly fields: readonly StudioField[]
+  /** Preorder traversal with the native child order preserved. */
+  readonly objects: readonly StudioObject[]
+  readonly nextKey: number
+  /** Complete root entries, starting immediately after the root count. */
+  readonly roots: Span
+  /** The scene KKEx v3 payload, excluding the 13-byte header. */
+  readonly extension: Span | null
 }
 
 const transformBytes = 9 * 4
@@ -47,7 +71,7 @@ async function item(r: SceneReader, version: string) {
   await r.flags()
   for (let n = await r.count(1 + targetBytes); n > 0; n--) {
     await r.string()
-    r.skip(targetBytes)
+    await r.target()
   }
   if (version !== '1.0.0') await r.flags() // Dynamic bone
   r.skip(4)
@@ -105,7 +129,7 @@ async function pose(r: SceneReader, key: number, fields: StudioField[]) {
     unit: 'weight',
   })
   await r.flags()
-  r.skip(targetBytes) // Look-at target
+  await r.target() // Look-at target
   await r.flags(6 + 8 + 8) // IK, FK, expression switches
   r.skip(8)
   await r.flags(2)
@@ -127,19 +151,42 @@ async function objects(r: SceneReader, version: string) {
   const keys = new Set<number>()
   const sidecars: Span[] = []
   const characters: StudioField[][] = []
+  const objects: StudioObject[] = []
 
-  async function children(depth: number) {
-    for (let n = await r.count(49); n > 0; n--) await object(depth + 1)
+  async function children(depth: number, parent: number, attachment: number | null = null) {
+    for (let n = await r.count(49); n > 0; n--) await object(depth + 1, parent, attachment)
   }
 
-  async function object(depth: number, root?: number): Promise<void> {
+  async function vector(): Promise<StudioVector> {
+    return [await r.float(), await r.float(), await r.float()]
+  }
+
+  async function object(
+    depth: number,
+    parent: number | null,
+    attachment: number | null,
+    root?: number,
+  ): Promise<void> {
     if (depth > 128 || keys.size >= 100000) r.fail('Object tree exceeds traversal limits')
+    const start = r.offset
     const kind = await r.int()
-    const key = await r.int()
+    const key = await r.key()
     if (keys.has(key) || (root !== undefined && key !== root)) r.fail('Invalid object key ' + key)
     keys.add(key)
-    r.skip(transformBytes + 4)
-    await r.flags()
+    const node = {
+      kind,
+      key,
+      parent,
+      attachment,
+      position: await vector(),
+      rotation: await vector(),
+      scale: await vector(),
+      treeState: await r.int(),
+      visible: await r.flags(),
+      name: kind === 3 || kind === 4 || kind === 5 ? await r.string() : null,
+      range: span(r.source, start, 0),
+    }
+    objects.push(node)
     switch (kind) {
       case 0: {
         r.skip(4)
@@ -157,34 +204,41 @@ async function objects(r: SceneReader, version: string) {
           await r.extension(2)
           sidecars.push(span(r.source, at, r.offset - at))
         }
-        await r.records(boneRecord)
-        await r.records(boneRecord)
-        for (let n = await r.count(8); n > 0; n--) {
-          r.skip(4)
-          await children(depth)
+        for (let group = 0; group < 2; group++) {
+          for (let n = await r.count(boneRecord); n > 0; n--) {
+            r.skip(4) // Bone or IK dictionary index
+            await r.target()
+          }
         }
+        for (let n = await r.count(8); n > 0; n--) await children(depth, key, await r.int())
         await pose(r, key, fields)
         break
       }
       case 1:
         await item(r, version)
-        await children(depth)
+        await children(depth, key)
         break
       case 2: // Light
         r.skip(4 + 16 + 12)
         await r.flags(3)
         break
       case 3: // Folder
-        await r.string()
-        await children(depth)
+        await children(depth, key)
         break
       case 4: {
         // Route
-        await r.string()
-        await children(depth)
+        await children(depth, key)
         const point = targetBytes + 8
         const options = version === '1.0.4.2' ? 4 + targetBytes + 2 : version === '1.0.3' ? 1 : 0
-        await r.records(point + options)
+        for (let n = await r.count(point + options); n > 0; n--) {
+          await r.target()
+          r.skip(8)
+          if (version === '1.0.4.2') {
+            r.skip(4)
+            await r.target()
+            await r.flags(2)
+          } else r.skip(options)
+        }
         if (version !== '1.0.0') await r.flags(3)
         if (version === '1.0.4.2') {
           r.skip(4)
@@ -193,7 +247,6 @@ async function objects(r: SceneReader, version: string) {
         break
       }
       case 5: // Camera object, independent of the working camera and slots
-        await r.string()
         await r.flags()
         break
       case 7: // Text
@@ -206,16 +259,21 @@ async function objects(r: SceneReader, version: string) {
       default:
         r.fail('Unsupported object type ' + kind)
     }
+    node.range = span(r.source, start, r.offset - start)
   }
 
   const rootCount = await r.count(53)
-  for (let i = 0; i < rootCount; i++) await object(0, await r.int())
+  const start = r.offset
+  for (let i = 0; i < rootCount; i++) await object(0, null, null, await r.int())
   return {
     rootCount,
     objectCount: keys.size,
     characterCount: characters.length,
     sidecars,
     characters,
+    objects,
+    roots: span(r.source, start, r.offset - start),
+    nextKey: r.nextKey,
   }
 }
 
@@ -262,8 +320,9 @@ async function finish(r: SceneReader) {
   await r.string() // Background
   await r.string() // Frame
   if ((await r.string(32)) !== '\u3010KStudio\u3011') r.fail('Missing scene terminator')
-  if (r.remaining) await r.extension(3)
+  const extension = r.remaining ? await r.extension(3) : null
   if (r.remaining) r.fail('Unexpected trailing data')
+  return extension
 }
 
 export async function readStudio(source: ByteSource, signal?: AbortSignal): Promise<StudioScene> {
@@ -286,7 +345,7 @@ export async function readStudio(source: ByteSource, signal?: AbortSignal): Prom
       unit: 'degrees',
     })
   }
-  await finish(r)
+  const extension = await finish(r)
   signal?.throwIfAborted()
-  return { version, ...summary, fields: fields.concat(characters.flat()) }
+  return { version, ...summary, extension, fields: fields.concat(characters.flat()) }
 }
