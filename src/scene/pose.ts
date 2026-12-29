@@ -40,6 +40,7 @@ export interface PoseFrame {
 
 /** Session-local pose, independent of GPU lifetime. The source remains immutable. */
 export function createPose({ parts }: GeometryScene) {
+  let revision = 0
   const rotations = new Map<bigint, Point>()
   const rows = parts.map(({ mesh, rig }) => {
     const evaluate = shapeEvaluator(mesh.vertexCount, mesh.blendShapes)
@@ -66,6 +67,7 @@ export function createPose({ parts }: GeometryScene) {
     if (!affected.length) throw new RangeError('Unknown Transform ' + id)
     const previous = getRotation(id)
     if (angles.every((angle, i) => angle === previous[i])) return
+    revision++
     if (angles.every((v) => v === 0)) rotations.delete(id)
     else rotations.set(id, [...angles])
     for (const row of affected) row.jointsDirty = true
@@ -79,6 +81,7 @@ export function createPose({ parts }: GeometryScene) {
     const previous = getWeight(part, channel)
     if (!Number.isFinite(Math.fround(value))) throw new RangeError('Invalid blend shape weight')
     if (previous === Math.fround(value)) return
+    revision++
     // glTF weights belong to the node, including every primitive it instantiates.
     for (const row of groups.get(rows[part]!.rig.rendererId)!) {
       row.weights[channel] = value
@@ -114,7 +117,17 @@ export function createPose({ parts }: GeometryScene) {
       return row.frame
     })
   }
-  return { frames, rotate, weight, getRotation, getWeight, reset }
+  return {
+    frames,
+    rotate,
+    weight,
+    getRotation,
+    getWeight,
+    reset,
+    get revision() {
+      return revision
+    },
+  }
 }
 
 export type ScenePose = ReturnType<typeof createPose>
