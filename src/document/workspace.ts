@@ -1,0 +1,223 @@
+import type { Snapshot } from '../io/patch'
+import { History } from './history'
+
+export type Format = 'vmd' | 'card' | 'vrma' | 'outfit'
+export type Value = number | string
+export interface Field {
+  readonly id: string
+  readonly label: string
+  readonly value: Value
+  readonly offset: number
+}
+export interface Asset {
+  readonly source: Snapshot
+  readonly name: string
+  readonly format: Format
+  readonly version: string
+  readonly fields: readonly Field[]
+  readonly sections: readonly string[]
+}
+export interface Edit {
+  readonly field: string
+  readonly value: Value
+}
+export interface Instance {
+  readonly id: string
+  readonly name: string
+  readonly asset: Asset
+  /** Ordered by last write, including explicit writes back to the original value. */
+  readonly writes: readonly Edit[]
+}
+
+export function checkedValue(format: Format, value: Value): Value {
+  if (format === 'outfit') {
+    if (typeof value !== 'string') throw new Error('Expected an outfit name')
+    return value
+  }
+  if (typeof value !== 'number' || !Number.isFinite(value))
+    throw new Error('Enter a finite number.')
+  if (format === 'vmd') {
+    if (!Number.isInteger(value) || value < 0 || value > 0xffffffff)
+      throw new RangeError('The VMD angle must be an unsigned 32-bit integer.')
+    return value
+  }
+  if (format === 'vrma' && (value < 0 || value > 1))
+    throw new RangeError('Enter an expression weight from 0 to 1.')
+  const stored = Math.fround(value)
+  if (!Number.isFinite(stored)) throw new RangeError('Value exceeds float32 range.')
+  return stored
+}
+
+export function currentValue(item: Instance, field: Field) {
+  return item.writes.find((write) => write.field === field.id)?.value ?? field.value
+}
+
+export function changes(item: Instance) {
+  const values = new Map(item.writes.map((write) => [write.field, write.value]))
+  return item.asset.fields
+    .filter((field) => values.has(field.id) && !Object.is(values.get(field.id), field.value))
+    .map((field) => ({ field: field.id, value: values.get(field.id)! }))
+}
+
+interface State {
+  readonly items: readonly Instance[]
+  readonly focus: string | null
+}
+interface Intent {
+  readonly scene: number
+  readonly revision: number
+  readonly selected: string | null
+  readonly sequence: number
+}
+interface Gesture {
+  readonly intent: Intent
+  readonly field: Field
+  readonly value: Value
+}
+
+export class Workspace {
+  #history = new History<State>({ items: [], focus: null })
+  #scene = 0
+  #sequence = 0
+  #selection: string | null = null
+  #gesture: Gesture | undefined
+  get items() {
+    return this.#history.current.items
+  }
+  get selected() {
+    return this.items.find((item) => item.id === this.#selection)
+  }
+  get preview() {
+    return this.#gesture
+  }
+  get canUndo() {
+    return this.#history.canUndo
+  }
+  get canRedo() {
+    return this.#history.canRedo
+  }
+  get revision() {
+    return this.#history.revision
+  }
+
+  capture(): Intent {
+    return {
+      scene: this.#scene,
+      revision: this.revision,
+      selected: this.#selection,
+      sequence: this.#sequence,
+    }
+  }
+
+  accepts(intent: Intent) {
+    return (
+      intent.scene === this.#scene &&
+      intent.revision === this.revision &&
+      intent.selected === this.#selection &&
+      intent.sequence === this.#sequence
+    )
+  }
+
+  private assertCurrent(intent: Intent) {
+    if (!this.accepts(intent))
+      throw new Error('The active document changed. Retry with the intended selection.')
+  }
+  private commit(items: readonly Instance[], focus: string) {
+    this.cancel()
+    this.#history.commit({ items, focus })
+    this.#selection = focus
+  }
+  private update(next: Instance) {
+    this.commit(
+      this.items.map((item) => (item.id === next.id ? next : item)),
+      next.id,
+    )
+  }
+  add(assets: readonly Asset[], intent = this.capture()) {
+    this.assertCurrent(intent)
+    const instances = assets.map((asset) => ({
+      id: crypto.randomUUID(),
+      asset,
+      name: asset.name,
+      writes: [],
+    }))
+    if (instances.length) this.commit([...this.items, ...instances], instances[0]!.id)
+  }
+  duplicate() {
+    const item = this.selected
+    if (!item) throw new Error('Select an instance to duplicate.')
+    const copy = { ...item, id: crypto.randomUUID() }
+    this.commit([...this.items, copy], copy.id)
+  }
+  select(id: string) {
+    if (!this.items.some((item) => item.id === id)) throw new Error('Unknown instance')
+    if (id === this.#selection) return
+    this.cancel()
+    this.#sequence++
+    this.#selection = id
+  }
+  rename(name: string) {
+    const item = this.selected
+    if (!item || !name.trim()) throw new Error('Enter an instance name.')
+    if (item.name !== name.trim()) this.update({ ...item, name: name.trim() })
+  }
+  replace(asset: Asset, intent: Intent) {
+    this.assertCurrent(intent)
+    const item = this.selected
+    if (!item || item.asset.format !== asset.format)
+      throw new Error('Choose a source of the same format.')
+    this.update({ ...item, asset, writes: [] })
+  }
+
+  begin(id: string) {
+    const item = this.selected
+    const field = item?.asset.fields.find((field) => field.id === id)
+    if (!item || !field) throw new Error('Select a field to edit.')
+    this.#sequence++
+    this.#gesture = { intent: this.capture(), field, value: currentValue(item, field) }
+  }
+  move(value: Value) {
+    const gesture = this.#gesture
+    if (!gesture) throw new Error('No active edit')
+    this.assertCurrent(gesture.intent)
+    this.#gesture = { ...gesture, value: checkedValue(this.selected!.asset.format, value) }
+  }
+  finish() {
+    const gesture = this.#gesture
+    if (!gesture) return
+    this.assertCurrent(gesture.intent)
+    this.cancel()
+    const item = this.selected!
+    const { field, value } = gesture
+    if (Object.is(currentValue(item, field), value)) return
+    this.update({
+      ...item,
+      writes: [
+        ...item.writes.filter((write) => write.field !== field.id),
+        { field: field.id, value },
+      ],
+    })
+  }
+  cancel() {
+    this.#gesture = undefined
+  }
+
+  undo() {
+    this.cancel()
+    if (!this.canUndo) return
+    this.#history.undo()
+    this.#selection = this.#history.current.focus
+  }
+  redo() {
+    this.cancel()
+    if (!this.canRedo) return
+    this.#history.redo()
+    this.#selection = this.#history.current.focus
+  }
+  clear() {
+    this.cancel()
+    this.#scene++
+    this.#selection = null
+    this.#history = new History<State>({ items: [], focus: null })
+  }
+}
