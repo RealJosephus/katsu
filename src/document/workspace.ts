@@ -1,5 +1,6 @@
 import type { Snapshot } from '../io/patch'
 import type { TimelineTrack } from '../timeline'
+import type { SceneBindings } from '../formats/studio/bindings'
 import { History } from './history'
 
 export type Format = 'vmd' | 'card' | 'vrma' | 'outfit' | 'studio' | 'timeline'
@@ -9,8 +10,9 @@ export interface Field {
   readonly label: string
   readonly value: Value
   readonly offset: number
-  readonly encoding?: 'f32le' | 'f32be' | 'bool'
+  readonly encoding?: 'f32le' | 'f32be' | 'bool' | 'u32le'
   readonly unit?: 'degrees' | 'weight' | 'flag' | 'scale'
+  readonly choices?: readonly string[]
 }
 export interface Asset {
   readonly source: Snapshot
@@ -20,6 +22,7 @@ export interface Asset {
   readonly fields: readonly Field[]
   readonly sections: readonly string[]
   readonly timeScales?: readonly TimelineTrack[]
+  readonly cast?: SceneBindings
 }
 export interface Edit {
   readonly field: string
@@ -40,6 +43,11 @@ export function checkedValue(format: Format, value: Value, field?: Field): Value
   }
   if (typeof value !== 'number' || !Number.isFinite(value))
     throw new Error('Enter a finite number.')
+  if (field?.choices) {
+    if (!Number.isInteger(value) || value < 0 || value >= field.choices.length)
+      throw new RangeError('Choose an available source slot.')
+    return value === 0 ? 0 : value
+  }
   if (format === 'vmd') {
     if (!Number.isInteger(value) || value < 0 || value > 0xffffffff)
       throw new RangeError('The VMD angle must be an unsigned 32-bit integer.')

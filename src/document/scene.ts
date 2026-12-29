@@ -1,4 +1,10 @@
 import { readStudio } from '../formats/studio'
+import {
+  bindingPlugin,
+  maxBindingBytes,
+  readBindings,
+  type SceneBindings,
+} from '../formats/studio/bindings'
 import { locatePlugin, verifyStudio, type StudioEdit } from '../formats/studio/extension'
 import { blobSource, type ByteSource } from '../io/source'
 import type { Snapshot } from '../io/patch'
@@ -40,6 +46,7 @@ export async function inspectScene(source: ByteSource, signal?: AbortSignal) {
   ]
   const fields: Field[] = [...scene.fields]
   const timeScales: TimelineTrack[] = []
+  let cast: SceneBindings | undefined
   if (scene.extension) {
     // Unknown plugin versions can still be preserved around independent camera edits.
     try {
@@ -59,6 +66,43 @@ export async function inspectScene(source: ByteSource, signal?: AbortSignal) {
         'Timeline preserved only · ' + (error instanceof Error ? error.message : String(error)),
       )
     }
+    try {
+      const entry = await locatePlugin(source, scene, bindingPlugin, signal)
+      if (entry) {
+        if (entry.length > maxBindingBytes) throw new RangeError('Oversized binding record')
+        cast = readBindings(
+          await source.read(entry.offset, entry.length, signal),
+          entry.offset,
+          scene,
+        )
+        const choices = cast.choices.map(
+          (ref) =>
+            (ref.name ?? ref.path!) +
+            ' · ' +
+            ref.path +
+            ' · v' +
+            ref.version +
+            ' · ' +
+            ref.digest!.slice(0, 10),
+        )
+        for (const [index, actor] of cast.actors.entries()) {
+          fields.push({
+            id: 'binding/' + actor.id,
+            label: actor.name + ' · Node ' + actor.node,
+            value: cast.assignments[index]!,
+            offset: cast.offset + 4 * index,
+            encoding: 'u32le',
+            choices,
+          })
+        }
+        sections.push('External actors ' + cast.actors.length)
+      }
+    } catch (error) {
+      signal?.throwIfAborted()
+      sections.push(
+        'Bindings preserved only · ' + (error instanceof Error ? error.message : String(error)),
+      )
+    }
   }
   return {
     format: 'studio' as const,
@@ -66,6 +110,7 @@ export async function inspectScene(source: ByteSource, signal?: AbortSignal) {
     fields,
     sections,
     timeScales,
+    ...(cast && { cast }),
   }
 }
 

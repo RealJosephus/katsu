@@ -99,7 +99,7 @@ function fixedFields(asset: Asset, values: ReadonlyMap<string, Value>): Replacem
       throw new Error('Missing Studio encoding at ' + field.id)
     const data = new Uint8Array(field.encoding === 'bool' ? 1 : 4)
     const view = new DataView(data.buffer)
-    if (asset.format === 'vmd') view.setUint32(0, value, true)
+    if (asset.format === 'vmd' || field.encoding === 'u32le') view.setUint32(0, value, true)
     else if (field.encoding === 'bool') view.setUint8(0, 0xc2 + value)
     else view.setFloat32(0, value, field.encoding === 'f32le')
     patches.push({ at: span(asset.source, field.offset, data.length), data })
