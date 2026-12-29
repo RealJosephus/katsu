@@ -8,6 +8,7 @@ import {
   type Span,
 } from '../io/source'
 import type { BlockDecoder } from './blocks'
+import { DecodedBlocks, type BlockRead } from './unityCache'
 
 export type UnityDecoder = BlockDecoder
 
@@ -298,6 +299,69 @@ export function unityFile(
   ordinal: number,
   decode: UnityDecoder,
 ): ByteSource {
+  return openFile(source, directory, ordinal, decode)
+}
+
+export interface CachedUnityFile extends ByteSource {
+  readonly cachedBytes: number
+  clearCache(): void
+}
+
+/**
+ * Cache decoded blocks for repeated reads of a single immutable file.
+ * The default is 32 MiB per reader, with a hard maximum of 64 MiB.
+ * Clearing drops all resident blocks and prevents pending reads refilling them.
+ */
+export function cachedUnityFile(
+  source: ByteSource,
+  directory: UnityDirectory,
+  ordinal: number,
+  decode: UnityDecoder,
+  cacheBytes = 32 * 1024 * 1024,
+): CachedUnityFile {
+  const origin = { ...directory.origin }
+  assertOrigin(source, origin)
+  const child = unityFileOrigin(directory, ordinal)
+  const cache = new DecodedBlocks(cacheBytes)
+  return Object.freeze({
+    ...child,
+    get cachedBytes() {
+      return cache.bytes
+    },
+    clearCache() {
+      cache.clear()
+    },
+    async read(offset: number, length: number, signal?: AbortSignal) {
+      const request = cache.begin()
+      try {
+        assertOrigin(source, origin)
+        const reader = openFile(source, directory, ordinal, decode, request)
+        assertOrigin(reader, child)
+        const bytes = await reader.read(offset, length, signal)
+        signal?.throwIfAborted()
+        assertOrigin(source, origin)
+        request.commit()
+        return bytes
+      } catch (error) {
+        if (
+          source.token !== origin.token ||
+          source.version !== origin.version ||
+          source.size !== origin.size
+        )
+          cache.clear()
+        throw error
+      }
+    },
+  })
+}
+
+function openFile(
+  source: ByteSource,
+  directory: UnityDirectory,
+  ordinal: number,
+  decode: UnityDecoder,
+  cache?: BlockRead,
+): ByteSource {
   const { origin, blocks, files } = directory
   assertOrigin(source, origin)
   const child = unityFileOrigin(directory, ordinal)
@@ -339,8 +403,12 @@ export function unityFile(
         const part = span(origin, block.packed.offset + skip, length)
         result.set(await read(source, part, signal), from - start)
       } else {
-        const bytes = await read(source, block.packed, signal)
-        const decoded = unpack(decode, block.kind, bytes, block.size, block.packed.offset, signal)
+        let decoded = cache?.get(block)
+        if (!decoded) {
+          const bytes = await read(source, block.packed, signal)
+          decoded = unpack(decode, block.kind, bytes, block.size, block.packed.offset, signal)
+          cache?.add(block, decoded)
+        }
         result.set(decoded.subarray(skip, skip + length), from - start)
       }
     }

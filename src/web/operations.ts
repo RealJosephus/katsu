@@ -6,7 +6,7 @@ import { blobSource, readSpans, span, smallFileLimit, type Span } from '../io/so
 import { snapshot, type Snapshot } from '../io/patch'
 import { readZipDirectory } from '../assets/zip'
 import { copyZipEntry, readZipEntry, storedZipRange } from '../assets/zipContent'
-import { unityFile, type UnityDirectory } from '../assets/unity'
+import { cachedUnityFile, unityFile, type UnityDirectory } from '../assets/unity'
 import { readSerializedFile } from '../assets/serialized'
 import { readObjectLinks } from '../assets/objectLinks'
 import { blockDecoder } from '../assets/decoder'
@@ -50,16 +50,23 @@ export async function execute(request: Request) {
     case 'geometry':
     case 'logical': {
       const input = await inspectionReader(source, request.inspection)
-      const file = unityFile(input, request.directory, request.ordinal, await blockDecoder())
+      const decode = await blockDecoder()
+      if (request.kind === 'geometry') {
+        const file = cachedUnityFile(input, request.directory, request.ordinal, decode)
+        try {
+          const scene = await readRiggedScene(file, await readSerializedFile(file))
+          return { kind: request.kind, scene }
+        } finally {
+          file.clearCache()
+        }
+      }
+      const file = unityFile(input, request.directory, request.ordinal, decode)
       if (request.kind === 'logical') {
         if (request.range.length > 4096) throw new RangeError('Select at most 4096 bytes.')
         const bytes = await readSpans(file, [request.range])
         return { kind: request.kind, bytes }
       }
       const data = await readSerializedFile(file)
-      if (request.kind === 'geometry') {
-        return { kind: request.kind, scene: await readRiggedScene(file, data) }
-      }
       if (request.kind === 'links') {
         const record = data.objects.get(request.pathId)
         if (
