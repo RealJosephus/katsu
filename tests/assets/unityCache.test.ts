@@ -86,6 +86,51 @@ async function bundle(first = 'abcd', version = 'v1', tinyBlocks = 0) {
   return { source, directory, body, requests, decodes, count }
 }
 
+test('only compressed ranges start deferred decoding and late answers cannot publish stale bytes', async () => {
+  const { source, directory, count, decodes } = await bundle()
+  let start!: () => void
+  let proceed!: () => void
+  const started = new Promise<void>((resolve) => {
+    start = resolve
+  })
+  const resume = new Promise<void>((resolve) => {
+    proceed = resolve
+  })
+  const f = cachedUnityFile(source, directory, 0, async (...args) => {
+    start()
+    await resume
+    return count(...args)
+  })
+  expect(text(await f.read(7, 4))).toBe('hijk')
+  expect(decodes).toHaveLength(0)
+  const control = new AbortController()
+  const pending = f.read(4, 3, control.signal)
+  await started
+  control.abort()
+  proceed()
+  await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+  expect(f.cachedBytes).toBe(0)
+  expect(text(await f.read(4, 3))).toBe('efg')
+  expect(decodes).toEqual([3, 3])
+  expect(f.cachedBytes).toBe(3)
+})
+
+test('a rejected asynchronous codec reports the physical byte and keeps the file retryable', async () => {
+  const { source, directory, body, count } = await bundle()
+  let loading = true
+  const f = cachedUnityFile(source, directory, 0, async (...args) => {
+    if (loading) throw new Error('Unavailable codec')
+    return count(...args)
+  })
+  await expect(f.read(4, 3)).rejects.toThrow(
+    'Decode failed at byte ' + (body + 5) + ' (Error: Unavailable codec)',
+  )
+  expect(f.cachedBytes).toBe(0)
+  expect(text(await f.read(7, 4))).toBe('hijk')
+  loading = false
+  expect(text(await f.read(4, 3))).toBe('efg')
+})
+
 test('reuses complete decoded blocks, keeps raw range reads and transfers independent outputs', async () => {
   const { source, directory, body, requests, decodes, count } = await bundle()
   const file = cachedUnityFile(source, directory, 0, count)

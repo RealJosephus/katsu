@@ -10,7 +10,10 @@ import {
 import type { BlockDecoder } from './blocks'
 import { DecodedBlocks, type BlockRead } from './unityCache'
 
-export type UnityDecoder = BlockDecoder
+/** A reader may defer loading its codec until a compressed span is actually touched. */
+export type UnityDecoder = (
+  ...args: Parameters<BlockDecoder>
+) => ReturnType<BlockDecoder> | Promise<ReturnType<BlockDecoder>>
 
 export interface UnityBlock {
   readonly ordinal: number
@@ -85,7 +88,7 @@ function compression(flags: number) {
   return kind
 }
 
-function unpack(
+async function unpack(
   decode: UnityDecoder,
   kind: number,
   packed: Uint8Array<ArrayBuffer>,
@@ -100,7 +103,7 @@ function unpack(
   }
   let output: Uint8Array<ArrayBuffer>
   try {
-    output = decode(kind, packed, size)
+    output = await decode(kind, packed, size)
   } catch (error) {
     signal?.throwIfAborted()
     throw new Error('UnityFS: Decode failed at byte ' + offset + ' (' + String(error) + ')', {
@@ -199,7 +202,7 @@ export async function readUnityDirectory(
   const origin = Object.freeze({ token: source.token, version: source.version, size: source.size })
   const { raw, begin, end, ...info } = await header(source, origin, signal)
   const { table, tableKind } = info
-  const bytes = unpack(
+  const bytes = await unpack(
     decode,
     tableKind,
     await read(source, table, signal),
@@ -406,7 +409,7 @@ function openFile(
         let decoded = cache?.get(block)
         if (!decoded) {
           const bytes = await read(source, block.packed, signal)
-          decoded = unpack(decode, block.kind, bytes, block.size, block.packed.offset, signal)
+          decoded = await unpack(decode, block.kind, bytes, block.size, block.packed.offset, signal)
           cache?.add(block, decoded)
         }
         result.set(decoded.subarray(skip, skip + length), from - start)

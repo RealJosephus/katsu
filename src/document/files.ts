@@ -3,7 +3,7 @@ import { readZipDirectory } from '../assets/zip'
 import { readManifest } from '../assets/manifest'
 import { sha256 } from '../io/digest'
 import { readUnityDirectory } from '../assets/unity'
-import { blockDecoder } from '../assets/decoder'
+import { decodeUnityBlock } from '../assets/decoder'
 import { inspectScene, readTracks, sceneChange, verifyScene } from './scene'
 import { writeStudio } from '../formats/studio/extension'
 import { cardKind } from '../formats/kk/png'
@@ -27,7 +27,7 @@ async function parse(
   const magic = new DataView(header.buffer).getUint32(0)
   switch (magic) {
     case 0x556e6974: {
-      const bundle = await readUnityDirectory(source, await blockDecoder(), signal)
+      const bundle = await readUnityDirectory(source, decodeUnityBlock, signal)
       return {
         format: 'unity',
         version: 'UnityFS ' + bundle.format,

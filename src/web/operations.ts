@@ -9,7 +9,7 @@ import { copyZipEntry, readZipEntry, storedZipRange } from '../assets/zipContent
 import { cachedUnityFile, unityFile, type UnityDirectory } from '../assets/unity'
 import { readSerializedFile } from '../assets/serialized'
 import { readObjectLinks } from '../assets/objectLinks'
-import { blockDecoder } from '../assets/decoder'
+import { decodeUnityBlock } from '../assets/decoder'
 import { readRiggedScene } from '../scene/unity'
 
 export interface BundleInput {
@@ -50,9 +50,8 @@ export async function execute(request: Request) {
     case 'geometry':
     case 'logical': {
       const input = await inspectionReader(source, request.inspection)
-      const decode = await blockDecoder()
       if (request.kind === 'geometry') {
-        const file = cachedUnityFile(input, request.directory, request.ordinal, decode)
+        const file = cachedUnityFile(input, request.directory, request.ordinal, decodeUnityBlock)
         try {
           const scene = await readRiggedScene(file, await readSerializedFile(file))
           return { kind: request.kind, scene }
@@ -60,7 +59,7 @@ export async function execute(request: Request) {
           file.clearCache()
         }
       }
-      const file = unityFile(input, request.directory, request.ordinal, decode)
+      const file = unityFile(input, request.directory, request.ordinal, decodeUnityBlock)
       if (request.kind === 'logical') {
         if (request.range.length > 4096) throw new RangeError('Select at most 4096 bytes.')
         const bytes = await readSpans(file, [request.range])
