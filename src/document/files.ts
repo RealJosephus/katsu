@@ -1,5 +1,6 @@
 import { readCard } from '../formats/kk'
-import { readStudio } from '../formats/studio'
+import { inspectScene, readTracks, sceneChange, verifyScene } from './scene'
+import { writeStudio } from '../formats/studio/extension'
 import { cardKind } from '../formats/kk/png'
 import { readMotion } from '../formats/vmd'
 import { readVrma, writeVrma, verifyVrma } from '../formats/vrma'
@@ -7,34 +8,7 @@ import { readOutfit, renameOutfit, verifyOutfit } from '../formats/outfit'
 import { blobSource, span, type ByteSource } from '../io/source'
 import { patch, snapshot, verifyPatch, type Snapshot, type Replacement } from '../io/patch'
 import { checkedValue, type Asset, type Edit, type Value } from './workspace'
-import {
-  isTimeScale,
-  maxTimelineBytes,
-  readTimeline,
-  writeTimeline,
-  verifyTimeline,
-  type TimelineTrack,
-} from '../timeline'
-
-function trackData(tracks: readonly TimelineTrack[]) {
-  const timeScales = tracks.filter(isTimeScale)
-  const fields = timeScales.flatMap((track) =>
-    track.keys.map((key) => ({
-      id: key.id,
-      label:
-        'Time scale · ' + key.sourceTime + ' s' + (timeScales.length > 1 ? ' · ' + track.id : ''),
-      value: key.value!,
-      offset: key.valueOffset!,
-      unit: 'scale' as const,
-    })),
-  )
-  const count = tracks.reduce((n, track) => n + track.keys.length, 0)
-  return {
-    timeScales,
-    fields,
-    sections: ['Tracks ' + tracks.length, 'Keys ' + count, 'Time scale keys ' + fields.length],
-  }
-}
+import { maxTimelineBytes, readTimeline, writeTimeline, verifyTimeline } from '../timeline'
 
 function reader(source: Snapshot) {
   return blobSource(source.blob, source.token, source.version)
@@ -55,20 +29,7 @@ async function parse(
     }
     case 0x89504e47: {
       const kind = await cardKind(source, signal)
-      if (kind === 'studio') {
-        const scene = await readStudio(source, signal)
-        const sections = [
-          'Objects ' + scene.objectCount,
-          'Characters ' + scene.characterCount,
-          'Separate extensions ' + scene.sidecars.length,
-        ]
-        return {
-          format: 'studio',
-          version: 'Studio ' + scene.version,
-          fields: scene.fields,
-          sections,
-        }
-      }
+      if (kind === 'studio') return inspectScene(source, signal)
       if (kind === 'character') {
         const card = await readCard(source, signal)
         const sections = card.blocks.map((block) => block.name + ' ' + block.length + ' B')
@@ -99,7 +60,7 @@ async function parse(
         if (source.size > maxTimelineBytes) throw new RangeError('Oversized Timeline XML')
         const doc = readTimeline(await source.read(0, source.size, signal))
         if (!doc.tracks.length) throw new Error('No Timeline tracks found in this XML file.')
-        return { format: 'timeline', version: 'Timeline XML', ...trackData(doc.tracks) }
+        return { format: 'timeline', version: 'Timeline XML', ...readTracks(doc.tracks) }
       }
       throw new Error(
         'Unsupported signature at byte 0. Choose VMD, VRMA, Timeline XML or a supported PNG.',
@@ -133,7 +94,7 @@ function fixedFields(asset: Asset, values: ReadonlyMap<string, Value>): Replacem
   const patches: Replacement[] = []
   for (const field of asset.fields) {
     const value = values.get(field.id)
-    if (typeof value !== 'number') continue
+    if (typeof value !== 'number' || field.unit === 'scale') continue
     if (asset.format === 'studio' && !field.encoding)
       throw new Error('Missing Studio encoding at ' + field.id)
     const data = new Uint8Array(field.encoding === 'bool' ? 1 : 4)
@@ -199,6 +160,11 @@ export async function verifyCopy(
       )
   }
   const { source } = asset
+  if (asset.format === 'studio' && edits.some((e) => e.field.startsWith('track/'))) {
+    const body = snapshot(patch(source, fixedFields(asset, values)))
+    await verifyScene(body, after.source, values, signal)
+    return 'Size change ' + (copy.size - source.size) + ' B'
+  }
   if (!needsRewrite(asset, edits)) {
     const count = await verifyPatch(source, copy, fixedFields(asset, values), signal)
     return count + ' changed bytes'
@@ -222,6 +188,10 @@ export async function prepareCopy(
   let copy: Blob
   if (!needsRewrite(asset, edits)) {
     copy = patch(source, fixedFields(asset, values))
+    if (asset.format === 'studio' && edits.some((e) => e.field.startsWith('track/'))) {
+      const body = snapshot(copy)
+      copy = await writeStudio(body, await sceneChange(body, values, signal), signal)
+    }
   } else {
     const before = await reader(source).read(0, source.size, signal)
     const bytes =
