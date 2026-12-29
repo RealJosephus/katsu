@@ -1,5 +1,6 @@
 import shader from './geometry.wgsl?raw'
-import { attachments, measure } from './geometryReadback'
+import { attachments, measure, readVertices } from './geometryReadback'
+import { intersectSection } from '../scene/triangle'
 import {
   createSkinPipeline,
   skinVertexLayout,
@@ -23,6 +24,7 @@ export interface Drawable extends SkinSource {
 
 interface Part {
   skin: SkinPart
+  indices: Uint16Array | Uint32Array
   index: GPUBuffer
   format: GPUIndexFormat
   stream?: SkinStream
@@ -161,7 +163,12 @@ export async function createViewport(
           label: 'Mesh indices',
         })
         const narrow = source.indices instanceof Uint16Array
-        parts.push({ skin, index, format: narrow ? 'uint16' : 'uint32' })
+        parts.push({
+          skin,
+          index,
+          indices: source.indices.slice(),
+          format: narrow ? 'uint16' : 'uint32',
+        })
         const array = narrow ? Uint16Array : Uint32Array
         new array(index.getMappedRange()).set(source.indices)
         index.unmap()
@@ -250,6 +257,7 @@ export async function createViewport(
       }),
       pipeline.depth,
     )
+    // At identical depth the last draw replaces both color and ID.
     render(
       encoder.beginRenderPass({
         colorAttachments: [
@@ -270,13 +278,31 @@ export async function createViewport(
     active()
     if (!targets || !view) throw new Error('Draw the current pose before picking')
     const frame = serial
-    const sample = await targets.pick(lease, view, x, y)
+    const snapshot = view
+    const sample = await targets.pick(lease, snapshot, x, y)
     active()
     if (serial !== frame) throw new DOMException('View changed', 'AbortError')
     if (!sample) return null
     const surface = surfaces[sample.objectId - 1]
     if (!surface) throw new Error('Unknown surface in GPU readback')
-    return { ...sample, surface }
+    const part = parts[surface.part]!
+    const hit = await readVertices(lease, [part.stream!], (vertices, stride) => {
+      if (serial !== frame) throw new DOMException('View changed', 'AbortError')
+      return intersectSection(
+        snapshot,
+        x,
+        y,
+        sample.depth,
+        vertices,
+        stride,
+        part.indices,
+        surface.firstIndex,
+        surface.indexCount,
+      )
+    })
+    active()
+    if (serial !== frame) throw new DOMException('View changed', 'AbortError')
+    return { ...sample, surface, hit }
   }
   return { update, bounds, draw, pick, destroy, surfaces: surfaces as readonly Surface[] }
 }

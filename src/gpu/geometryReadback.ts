@@ -3,15 +3,19 @@ import type { GpuLease } from './probe'
 import type { SkinStream } from './skin'
 import { vertexStride } from './skinInput'
 
-/** One read when framing a new pose. Camera changes do not request new vertices. */
-export async function measure(lease: GpuLease, streams: readonly SkinStream[]) {
+/** Mapped memory is valid only for the synchronous consumer. */
+export async function readVertices<T>(
+  lease: GpuLease,
+  streams: readonly SkinStream[],
+  consume: (data: Float32Array, stride: number) => T,
+) {
   const { device, signal } = lease
   signal.throwIfAborted()
   const size = streams.reduce((sum, s) => sum + s.vertexCount * vertexStride, 0)
   if (!size || size > device.limits.maxBufferSize)
-    throw new RangeError('Invalid framing buffer size')
+    throw new RangeError('Invalid geometry readback size')
   const staging = device.createBuffer({
-    label: 'Pose bounds',
+    label: 'Deformed vertices',
     size,
     usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
   })
@@ -26,12 +30,20 @@ export async function measure(lease: GpuLease, streams: readonly SkinStream[]) {
     device.queue.submit([cmd.finish()])
     await staging.mapAsync(GPUMapMode.READ)
     signal.throwIfAborted()
-    const vertices = new Float32Array(staging.getMappedRange())
+    return consume(new Float32Array(staging.getMappedRange()), vertexStride / 4)
+  } finally {
+    staging.destroy()
+  }
+}
+
+/** One read when framing a new pose. Camera changes do not request new vertices. */
+export function measure(lease: GpuLease, streams: readonly SkinStream[]) {
+  return readVertices(lease, streams, (vertices, stride) => {
     let cursor = 0
     return streams.map(({ vertexCount }): Bounds => {
       const min: [number, number, number] = [Infinity, Infinity, Infinity]
       const max: [number, number, number] = [-Infinity, -Infinity, -Infinity]
-      for (let i = 0; i < vertexCount; i++, cursor += vertexStride / 4) {
+      for (let i = 0; i < vertexCount; i++, cursor += stride) {
         for (let j = 0; j < 3; j++) {
           const value = vertices[cursor + j]!
           if (!Number.isFinite(value)) throw new Error('Non-finite deformed position')
@@ -41,9 +53,7 @@ export async function measure(lease: GpuLease, streams: readonly SkinStream[]) {
       }
       return { min, max }
     })
-  } finally {
-    staging.destroy()
-  }
+  })
 }
 
 export function attachments(device: GPUDevice, width: number, height: number) {

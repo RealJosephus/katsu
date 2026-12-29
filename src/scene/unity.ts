@@ -54,6 +54,7 @@ export async function readRiggedScene(
   const parts: RiggedPart[] = []
   let bytes = 0,
     vertices = 0,
+    indexBytes = 0,
     nodes = 0,
     sections = 0
   for (const record of file.objects.values()) {
@@ -68,9 +69,16 @@ export async function readRiggedScene(
       meshes.set(rig.meshId, mesh)
     }
     vertices += mesh.vertexCount
+    indexBytes += mesh.indices.byteLength
     nodes += rig.nodes.size + rig.bones.length
     sections += mesh.submeshes.length
-    if (vertices > 1_000_000 || nodes > 262144 || sections > 65536 || parts.length >= 4096)
+    if (
+      vertices > 1_000_000 ||
+      indexBytes > 64 * 1024 * 1024 ||
+      nodes > 262144 ||
+      sections > 65536 ||
+      parts.length >= 4096
+    )
       throw new RangeError('Geometry exceeds the inspection budget')
     parts.push(linkPart(mesh, rig))
   }
