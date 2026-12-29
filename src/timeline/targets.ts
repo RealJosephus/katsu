@@ -1,7 +1,7 @@
 import { SaxesParser } from 'saxes'
 import { PackedReader } from '../formats/kk/pack'
 import type { StudioObject } from '../formats/studio'
-import type { Attributes, TimelineTrack } from './xml'
+import { isGlobalScope, type Attributes, type TimelineTrack } from './xml'
 
 type ObjectRef = Pick<StudioObject, 'key' | 'kind'>
 type Channel = Pick<TimelineTrack, 'owner' | 'channel' | 'attributes'>
@@ -251,7 +251,7 @@ export function studioTargets(input: StudioTargets) {
       return bound(owner, channel, 'constraint', undefined, String(id))
     }
     if (owner === 'Timeline' && (channel === 'timeScale' || cameras.has(channel))) {
-      if (objectIndex !== undefined || guideObjectPath !== undefined || parameter !== undefined)
+      if (!isGlobalScope(attributes))
         return failure('invalid', 'Unexpected object on a global track')
       return bound(owner, channel, channel === 'timeScale' ? 'global' : 'camera')
     }

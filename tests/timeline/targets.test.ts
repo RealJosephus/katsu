@@ -1,6 +1,12 @@
 import { encode } from '@msgpack/msgpack'
 import { expect, test } from 'vitest'
-import { readTimeline } from '../../src/timeline'
+import {
+  isTimeScale,
+  readTimeline,
+  timeScaleSampler,
+  verifyTimeline,
+  writeTimeline,
+} from '../../src/timeline'
 import {
   readConstraintPlugin,
   studioTargets,
@@ -217,3 +223,35 @@ test('rejects unknown constraint versions, doctypes, nested decoys and trailing 
   ])
     expect(() => readConstraintPlugin(record)).toThrow()
 })
+
+test.each(['objectIndex="0"', 'objectIndex=""', 'guideObjectPath=""', 'parameter="0"'])(
+  'keeps a conflicting timeScale with %s opaque beside the global clock',
+  (scope) => {
+    const row = (attributes: string, value: string) =>
+      '<interpolable owner="Timeline" id="timeScale" ' +
+      attributes +
+      '><keyframe time="1" value="' +
+      value +
+      '"/></interpolable>'
+    const xml = (value: string) =>
+      new TextEncoder().encode('<root>' + row(scope, '2') + row('', value) + '</root>')
+    const inputBytes = xml('1')
+    const doc = readTimeline(inputBytes)
+    const scoped = doc.tracks[0]!
+    const global = doc.tracks[1]!
+    const lookup = studioTargets(input())
+    expect(doc.tracks.filter(isTimeScale)).toEqual([global])
+    expect(lookup.resolve(scoped)).toMatchObject({ status: 'unbound', reason: 'invalid' })
+    expect(target(lookup.resolve(global)).kind).toBe('global')
+    const id = scoped.keys[0]!.id
+    const invalid = new Map([[id, 3]])
+    expect(() => doc.edit(id, 3)).toThrow(/channel/)
+    expect(() => timeScaleSampler(scoped)).toThrow(/timeScale/)
+    expect(() => writeTimeline(inputBytes, invalid)).toThrow(/unsupported/)
+    expect(() => verifyTimeline(inputBytes, inputBytes, invalid)).toThrow(/unsupported/)
+    const valid = new Map([[global.keys[0]!.id, 0.5]])
+    const output = writeTimeline(inputBytes, valid)
+    expect(output).toEqual(xml('0.5'))
+    verifyTimeline(inputBytes, output, valid)
+  },
+)

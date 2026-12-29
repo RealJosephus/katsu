@@ -81,8 +81,19 @@ function pointField(attributes: Attributes, name: string, tangent = false) {
   return checkedFloat(value)
 }
 
+/** Even an empty path identifies a root object. Never edit it as a scene-wide clock. */
+export function isGlobalScope(attributes: Attributes) {
+  return (
+    attributes.objectIndex === undefined &&
+    attributes.guideObjectPath === undefined &&
+    attributes.parameter === undefined
+  )
+}
+
 export function isTimeScale(track: TimelineTrack) {
-  return track.owner === 'Timeline' && track.channel === 'timeScale'
+  return (
+    track.owner === 'Timeline' && track.channel === 'timeScale' && isGlobalScope(track.attributes)
+  )
 }
 
 /** SAX validates the XML. Keep lexical positions in its UTF-16 input for literal splices. */
