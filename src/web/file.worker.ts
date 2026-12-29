@@ -7,7 +7,13 @@ const worker = self as unknown as {
 worker.onmessage = async ({ data }) => {
   try {
     const response = await execute(data)
-    worker.postMessage(response, response.kind === 'read' ? [response.bytes.buffer] : [])
+    const bytes =
+      response.kind === 'read'
+        ? response.bytes
+        : 'asset' in response
+          ? response.asset.inspection?.bytes
+          : undefined
+    worker.postMessage(response, bytes ? [bytes.buffer] : [])
   } catch (error) {
     worker.postMessage({
       kind: 'error',

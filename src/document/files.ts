@@ -5,7 +5,7 @@ import { cardKind } from '../formats/kk/png'
 import { readMotion } from '../formats/vmd'
 import { readVrma, writeVrma, verifyVrma } from '../formats/vrma'
 import { readOutfit, renameOutfit, verifyOutfit } from '../formats/outfit'
-import { blobSource, span, type ByteSource } from '../io/source'
+import { blobSource, span, smallFileLimit, type ByteSource } from '../io/source'
 import { patch, snapshot, verifyPatch, type Snapshot, type Replacement } from '../io/patch'
 import { checkedValue, type Asset, type Edit, type Value } from './workspace'
 import { maxTimelineBytes, readTimeline, writeTimeline, verifyTimeline } from '../timeline'
@@ -73,10 +73,19 @@ export async function inspectFile(
   source: Snapshot,
   name: string,
   signal?: AbortSignal,
+  includeInspection = false,
 ): Promise<Asset> {
-  const asset = await parse(reader(source), signal)
+  const input = reader(source)
+  const asset = await parse(input, signal)
+  const inspection =
+    includeInspection && source.size <= smallFileLimit
+      ? {
+          range: span(input, 0, source.size),
+          bytes: await input.read(0, source.size, signal),
+        }
+      : undefined
   signal?.throwIfAborted()
-  return { source, name, ...asset }
+  return { source, name, ...asset, ...(inspection && { inspection }) }
 }
 
 function resolveEdits(asset: Asset, edits: readonly Edit[]) {

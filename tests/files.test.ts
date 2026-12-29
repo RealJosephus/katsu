@@ -106,3 +106,21 @@ it('rejects invalid or ambiguous commands before delivering a copy', async () =>
     name: 'AbortError',
   })
 })
+
+it('keeps transferred inspection data separate from immutable storage and excludes large inputs', async () => {
+  const file = sampleMotion()
+  const source = snapshot(new Blob([file]))
+  const { inspection } = await inspectFile(source, 'Small', undefined, true)
+  expect(inspection!.range).toMatchObject({
+    offset: 0,
+    length: file.length,
+    token: source.token,
+    version: source.version,
+  })
+  const shown = structuredClone(inspection!.bytes, { transfer: [inspection!.bytes.buffer] })
+  expect(shown).toEqual(file)
+  shown.fill(0)
+  expect(new Uint8Array(await source.blob.arrayBuffer())).toEqual(file)
+  const big = snapshot(new Blob([file, new Uint8Array(65536)]))
+  expect((await inspectFile(big, 'Large', undefined, true)).inspection).toBeUndefined()
+})

@@ -16,6 +16,7 @@ export interface Span extends Origin {
 }
 
 export const maxWindow = 64 * 1024 * 1024
+export const smallFileLimit = 64 * 1024
 
 function natural(value: number, label: string) {
   if (!Number.isSafeInteger(value) || value < 0)
@@ -106,7 +107,7 @@ export function blobSource(
   return byteSource({ token, version, size: blob.size }, async (range) => {
     const end = range.offset + range.length
     if (range.length === 0) return { origin: range, bytes: new Uint8Array() }
-    if (blob.size <= 64 * 1024) {
+    if (blob.size <= smallFileLimit) {
       small ??= blob.arrayBuffer().then((buffer) => {
         if (buffer.byteLength !== blob.size) throw new Error('Incomplete file snapshot')
         return new Uint8Array(buffer)

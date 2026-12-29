@@ -22,7 +22,7 @@ export async function execute(request: Request) {
   const { source } = request
   switch (request.kind) {
     case 'open':
-      return { kind: request.kind, asset: await inspectFile(source, request.name) }
+      return { kind: request.kind, asset: await inspectFile(source, request.name, undefined, true) }
     case 'copy':
       return { kind: request.kind, ...(await prepareCopy(source, request.edits)) }
     case 'read': {

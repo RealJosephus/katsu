@@ -1,4 +1,5 @@
 import type { Snapshot } from '../io/patch'
+import type { Span } from '../io/source'
 import type { TimelineTrack } from '../timeline'
 import type { SceneBindings } from '../formats/studio/bindings'
 import { History } from './history'
@@ -23,6 +24,7 @@ export interface Asset {
   readonly sections: readonly string[]
   readonly timeScales?: readonly TimelineTrack[]
   readonly cast?: SceneBindings
+  readonly inspection?: { readonly range: Span; readonly bytes: Uint8Array<ArrayBuffer> }
 }
 export interface Edit {
   readonly field: string
