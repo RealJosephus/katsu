@@ -31,6 +31,8 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - run: rustup show active-toolchain
+      - run: rustup target add wasm32-unknown-unknown
       - run: npm ci --ignore-scripts
       - run: npm run check
       - run: npx playwright install --with-deps ${{ matrix.browsers }}

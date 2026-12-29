@@ -6,14 +6,18 @@
     "node": ">=24.0.0"
   },
   "scripts": {
+    "blocks": "node scripts/build-blocks.mjs",
+    "predev": "npm run blocks",
     "dev": "vite",
+    "prebuild": "npm run blocks",
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.tests.json --noEmit",
+    "pretest": "npm run blocks",
     "test": "vitest run --dir tests",
     "e2e": "playwright test",
-    "format": "prettier --write src tests e2e *.ts *.json .github",
-    "check": "prettier --check src tests e2e *.ts *.json .github && npm run typecheck && npm test && npm run build"
+    "format": "cargo fmt --manifest-path crates/blocks/Cargo.toml && prettier --write src tests e2e scripts *.ts *.json .github",
+    "check": "cargo fmt --manifest-path crates/blocks/Cargo.toml --check && cargo test --manifest-path crates/blocks/Cargo.toml --locked && prettier --check src tests e2e scripts *.ts *.json .github && npm run typecheck && npm test && npm run build"
   },
   "dependencies": {
     "@msgpack/msgpack": "3.1.3",
