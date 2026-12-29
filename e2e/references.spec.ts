@@ -1,0 +1,92 @@
+import { expect, test } from '@playwright/test'
+import { linkedBundle } from '../tests/assets/linkedBundle'
+import { openRuntime } from './browser'
+
+test('follows local references, identifies missing targets and rejects another resource owner', async ({
+  page,
+}) => {
+  await openRuntime(page)
+  const result = await page.evaluate(
+    async (data) => {
+      const { run, snapshot } = window.runtime
+      const url = '/assets/resource.js'
+      const { locateResource }: typeof import('../src/assets/resource') = await import(url)
+      const signal = new AbortController().signal
+      const file = new File([Uint8Array.from(data)], 'scene.bundle', {
+        type: 'application/octet-stream',
+      })
+      const { asset } = await run({ kind: 'open', source: snapshot(file), name: file.name }, signal)
+      const directory = asset.bundle!
+      const input = { source: asset.source, inspection: asset.inspection, directory, ordinal: 0 }
+      const { objects } = await run({ kind: 'objects', ...input }, signal)
+      async function inspect(id: bigint) {
+        const record = objects.find((o) => o.pathId === id.toString())!
+        return run(
+          { kind: 'links', ...input, pathId: id, offset: record.offset, length: record.length },
+          signal,
+        )
+      }
+      const north = await inspect(7n)
+      const { pointers, streams } = north.links
+      const peer = pointers.find((p) => p.field === 'peer' && p.kind === 'local')!
+      const target = locateResource(directory, 0, streams[0]!)
+      const stream = await run({ kind: 'logical', ...input, ...target }, signal)
+      const south = await inspect(peer.pathId)
+      let issue: string | null = null
+      try {
+        locateResource(directory, 0, south.links.streams[0]!)
+      } catch (error) {
+        if (!(error instanceof Error)) throw error
+        issue = error.message
+      }
+      const self = south.links.pointers.filter(
+        (p) => p.kind === 'local' && p.pathId === south.links.pathId,
+      )
+      const restored = await inspect(north.links.pathId)
+      const again = locateResource(directory, 0, restored.links.streams[0]!)
+      return {
+        objects: objects.map((o) => o.pathId),
+        type: north.tree[0]!.type,
+        pathFields: north.tree.filter((n) => n.name === 'm_PathID').length,
+        names: [north.links.name, south.links.name, restored.links.name],
+        ids: [north.links.pathId, south.links.pathId, restored.links.pathId].map((id) =>
+          id.toString(),
+        ),
+        pointers: pointers.map((p) => ({
+          field: p.field,
+          kind: p.kind,
+          id: p.pathId.toString(),
+          external: p.external?.path ?? null,
+        })),
+        missing: pointers.filter((p) => p.kind === 'missing').map((p) => p.field),
+        peer: peer.target,
+        south: south.links.range,
+        self: self.map((p) => p.target),
+        issue,
+        target,
+        again,
+        bytes: [...stream.bytes],
+      }
+    },
+    [...linkedBundle()],
+  )
+  const peer = '-9007199254740993'
+  expect(result.objects).toEqual(['7', peer])
+  expect(result.type).toBe('MonoBehaviour')
+  expect(result.pathFields).toBe(4)
+  expect(result.names).toEqual(['North', 'South', 'North'])
+  expect(result.ids).toEqual(['7', peer, '7'])
+  expect(result.pointers).toEqual([
+    { field: 'peer', kind: 'local', id: peer, external: null },
+    { field: 'absent', kind: 'missing', id: '55', external: null },
+    { field: 'empty', kind: 'null', id: '0', external: null },
+    { field: 'shared', kind: 'external', id: '7', external: 'shared.assets' },
+  ])
+  expect(result.missing).toEqual(['absent'])
+  expect(result.peer).toEqual(result.south)
+  expect(result.self).toEqual([result.south])
+  expect(result.target).toMatchObject({ ordinal: 1, range: { offset: 3, length: 5 } })
+  expect(Buffer.from(result.bytes)).toEqual(Buffer.from('LIMEx'))
+  expect(result.issue).toContain('archive path does not match the serialized owner')
+  expect(result.again).toEqual(result.target)
+})
