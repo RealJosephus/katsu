@@ -1,0 +1,17 @@
+import { execute, type Request, type Response } from './operations'
+
+const worker = self as unknown as {
+  postMessage(message: Response, transfer?: Transferable[]): void
+  onmessage: (event: MessageEvent<Request>) => void
+}
+worker.onmessage = async ({ data }) => {
+  try {
+    const response = await execute(data)
+    worker.postMessage(response, response.kind === 'read' ? [response.bytes.buffer] : [])
+  } catch (error) {
+    worker.postMessage({
+      kind: 'error',
+      message: error instanceof Error ? error.message : String(error),
+    })
+  }
+}
