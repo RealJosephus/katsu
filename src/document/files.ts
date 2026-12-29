@@ -87,7 +87,7 @@ function resolveEdits(asset: Asset, edits: readonly Edit[]) {
   for (const { field, value } of edits) {
     if (expected.has(field) || !fields.has(field))
       throw new Error('Unknown or duplicate field ' + field)
-    expected.set(field, checkedValue(asset.format, value))
+    expected.set(field, checkedValue(asset.format, value, fields.get(field)))
   }
   return expected
 }
@@ -97,11 +97,14 @@ function fixedFields(asset: Asset, values: ReadonlyMap<string, Value>): Replacem
   for (const field of asset.fields) {
     const value = values.get(field.id)
     if (typeof value !== 'number') continue
-    const data = new Uint8Array(4)
+    if (asset.format === 'studio' && !field.encoding)
+      throw new Error('Missing Studio encoding at ' + field.id)
+    const data = new Uint8Array(field.encoding === 'bool' ? 1 : 4)
     const view = new DataView(data.buffer)
     if (asset.format === 'vmd') view.setUint32(0, value, true)
-    else view.setFloat32(0, value, asset.format === 'studio')
-    patches.push({ at: span(asset.source, field.offset, 4), data })
+    else if (field.encoding === 'bool') view.setUint8(0, 0xc2 + value)
+    else view.setFloat32(0, value, field.encoding === 'f32le')
+    patches.push({ at: span(asset.source, field.offset, data.length), data })
   }
   return patches
 }

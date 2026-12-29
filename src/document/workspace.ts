@@ -8,6 +8,8 @@ export interface Field {
   readonly label: string
   readonly value: Value
   readonly offset: number
+  readonly encoding?: 'f32le' | 'f32be' | 'bool'
+  readonly unit?: 'degrees' | 'weight' | 'flag'
 }
 export interface Asset {
   readonly source: Snapshot
@@ -29,7 +31,7 @@ export interface Instance {
   readonly writes: readonly Edit[]
 }
 
-export function checkedValue(format: Format, value: Value): Value {
+export function checkedValue(format: Format, value: Value, field?: Field): Value {
   if (format === 'outfit') {
     if (typeof value !== 'string') throw new Error('Expected an outfit name')
     return value
@@ -39,9 +41,13 @@ export function checkedValue(format: Format, value: Value): Value {
   if (format === 'vmd') {
     if (!Number.isInteger(value) || value < 0 || value > 0xffffffff)
       throw new RangeError('The VMD angle must be an unsigned 32-bit integer.')
-    return value
+    return value === 0 ? 0 : value
   }
-  if (format === 'vrma' && (value < 0 || value > 1))
+  if (field?.unit === 'flag') {
+    if (value !== 0 && value !== 1) throw new RangeError('Enter 0 for off or 1 for on.')
+    return Number(Boolean(value))
+  }
+  if ((format === 'vrma' || field?.unit === 'weight') && (value < 0 || value > 1))
     throw new RangeError('Enter an expression weight from 0 to 1.')
   const stored = Math.fround(value)
   if (!Number.isFinite(stored) || (value !== 0 && stored === 0))
@@ -54,6 +60,7 @@ export function currentValue(item: Instance, field: Field) {
 }
 
 export function changes(item: Instance) {
+  if (!item.writes.length) return []
   const values = new Map(item.writes.map((write) => [write.field, write.value]))
   return item.asset.fields
     .filter((field) => values.has(field.id) && !Object.is(values.get(field.id), field.value))
@@ -181,7 +188,12 @@ export class Workspace {
     const gesture = this.#gesture
     if (!gesture) throw new Error('No active edit')
     this.assertCurrent(gesture.intent)
-    this.#gesture = { ...gesture, value: checkedValue(this.selected!.asset.format, value) }
+    this.#gesture = {
+      ...gesture,
+      value: Object.is(value, gesture.field.value)
+        ? gesture.field.value
+        : checkedValue(this.selected!.asset.format, value, gesture.field),
+    }
   }
   finish() {
     const gesture = this.#gesture

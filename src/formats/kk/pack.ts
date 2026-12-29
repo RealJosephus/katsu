@@ -100,10 +100,16 @@ export class PackedReader {
   }
 
   float() {
-    if (this.byte() !== 0xca) this.fail('Expected a float32 shape value')
+    if (this.byte() !== 0xca) this.fail('Expected a float32 value')
     const value = this.view.getFloat32(this.take(4))
-    if (!Number.isFinite(value)) this.fail('Expected a finite shape value')
+    if (!Number.isFinite(value)) this.fail('Expected a finite float32 value')
     return value
+  }
+
+  boolean() {
+    const tag = this.byte()
+    if (tag !== 0xc2 && tag !== 0xc3) this.fail('Expected a boolean')
+    return tag === 0xc3
   }
 
   // Skip unknown values by their encoded lengths. Never search embedded strings or binary data.

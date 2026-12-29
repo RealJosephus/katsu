@@ -1,13 +1,16 @@
 import { span, type ByteSource, type Span } from '../../io/source'
 import { readCardEnvelope } from '../kk'
+import { PackedReader } from '../kk/pack'
 import { pngEnd, studioVersions } from '../kk/png'
 import { SceneReader } from './reader'
 
-interface CameraField {
+interface StudioField {
   readonly id: string
   readonly label: string
   readonly value: number
   readonly offset: number
+  readonly encoding: 'f32le' | 'f32be' | 'bool'
+  readonly unit: 'degrees' | 'weight' | 'flag'
 }
 
 export interface StudioScene {
@@ -16,7 +19,7 @@ export interface StudioScene {
   readonly objectCount: number
   readonly characterCount: number
   readonly sidecars: readonly Span[]
-  readonly fields: readonly CameraField[]
+  readonly fields: readonly StudioField[]
 }
 
 const transformBytes = 9 * 4
@@ -50,9 +53,57 @@ async function item(r: SceneReader, version: string) {
   r.skip(4)
 }
 
-async function pose(r: SceneReader) {
+async function expressionFields(
+  r: SceneReader,
+  key: number,
+  status: Span & { formatVersion: string },
+): Promise<StudioField[]> {
+  if (status.formatVersion !== '0.0.0') return []
+  if (status.length > 4 * 1024 * 1024) r.fail('Character status exceeds the editing limit')
+  const data = await r.source.read(status.offset, status.length, r.signal)
+  const reader = new PackedReader(data, status.offset)
+  let version: string | undefined
+  let eyes: StudioField | undefined
+  let blink: StudioField | undefined
+  reader.map((name) => {
+    if (name === 'version') version = reader.string()
+    else if (name === 'eyesOpenMax') {
+      eyes = {
+        id: 'character/' + key + '/eyes',
+        label: 'Character ' + key + ' · Eye opening',
+        value: reader.float(),
+        offset: reader.offset - 4,
+        encoding: 'f32be',
+        unit: 'weight',
+      }
+    } else if (name === 'eyesBlink') {
+      blink = {
+        id: 'character/' + key + '/blink',
+        label: 'Character ' + key + ' · Blink',
+        value: Number(reader.boolean()),
+        offset: reader.offset - 1,
+        encoding: 'bool',
+        unit: 'flag',
+      }
+    } else reader.skip()
+  })
+  reader.finish()
+  if (version !== '0.0.0') return []
+  return [eyes, blink].filter((f): f is StudioField => f !== undefined)
+}
+
+async function pose(r: SceneReader, key: number, fields: StudioField[]) {
   r.skip(6 * 4 + 4 + 5) // Kinematics, motion selection, hands and appearance
-  r.skip(4) // Mouth opening
+  // The scene object owns the opening. The embedded card's mouthOpenMax is separate.
+  const offset = r.offset
+  fields.push({
+    id: 'character/' + key + '/mouth',
+    label: 'Character ' + key + ' · Mouth opening',
+    value: await r.float(),
+    offset,
+    encoding: 'f32le',
+    unit: 'weight',
+  })
   await r.flags()
   r.skip(targetBytes) // Look-at target
   await r.flags(6 + 8 + 8) // IK, FK, expression switches
@@ -75,7 +126,7 @@ async function pose(r: SceneReader) {
 async function objects(r: SceneReader, version: string) {
   const keys = new Set<number>()
   const sidecars: Span[] = []
-  let characterCount = 0
+  const characters: StudioField[][] = []
 
   async function children(depth: number) {
     for (let n = await r.count(49); n > 0; n--) await object(depth + 1)
@@ -91,10 +142,15 @@ async function objects(r: SceneReader, version: string) {
     await r.flags()
     switch (kind) {
       case 0: {
-        characterCount++
         r.skip(4)
-        const { data, edition } = await readCardEnvelope(r.source, r.offset, r.signal)
+        const { data, edition, blocks } = await readCardEnvelope(r.source, r.offset, r.signal)
         if (edition === 'KKS') r.fail('Unexpected character edition')
+        const fields = await expressionFields(
+          r,
+          key,
+          blocks.find((b) => b.name === 'Status')!,
+        )
+        characters.push(fields)
         r.skip(data.offset + data.length - r.offset)
         if (await r.hasExtension()) {
           const at = r.offset
@@ -107,7 +163,7 @@ async function objects(r: SceneReader, version: string) {
           r.skip(4)
           await children(depth)
         }
-        await pose(r)
+        await pose(r, key, fields)
         break
       }
       case 1:
@@ -154,7 +210,13 @@ async function objects(r: SceneReader, version: string) {
 
   const rootCount = await r.count(53)
   for (let i = 0; i < rootCount; i++) await object(0, await r.int())
-  return { rootCount, objectCount: keys.size, characterCount, sidecars }
+  return {
+    rootCount,
+    objectCount: keys.size,
+    characterCount: characters.length,
+    sidecars,
+    characters,
+  }
 }
 
 async function environment(r: SceneReader) {
@@ -208,9 +270,9 @@ export async function readStudio(source: ByteSource, signal?: AbortSignal): Prom
   const r = new SceneReader(source, await pngEnd(source, signal), signal)
   const version = await r.string(7)
   if (!studioVersions.has(version)) r.fail('Unsupported Studio version ' + version)
-  const summary = await objects(r, version)
+  const { characters, ...summary } = await objects(r, version)
   await environment(r)
-  const fields: CameraField[] = []
+  const fields: StudioField[] = []
   for (let i = 0; i <= 10; i++) {
     if ((await r.int()) !== 2) r.fail('Unsupported camera layout')
     r.skip(36) // Position, rotation and distance vector
@@ -220,9 +282,11 @@ export async function readStudio(source: ByteSource, signal?: AbortSignal): Prom
       label: i ? 'Slot ' + i + ' FOV' : 'Camera FOV',
       value: await r.float(),
       offset,
+      encoding: 'f32le',
+      unit: 'degrees',
     })
   }
   await finish(r)
   signal?.throwIfAborted()
-  return { version, ...summary, fields }
+  return { version, ...summary, fields: fields.concat(characters.flat()) }
 }

@@ -1,4 +1,7 @@
+import { decode, encode } from '@msgpack/msgpack'
 import { describe, expect, it } from 'vitest'
+import { inspectFile, prepareCopy, verifyCopy } from '../../src/document/files'
+import { changes, Workspace } from '../../src/document/workspace'
 import { sampleCard, samplePreview } from '../fixtures/kk'
 import { cardKind } from '../../src/formats/kk/png'
 import { readStudio } from '../../src/formats/studio'
@@ -18,6 +21,42 @@ function extension(version: number, length: number) {
   return header
 }
 
+function actorWithStatus() {
+  const raw = Buffer.from(sampleCard().subarray(start))
+  const version = 5 + raw[4]!
+  const preview = version + 1 + raw[version]!
+  const table = preview + 4 + raw.readUInt32LE(preview)
+  const length = table + 4 + raw.readUInt32LE(table)
+  const blocks = decode(raw.subarray(table + 4, length)) as {
+    lstInfo: { name: string; pos: number; size: number }[]
+  }
+  const status = blocks.lstInfo.at(-1)!
+  expect(status.name).toBe('Status')
+  const values = encode(
+    {
+      version: '0.0.0',
+      other: { eyesOpenMax: 0.125, eyesBlink: false },
+      eyesOpenMax: 0.875,
+      eyesBlink: true,
+      mouthOpenMax: 0.75,
+    },
+    { forceFloat32: true },
+  )
+  status.size = values.length
+  const directory = encode(blocks)
+  raw.writeUInt32LE(directory.length, table)
+  raw.writeBigUInt64LE(BigInt(status.pos + status.size), length)
+  return {
+    bytes: Buffer.concat([
+      raw.subarray(0, table + 4),
+      directory,
+      raw.subarray(length, length + 8 + status.pos),
+      values,
+    ]),
+    statusSize: values.length,
+  }
+}
+
 // Replace the sample's folder and its single child with a character and an independent extension.
 function embedded() {
   const scene = sampleStudio()
@@ -25,7 +64,7 @@ function embedded() {
   const camera = 4 + 45 + 9 + 1
   const header = Buffer.alloc(4 + 4 + 45 + 4)
   header.writeInt32LE(1, 53)
-  const actor = sampleCard().subarray(start)
+  const { bytes: actor, statusSize } = actorWithStatus()
   const sidecar = Buffer.alloc(5380 - 13)
   // A map containing one opaque binary value, including a false boundary marker.
   sidecar.set([0x81, 0xa1, 0x78, 0xc5, 0x14, 0xf1])
@@ -45,7 +84,22 @@ function embedded() {
     extension(3, 1),
     Buffer.from([0x80]),
   ])
-  return { data, at: tree + header.length + actor.length }
+  return {
+    data,
+    at: tree + header.length + actor.length,
+    statusSize,
+    actorSize: header.length + actor.length + 5380 + records.length + 3 + pose.length,
+  }
+}
+
+function twoActors() {
+  const { data, at, statusSize, actorSize } = embedded()
+  const duplicate = Buffer.from(data.subarray(tree, tree + actorSize))
+  duplicate.writeInt32LE(42, 0)
+  duplicate.writeInt32LE(42, 8)
+  data.writeInt32LE(2, tree - 4)
+  const file = Buffer.concat([data.subarray(0, tree), duplicate, data.subarray(tree)])
+  return { file, at, statusSize, actorSize }
 }
 
 describe('Studio cameras', () => {
@@ -67,6 +121,8 @@ describe('Studio cameras', () => {
       label: 'Camera FOV',
       value: 23,
       offset: fov,
+      encoding: 'f32le',
+      unit: 'degrees',
     })
     for (let i = 1; i <= 10; i++)
       expect(scene.fields[i]).toMatchObject({
@@ -123,6 +179,122 @@ describe('Studio cameras', () => {
       const bad = Buffer.from(data)
       bad.writeInt32LE(n, offset)
       await expect(readStudio(memorySource(bad))).rejects.toThrow()
+    }
+  })
+
+  it('resolves two actors by original key and keeps eye and mouth storage distinct', async () => {
+    const { file, at, statusSize, actorSize } = twoActors()
+    const scene = await readStudio(memorySource(file))
+    expect(scene.characterCount).toBe(2)
+    expect(scene.fields.slice(11).map((f) => [f.id, f.value, f.unit, f.encoding])).toEqual(
+      [42, 0].flatMap((id) => [
+        ['character/' + id + '/eyes', 0.875, 'weight', 'f32be'],
+        ['character/' + id + '/blink', 1, 'flag', 'bool'],
+        ['character/' + id + '/mouth', 0, 'weight', 'f32le'],
+      ]),
+    )
+    const [eye, blink, mouth] = scene.fields.slice(14)
+    expect(file[eye!.offset - 1]).toBe(0xca)
+    expect(file[blink!.offset]).toBe(0xc3)
+    expect(mouth!.offset).toBe(at + actorSize + 5380 + 12 + 33)
+    file.writeFloatBE(0.682, eye!.offset)
+    file[blink!.offset] = 0xc2
+    file.writeFloatLE(0.247, mouth!.offset)
+    const actual = await readStudio(memorySource(file))
+    expect(actual.fields.slice(11).map((f) => f.value)).toEqual([
+      0.875,
+      1,
+      0,
+      Math.fround(0.682),
+      0,
+      Math.fround(0.247),
+    ])
+    const end = at + actorSize
+    expect(decode(file.subarray(end - statusSize, end))).toEqual({
+      version: '0.0.0',
+      other: { eyesOpenMax: 0.125, eyesBlink: false },
+      eyesOpenMax: Math.fround(0.682),
+      eyesBlink: false,
+      mouthOpenMax: 0.75,
+    })
+    for (const [pos, tag] of [
+      [eye!.offset - 1, 0xcb],
+      [blink!.offset, 1],
+    ] as const) {
+      const bad = Buffer.from(file)
+      bad[pos] = tag
+      await expect(readStudio(memorySource(bad))).rejects.toThrow()
+    }
+  })
+
+  it('saves expressions after a camera edit, preserving the other actor and both sidecars', async () => {
+    const { file } = twoActors()
+    const source = snapshot(new Blob([file]))
+    const original = await inspectFile(source, 'scene.png')
+    const { copy } = await prepareCopy(source, [{ field: 'camera/fov', value: 29 }])
+    const restored = await inspectFile(snapshot(copy), 'saved.png')
+    const scene = new Workspace()
+    scene.add([restored, restored])
+    scene.select(scene.items[1]!.id)
+    const [eye, blink, mouth] = restored.fields.slice(14)
+    const edits = [
+      { field: 'character/0/eyes', value: 0.682 },
+      { field: 'character/0/blink', value: 0 },
+      { field: 'character/0/mouth', value: 0.247 },
+    ]
+    for (const edit of edits) {
+      scene.begin(edit.field)
+      scene.move(edit.value)
+      scene.finish()
+    }
+    expect(changes(scene.items[0]!)).toEqual([])
+    for (let i = 0; i < edits.length; i++) scene.undo()
+    expect(changes(scene.selected!)).toEqual([])
+    for (let i = 0; i < edits.length; i++) scene.redo()
+    const updates = changes(scene.selected!)
+    expect(updates).toEqual(edits.map(({ field, value }) => ({ field, value: Math.fround(value) })))
+    await expect(verifyCopy(restored, copy, updates)).rejects.toThrow('Mismatch')
+    const { copy: saved } = await prepareCopy(restored.source, updates)
+    const expected = Buffer.from(file)
+    expected.writeFloatLE(29, original.fields[0]!.offset)
+    expected.writeFloatBE(0.682, eye!.offset)
+    expected[blink!.offset] = 0xc2
+    expected.writeFloatLE(0.247, mouth!.offset)
+    expect(Buffer.from(await saved.arrayBuffer())).toEqual(expected)
+    const reopened = await inspectFile(snapshot(saved), 'edited.png')
+    expect(reopened.fields[0]!.value).toBe(29)
+    expect(reopened.fields.slice(11).map((field) => field.value)).toEqual([
+      0.875,
+      1,
+      0,
+      Math.fround(0.682),
+      0,
+      Math.fround(0.247),
+    ])
+    const back = [0, 14, 15, 16].map((index) => ({
+      field: original.fields[index]!.id,
+      value: original.fields[index]!.value,
+    }))
+    const { copy: reverted } = await prepareCopy(reopened.source, back)
+    expect(Buffer.from(await reverted.arrayBuffer())).toEqual(file)
+  })
+
+  it('checks each expression type before recording an edit or writing a copy', async () => {
+    const { file } = twoActors()
+    const source = snapshot(new Blob([file]))
+    const scene = new Workspace()
+    scene.add([await inspectFile(source, 'scene.png')])
+    for (const edit of [
+      { field: 'character/42/blink', value: 0.5 },
+      { field: 'character/0/blink', value: 2 },
+      { field: 'character/42/eyes', value: 1.1 },
+      { field: 'character/0/mouth', value: -0.5 },
+    ]) {
+      await expect(prepareCopy(source, [edit])).rejects.toThrow()
+      scene.begin(edit.field)
+      expect(() => scene.move(edit.value)).toThrow()
+      scene.cancel()
+      expect(changes(scene.selected!)).toEqual([])
     }
   })
 
