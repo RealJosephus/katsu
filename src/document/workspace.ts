@@ -1,6 +1,7 @@
 import type { Snapshot } from '../io/patch'
 import type { Span } from '../io/source'
 import type { ZipEntry } from '../assets/zip'
+import type { ZipManifest } from '../assets/manifest'
 import type { TimelineTrack } from '../timeline'
 import type { SceneBindings } from '../formats/studio/bindings'
 import { History } from './history'
@@ -40,6 +41,7 @@ export interface Asset {
   readonly inspection?: { readonly range: Span; readonly bytes: Uint8Array<ArrayBuffer> }
   readonly trackLinks?: readonly TrackLink[]
   readonly members?: readonly ArchiveMember[]
+  readonly manifest?: ZipManifest
 }
 export interface Edit {
   readonly field: string

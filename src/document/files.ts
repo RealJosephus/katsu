@@ -1,5 +1,6 @@
 import { readCard } from '../formats/kk'
 import { readZipDirectory } from '../assets/zip'
+import { readManifest } from '../assets/manifest'
 import { inspectScene, readTracks, sceneChange, verifyScene } from './scene'
 import { writeStudio } from '../formats/studio/extension'
 import { cardKind } from '../formats/kk/png'
@@ -26,6 +27,14 @@ async function parse(
     case 0x504b0506:
     case 0x504b0606: {
       const directory = await readZipDirectory(source, signal)
+      let manifest
+      let issue = ''
+      try {
+        manifest = await readManifest(source, directory, signal)
+      } catch (error) {
+        signal?.throwIfAborted()
+        issue = 'Manifest unavailable · ' + (error instanceof Error ? error.message : String(error))
+      }
       const names = new Set<string>()
       let blocked = 0
       const members = directory.entries.map(
@@ -49,10 +58,12 @@ async function parse(
         version: directory.zip64 ? 'ZIP64' : 'ZIP',
         fields: [],
         members,
+        ...(manifest && { manifest }),
         sections: [
           'Entries ' + members.length,
           'Repeated names ' + (members.length - names.size),
           'Blocked ' + blocked,
+          ...(issue ? [issue] : []),
         ],
       }
     }
@@ -98,7 +109,7 @@ async function parse(
         return { format: 'timeline', version: 'Timeline XML', ...readTracks(doc.tracks) }
       }
       throw new Error(
-        'Unsupported signature at byte 0. Choose VMD, VRMA, Timeline XML or a supported PNG.',
+        'Unsupported signature at byte 0. Choose VMD, VRMA, Timeline XML, ZIP or a supported PNG.',
       )
     }
   }
