@@ -116,6 +116,49 @@ for (const level of ['core', 'compatibility'] as const) {
           const otherValues = Array.from(await read(otherStream.buffer))
           const restored = part.deform({ revision: 2, world })
           const secondError = compare(await read(restored.buffer), false)
+          // Alternate spherical and dual-quaternion vertices over a new batch boundary.
+          const deforms = new Uint8Array(count)
+          const c = new Float32Array(count * 3),
+            r0 = c.slice(),
+            r1 = c.slice()
+          for (let i = 0; i < count; i++) {
+            deforms[i] = i % 2 === 0 ? 3 : 4
+            r0[i * 3 + 1] = 1
+            r1[i * 3 + 1] = -1
+            positions.set([1, 0, 0], i * 3)
+            delta.set([0, 0.25, 0], i * 3)
+            joints.set([0, 1, -1, -1], i * 4)
+            weights.set([0.75, 0.25, 0, 0], i * 4)
+          }
+          const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+          const binds = Float32Array.of(...identity, ...identity)
+          const special = pipeline.prepare({
+            ...source,
+            inverseBind: binds,
+            deforms,
+            sdef: { c, r0, r1 },
+          })
+          const invalid = failure(() => special.deform({ revision: 1, world }))
+          const pose = Float32Array.of(0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 2, 0, 0, 1, ...identity)
+          const data = await read(special.deform({ revision: 1, world: pose, delta }).buffer)
+          special.destroy()
+          const half = 0.75 * Math.SQRT1_2
+          const norm = half ** 2 + (half + 0.25) ** 2
+          const angle = 2 * Math.atan2(half, half + 0.25)
+          // Spherical pivot correction contributes -3/16 on each axis.
+          const answers = [
+            [(3 * Math.PI) / 8, 1.5 - 3 / 16, -3 / 16],
+            [angle, (2 * half * (2 * half + 0.25)) / norm, (-0.5 * half) / norm],
+          ] as const
+          let specialError = 0
+          for (let i = 0; i < count; i++) {
+            const [theta, tx, ty] = answers[i % 2]!
+            const x = Math.cos(theta),
+              y = Math.sin(theta)
+            const expected = [tx + x - 0.25 * y, ty + y + 0.25 * x, 0, 1, x, y, 0, 0]
+            for (let k = 0; k < 8; k++)
+              specialError = Math.max(specialError, Math.abs(data[i * 8 + k]! - expected[k]!))
+          }
           part.destroy()
           part.destroy()
           other.destroy()
@@ -123,6 +166,9 @@ for (const level of ['core', 'compatibility'] as const) {
           rejected.push(failure(() => part.deform({ revision: 3, world })))
           return {
             firstError,
+            specialError,
+            samples: Array.from(data.subarray(0, 16)),
+            invalid,
             secondError,
             reused,
             otherValues,
@@ -154,6 +200,8 @@ for (const level of ['core', 'compatibility'] as const) {
       expect(result.rejected[4]).toContain('Inactive skin part')
       expect(result.firstError).toBeLessThan(1e-5)
       expect(result.secondError).toBeLessThan(1e-5)
+      expect(result.specialError, JSON.stringify(result.samples)).toBeLessThan(1e-5)
+      expect(result.invalid).toContain('Non-rigid transform')
       // Reflection can produce negative zero. Compare every component numerically.
       const expected = [0.75, 1, 2, 1, -1, 0, 0, 0]
       expect(result.otherValues).toHaveLength(expected.length)

@@ -5,6 +5,9 @@ export interface SkinSource {
   readonly weights: Float32Array
   readonly joints: Int32Array
   readonly inverseBind: Float32Array
+  /** PMX deformation tags in vertex order. Absent for ordinary linear skins. */
+  readonly deforms?: Uint8Array
+  readonly sdef?: { readonly c: Float32Array; readonly r0: Float32Array; readonly r1: Float32Array }
 }
 
 export interface SkinFrame {
@@ -29,6 +32,29 @@ export function matrixCount(matrices: Float32Array, label: string) {
   if (!(matrices instanceof Float32Array) || matrices.length % 16)
     throw new RangeError('Invalid ' + label + ' matrix array')
   return matrices.length / 16
+}
+
+/** SDEF and dual quaternions require rotations and translations without shear or scale. */
+export function checkRigidPalette(data: Float32Array, active: readonly number[]) {
+  for (const index of active) {
+    const base = index * 16
+    const x = data.subarray(base, base + 3),
+      y = data.subarray(base + 4, base + 7),
+      z = data.subarray(base + 8, base + 11)
+    if (
+      data[base + 3] !== 0 ||
+      data[base + 7] !== 0 ||
+      data[base + 11] !== 0 ||
+      data[base + 15] !== 1 ||
+      Math.abs(Math.hypot(...x) - 1) > 1e-5 ||
+      Math.abs(Math.hypot(...y) - 1) > 1e-5 ||
+      Math.abs(x[0]! * y[0]! + x[1]! * y[1]! + x[2]! * y[2]!) > 1e-5 ||
+      Math.abs(x[1]! * y[2]! - x[2]! * y[1]! - z[0]!) > 1e-5 ||
+      Math.abs(x[2]! * y[0]! - x[0]! * y[2]! - z[1]!) > 1e-5 ||
+      Math.abs(x[0]! * y[1]! - x[1]! * y[0]! - z[2]!) > 1e-5
+    )
+      throw new RangeError('Non-rigid transform in SDEF or QDEF palette')
+  }
 }
 
 export function gatherMatrices(
@@ -61,8 +87,34 @@ export function indexSkin(source: SkinSource) {
   checkVector(weights, vertexCount * 4, 'weight')
   if (!(joints instanceof Int32Array) || joints.length !== vertexCount * 4)
     throw new RangeError('Invalid joint array')
+  if (source.deforms) {
+    if (!(source.deforms instanceof Uint8Array) || source.deforms.length !== vertexCount)
+      throw new RangeError('Invalid deformation tags')
+    if (source.deforms.includes(3)) {
+      if (!source.sdef) throw new RangeError('Missing SDEF parameters')
+      for (const key of ['c', 'r0', 'r1'] as const)
+        checkVector(source.sdef[key], vertexCount * 3, 'SDEF ' + key)
+    }
+    for (const [i, tag] of source.deforms.entries()) {
+      if (tag > 4) throw new RangeError('Unknown deformation at vertex ' + i)
+      const start = i * 4
+      if (
+        tag === 3 &&
+        (weights[start + 2] ||
+          weights[start + 3] ||
+          Math.abs(weights[start]! + weights[start + 1]! - 1) > 1e-6)
+      )
+        throw new RangeError('Invalid SDEF weights at vertex ' + i)
+      if (tag === 4) {
+        const row = weights.subarray(start, start + 4)
+        if (!row.some((x) => x > 0) || row.some((x) => x < 0))
+          throw new RangeError('Invalid QDEF weights at vertex ' + i)
+      }
+    }
+  }
   const count = matrixCount(inverseBind, 'inverse bind')
   const compact = new Map<number, number>()
+  const rigid = new Set<number>()
   const indices = new Uint32Array(joints.length)
   for (let i = 0; i < joints.length; ++i) {
     if (weights[i] === 0) continue
@@ -72,11 +124,12 @@ export function indexSkin(source: SkinSource) {
         'Invalid joint ' + slot + ' at vertex ' + Math.floor(i / 4) + ', influence ' + (i % 4),
       )
     const dense = compact.get(slot) ?? compact.size
+    if ((source.deforms?.[Math.floor(i / 4)] ?? 0) >= 3) rigid.add(dense)
     indices[i] = dense
     compact.set(slot, dense)
   }
   if (!compact.size) throw new RangeError('No weighted joints in this part')
-  return { vertexCount, indices, slots: [...compact.keys()] }
+  return { vertexCount, indices, slots: [...compact.keys()], rigid: [...rigid] }
 }
 
 type Limits = Pick<
@@ -92,6 +145,7 @@ type Limits = Pick<
 >
 
 export const sourceStride = 64
+export const sdefStride = 48
 export const vertexStride = 32
 
 export function skinWorkgroup(limits: Limits) {
@@ -106,7 +160,7 @@ export function skinWorkgroup(limits: Limits) {
   return width
 }
 
-export function skinBatch(limits: Limits, vertexCount: number, usedSlots: number) {
+export function skinBatch(limits: Limits, vertexCount: number, usedSlots: number, hasSdef = false) {
   const binding = Math.min(limits.maxStorageBufferBindingSize, limits.maxBufferSize)
   const dispatch = skinWorkgroup(limits) * limits.maxComputeWorkgroupsPerDimension
   if (usedSlots * 64 > binding || usedSlots > dispatch)
@@ -115,7 +169,8 @@ export function skinBatch(limits: Limits, vertexCount: number, usedSlots: number
     throw new RangeError('The skin vertex stream exceeds the device buffer limit')
   // Keep the staging allocation at most 4 MiB. Subsequent output bindings
   // must start at multiples of the device's storage offset alignment.
-  const capacity = Math.min(65536, Math.floor(binding / sourceStride), dispatch)
+  const stride = sourceStride + (hasSdef ? sdefStride : 0)
+  const capacity = Math.min(Math.floor(Math.min(4 * 1024 * 1024, binding) / stride), dispatch)
   if (vertexCount <= capacity) return vertexCount
   const multiple = Math.max(1, limits.minStorageBufferOffsetAlignment / vertexStride)
   const batch = Math.floor(capacity / multiple) * multiple

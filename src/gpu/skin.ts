@@ -1,11 +1,13 @@
 import shader from './skin.wgsl?raw'
 import {
   checkVector,
+  checkRigidPalette,
   gatherMatrices,
   indexSkin,
   skinBatch,
   skinWorkgroup,
   sourceStride,
+  sdefStride,
   vertexStride,
   type SkinFrame,
   type SkinSource,
@@ -49,11 +51,21 @@ interface Batch {
 }
 
 function packSource(source: SkinSource, indices: Uint32Array, start: number, count: number) {
-  const data = new Float32Array(count * (sourceStride / 4))
+  const stride = sourceStride + (source.sdef ? sdefStride : 0)
+  const data = new Float32Array(count * (stride / 4))
   const joints = new Uint32Array(data.buffer)
   for (let i = 0; i < count; ++i) {
     const vertex = start + i
     const offset = i * 16
+    joints[offset + 3] = source.deforms?.[vertex] ?? 0
+    if (source.sdef && source.deforms?.[vertex] === 3) {
+      const base = count * 16 + i * 12
+      for (let c = 0; c < 3; c++) {
+        data[base + c] = source.sdef.c[vertex * 3 + c]!
+        data[base + 4 + c] = source.sdef.r0[vertex * 3 + c]!
+        data[base + 8 + c] = source.sdef.r1[vertex * 3 + c]!
+      }
+    }
     for (let c = 0; c < 3; ++c) {
       data[offset + c] = source.positions[vertex * 3 + c]!
       data[offset + 4 + c] = source.normals[vertex * 3 + c]!
@@ -79,7 +91,7 @@ function packMorph(data: Float32Array, batch: Batch, frame: SkinFrame) {
 /** One pipeline per device. Both feature levels bind storage only in compute. */
 export async function createSkinPipeline(device: GPUDevice): Promise<SkinPipeline> {
   const width = skinWorkgroup(device.limits)
-  const module = device.createShaderModule({ code: shader, label: 'Linear skinning' })
+  const module = device.createShaderModule({ code: shader, label: 'Vertex skinning' })
   const compute = (entryPoint: string) =>
     device.createComputePipelineAsync({
       label: 'Skin ' + entryPoint,
@@ -100,10 +112,11 @@ export async function createSkinPipeline(device: GPUDevice): Promise<SkinPipelin
   function prepare(source: SkinSource, signal?: AbortSignal): SkinPart {
     signal?.throwIfAborted()
     if (lost) throw new Error('Skin device lost')
-    const { vertexCount, indices, slots } = indexSkin(source)
-    const batchSize = skinBatch(limits, vertexCount, slots.length)
+    const { vertexCount, indices, slots, rigid } = indexSkin(source)
+    const batchSize = skinBatch(limits, vertexCount, slots.length, !!source.sdef)
     const matrices = new Float32Array(slots.length * 16)
     const extraBindSlots = gatherMatrices(source.inverseBind, slots, matrices, 'inverse bind')
+    checkRigidPalette(matrices, rigid)
     const owned: GPUBuffer[] = []
     let destroyed = false
     const destroy = () => {
@@ -138,9 +151,10 @@ export async function createSkinPipeline(device: GPUDevice): Promise<SkinPipelin
       for (let start = 0; start < vertexCount; start += batchSize) {
         signal?.throwIfAborted()
         const count = Math.min(vertexCount - start, batchSize)
-        const input = buffer('Skin source', count * sourceStride)
+        const packed = packSource(source, indices, start, count)
+        const input = buffer('Skin source', packed.byteLength)
         const morph = buffer('Local morphs', count * vertexStride)
-        queue.writeBuffer(input, 0, packSource(source, indices, start, count))
+        queue.writeBuffer(input, 0, packed)
         const group = device.createBindGroup({
           layout: meshLayout,
           entries: [
@@ -174,6 +188,7 @@ export async function createSkinPipeline(device: GPUDevice): Promise<SkinPipelin
           if (latest && revision < latest.revision) throw new Error('Stale skin revision')
           if (latest?.revision === revision) return latest
           const extraWorldSlots = gatherMatrices(frame.world, slots, matrices, 'world')
+          checkRigidPalette(matrices, rigid)
           if (delta !== undefined) checkVector(delta, vertexCount * 3, 'position morph')
           if (normalDelta !== undefined) checkVector(normalDelta, vertexCount * 3, 'normal morph')
 
