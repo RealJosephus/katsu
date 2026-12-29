@@ -101,6 +101,22 @@ describe('VRMA expression keys', () => {
     expect(untouched).toEqual(sample)
   })
 
+  it('distinguishes signed zero in the edited sample and rejects float32 underflow', () => {
+    const source = sampleVrma()
+    const key = readVrma(source).fields[0]!
+    expect(key.value).toBe(0)
+    const update = new Map([[key.id, -0]])
+    const copy = writeVrma(source, update)
+    verifyVrma(source, copy, update)
+    const { fields } = readVrma(copy)
+    expect(fields[0]!.value).toBe(-0)
+    expect(fields[7]!.value).toBe(0)
+    expect(Buffer.from(copy).readUInt32LE(fields[0]!.offset)).toBe(0x80000000)
+    expect(writeVrma(copy, update)).toEqual(copy)
+    expect(() => verifyVrma(source, source, update)).toThrow('Incorrect weight')
+    expect(() => writeVrma(source, new Map([[key.id, Number.MIN_VALUE]]))).toThrow('underflows')
+  })
+
   it('isolates one clip, then edits the other after reopening without growing the BIN again', () => {
     const source = sampleVrma()
     const original = open(source)

@@ -49,7 +49,9 @@ function plan(bytes: Uint8Array, changes: ReadonlyMap<string, number>) {
         Number.isFinite(value) && value >= 0 && value <= 1,
         'Weight must be in [0, 1] at ' + key.id,
       )
-      if (Math.fround(value) === key.value) continue
+      const stored = Math.fround(value)
+      check(value === 0 || stored !== 0, 'Weight underflows float32 at ' + key.id)
+      if (Object.is(stored, key.value)) continue
       copy ??= new Uint8Array(bytes.subarray(offset, offset + length))
       new DataView(copy.buffer).setFloat32(key.offset - offset, value, true)
     }
@@ -123,7 +125,7 @@ export function verifyVrma(
     for (const [j, key] of track.keys.entries()) {
       const read = keys[j]!
       const value = Math.fround(changes.get(key.id) ?? key.value)
-      check(read.id === key.id && read.value === value, 'Incorrect weight at ' + key.id)
+      check(read.id === key.id && Object.is(read.value, value), 'Incorrect weight at ' + key.id)
     }
   }
 
