@@ -8,6 +8,8 @@ import { inspectScene, readTracks, sceneChange, verifyScene } from './scene'
 import { writeStudio } from '../formats/studio/extension'
 import { cardKind } from '../formats/kk/png'
 import { readMotion } from '../formats/vmd'
+import { pmxAsset, nameEdits } from './pmx'
+import { renameModel, verifyModel } from '../formats/pmx/names'
 import { readVrma, writeVrma, verifyVrma } from '../formats/vrma'
 import { parseGlb, record } from '../formats/glb'
 import { inspectAvatar, renameAvatar, verifyAvatar } from '../formats/vrm'
@@ -28,6 +30,8 @@ async function parse(
   const header = await source.read(0, 4, signal)
   const magic = new DataView(header.buffer).getUint32(0)
   switch (magic) {
+    case 0x504d5820:
+      return pmxAsset(await source.read(0, source.size, signal))
     case 0x556e6974: {
       const bundle = await readUnityDirectory(source, decodeUnityBlock, signal)
       return {
@@ -150,7 +154,7 @@ async function parse(
         return { format: 'timeline', version: 'Timeline XML', ...readTracks(doc.tracks) }
       }
       throw new Error(
-        'Unsupported signature at byte 0. Choose VMD, VRM, VRMA, Timeline XML, ZIP, UnityFS or a supported PNG.',
+        'Unsupported signature at byte 0. Choose VMD, PMX, VRM, VRMA, Timeline XML, ZIP, UnityFS or a supported PNG.',
       )
     }
   }
@@ -238,6 +242,7 @@ function needsRewrite(asset: Asset, edits: readonly Edit[]) {
     (asset.format === 'outfit' ||
       asset.format === 'vrma' ||
       asset.format === 'vrm' ||
+      asset.format === 'pmx' ||
       asset.format === 'timeline')
   )
 }
@@ -286,6 +291,7 @@ export async function verifyCopy(
   const staged = await reader(after.source).read(0, copy.size, signal)
   if (asset.format === 'vrma') verifyVrma(before, staged, numbers(values))
   else if (asset.format === 'vrm') verifyAvatar(before, staged, editedName(values))
+  else if (asset.format === 'pmx') verifyModel(before, staged, nameEdits(values))
   else if (asset.format === 'timeline') verifyTimeline(before, staged, numbers(values))
   else verifyOutfit(before, staged, editedName(values))
   return 'Size change ' + (copy.size - source.size) + ' B'
@@ -313,9 +319,11 @@ export async function prepareCopy(
         ? writeVrma(before, numbers(values))
         : asset.format === 'vrm'
           ? renameAvatar(before, editedName(values))
-          : asset.format === 'timeline'
-            ? writeTimeline(before, numbers(values))
-            : renameOutfit(before, editedName(values))
+          : asset.format === 'pmx'
+            ? renameModel(before, nameEdits(values))
+            : asset.format === 'timeline'
+              ? writeTimeline(before, numbers(values))
+              : renameOutfit(before, editedName(values))
     copy = new Blob([bytes], { type: source.blob.type })
   }
   const difference = await verifyCopy(asset, copy, edits, signal)

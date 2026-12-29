@@ -8,9 +8,11 @@ import type { SceneBindings } from '../formats/studio/bindings'
 import { History } from './history'
 import type { Avatar } from '../formats/vrm/avatar'
 import { validName } from '../formats/vrm'
+import { modelName } from '../formats/pmx/names'
+import type { ModelOverview } from './pmx'
 
 export type Format =
-  'vmd' | 'card' | 'vrma' | 'vrm' | 'outfit' | 'studio' | 'timeline' | 'zip' | 'unity'
+  'vmd' | 'pmx' | 'card' | 'vrma' | 'vrm' | 'outfit' | 'studio' | 'timeline' | 'zip' | 'unity'
 export type ArchiveMember = Pick<
   ZipEntry,
   'name' | 'method' | 'size' | 'packedSize' | 'checksum' | 'issue' | 'directory' | 'localOffset'
@@ -53,6 +55,7 @@ export interface Asset {
   readonly manifest?: ZipManifest
   readonly bundle?: UnityDirectory
   readonly avatar?: Avatar
+  readonly pmx?: ModelOverview
 }
 export interface Edit {
   readonly field: string
@@ -68,6 +71,7 @@ export interface Instance {
 
 export function checkedValue(format: Format, value: Value, field?: Field): Value {
   if (format === 'vrm') return validName(value, field?.allowEmpty === true)
+  if (format === 'pmx') return modelName(value)
   if (format === 'outfit') {
     if (typeof value !== 'string') throw new Error('Expected an outfit name')
     return value

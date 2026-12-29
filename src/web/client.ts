@@ -81,6 +81,7 @@ export async function run<K extends Request['kind']>(
         else {
           if ('asset' in data) {
             if (
+              data.asset.format === 'pmx' ||
               data.asset.format === 'unity' ||
               data.asset.format === 'zip' ||
               data.asset.format === 'vrm'
@@ -110,7 +111,7 @@ export function copyName(name: string, format: string) {
         ? /\.zipmod$/i.test(name)
           ? 'zipmod'
           : 'zip'
-        : format === 'vrma' || format === 'vrm' || format === 'vmd'
+        : format === 'pmx' || format === 'vrma' || format === 'vrm' || format === 'vmd'
           ? format
           : format === 'timeline'
             ? 'xml'

@@ -187,25 +187,4 @@ export function readVrmScene(bytes: Uint8Array): VrmScene {
   return { avatar, parts }
 }
 
-/** Mesh accessors and skin data can be shared by multiple nodes and primitives. */
-export function vrmTransfers(scene: VrmScene) {
-  const buffers = new Set<ArrayBuffer>()
-  for (const { mesh, rig } of scene.parts) {
-    const fields = [
-      mesh.positions,
-      mesh.normals,
-      mesh.weights,
-      mesh.joints,
-      mesh.indices,
-      mesh.inverseBind,
-      rig.world,
-      rig.blendShapeWeights,
-    ]
-    for (const target of mesh.blendShapes.channels) {
-      if ('positions' in target && target.positions) fields.push(target.positions)
-      if ('normals' in target && target.normals) fields.push(target.normals)
-    }
-    for (const view of fields) if (view.buffer instanceof ArrayBuffer) buffers.add(view.buffer)
-  }
-  return [...buffers]
-}
+export { linearTransfers as vrmTransfers } from './geometry'
