@@ -1,9 +1,8 @@
-import { poseRig } from '../assets/rig'
+import { jointPalette, type Quaternion, type TransformNode } from '../assets/transforms'
 import { shapeEvaluator } from './shapes'
 import type { RiggedScene } from './unity'
 import type { Point } from './camera'
 
-type Quaternion = readonly [number, number, number, number]
 const zero: Point = [0, 0, 0]
 
 function multiply([x, y, z, w]: Quaternion, [i, j, k, r]: Quaternion): Quaternion {
@@ -15,7 +14,7 @@ function multiply([x, y, z, w]: Quaternion, [i, j, k, r]: Quaternion): Quaternio
   ]
 }
 
-/** Intrinsic X, Y, Z offsets after the stored Unity local rotation. */
+/** Intrinsic X, Y, Z offsets after the stored local rotation. */
 function relative(source: Quaternion, angles: Point) {
   let result = source
   for (const [axis, angle] of angles.entries()) {
@@ -85,16 +84,19 @@ export function createPose({ parts }: RiggedScene) {
     }
   }
   function frames(): readonly PoseFrame[] {
+    const matrices = new Map<bigint, Float64Array>()
+    function rotation(node: TransformNode) {
+      const angles = rotations.get(node.id)
+      return angles ? relative(node.rotation, angles) : node.rotation
+    }
     return rows.map((row) => {
       if (!row.jointsDirty && !row.shapesDirty) return row.frame
       let world = row.frame.world
       if (row.jointsDirty) {
-        const overrides = new Map<bigint, Quaternion>()
-        for (const [id, angles] of rotations) {
-          const node = row.rig.nodes.get(id)
-          if (node) overrides.set(id, relative(node.rotation, angles))
-        }
-        world = overrides.size ? poseRig(row.rig, overrides).world : row.rig.world
+        const { nodes, bones } = row.rig
+        world = Array.from(rotations.keys()).some((id) => nodes.has(id))
+          ? jointPalette(nodes, bones, matrices, rotation)
+          : row.rig.world
       }
       const offsets = row.shapesDirty ? row.evaluate(row.weights) : row.frame
       row.frame = { ...offsets, world, revision: row.frame.revision + 1 }

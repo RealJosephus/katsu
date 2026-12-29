@@ -1,21 +1,12 @@
+import { jointPalette, type TransformNode, type Quaternion, type Vector } from './transforms'
 import { assertOrigin, type ByteSource, type Origin } from '../io/source'
 import { rigFields } from './rigFields'
 import { locateObject, type SerializedFile } from './serialized'
 
-type Vector = readonly [number, number, number]
-type Quaternion = readonly [number, number, number, number]
-
-export interface RigNode {
-  readonly id: bigint
+export interface RigNode extends TransformNode {
   readonly gameObjectId: bigint
-  readonly name: string
-  readonly parent: bigint | null
   /** Original links can also include siblings outside the selected renderer's ancestor closure. */
   readonly children: readonly bigint[]
-  readonly position: Vector
-  /** Local quaternion in Unity x, y, z, w order. */
-  readonly rotation: Quaternion
-  readonly scale: Vector
 }
 
 export interface UnityRig {
@@ -50,63 +41,14 @@ function rotation(values: ArrayLike<number>, id: bigint): Quaternion {
   return Object.freeze([x, y, z, w])
 }
 
-/** T * R * S in the original Unity axes. Preserve signed scales and parent shear. */
-function matrix(node: RigNode, parent?: Float64Array) {
-  const [x, y, z, w] = node.rotation
-  const [sx, sy, sz] = node.scale
-  const [px, py, pz] = node.position
-  const result = Float64Array.of(
-    (1 - 2 * (y * y + z * z)) * sx,
-    2 * (x * y + z * w) * sx,
-    2 * (x * z - y * w) * sx,
-    0,
-    2 * (x * y - z * w) * sy,
-    (1 - 2 * (x * x + z * z)) * sy,
-    2 * (y * z + x * w) * sy,
-    0,
-    2 * (x * z + y * w) * sz,
-    2 * (y * z - x * w) * sz,
-    (1 - 2 * (x * x + y * y)) * sz,
-    0,
-    px,
-    py,
-    pz,
-    1,
-  )
-  if (parent) {
-    for (let i = 0; i < 16; i += 4) {
-      const a = result[i]!,
-        b = result[i + 1]!,
-        c = result[i + 2]!,
-        d = result[i + 3]!
-      for (let row = 0; row < 3; row++)
-        result[i + row] =
-          parent[row]! * a + parent[row + 4]! * b + parent[row + 8]! * c + parent[row + 12]! * d
-    }
-  }
-  if (!result.every((v) => Number.isFinite(Math.fround(v))))
-    throw new Error('World matrix overflow at Transform ' + node.id)
-  return result
-}
-
 function evaluate(
   rig: Omit<UnityRig, 'world' | 'rendererWorld'>,
   matrices: Map<bigint, Float64Array>,
 ): UnityRig {
-  function get(id: bigint) {
-    const world = matrices.get(id)
-    if (!world) throw new Error('Missing ancestor or unordered Transform ' + id)
-    return world
-  }
-  for (const node of rig.nodes.values()) {
-    if (!matrices.has(node.id))
-      matrices.set(node.id, matrix(node, node.parent === null ? undefined : get(node.parent)))
-  }
-  const world = new Float32Array(rig.bones.length * 16)
-  rig.bones.forEach((id, i) => {
-    if (id !== null) world.set(get(id), i * 16)
-  })
-  return { ...rig, world, rendererWorld: new Float32Array(get(rig.transformId)) }
+  const world = jointPalette(rig.nodes, rig.bones, matrices)
+  const renderer = matrices.get(rig.transformId)
+  if (!renderer) throw new Error('Missing renderer Transform ' + rig.transformId)
+  return { ...rig, world, rendererWorld: new Float32Array(renderer) }
 }
 
 /** Replace absolute local rotations by Transform PathID without modifying the source pose. */

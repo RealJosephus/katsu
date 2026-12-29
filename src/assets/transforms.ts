@@ -1,0 +1,74 @@
+export type Vector = readonly [number, number, number]
+export type Quaternion = readonly [number, number, number, number]
+
+export interface TransformNode {
+  readonly id: bigint
+  readonly name: string
+  readonly parent: bigint | null
+  readonly position: Vector
+  readonly rotation: Quaternion
+  readonly scale: Vector
+}
+
+/** T * R * S in the original local axes. Preserve signed scales and parent shear. */
+function matrix(node: TransformNode, parent?: Float64Array) {
+  const [x, y, z, w] = node.rotation
+  const [sx, sy, sz] = node.scale
+  const [px, py, pz] = node.position
+  const result = Float64Array.of(
+    (1 - 2 * (y * y + z * z)) * sx,
+    2 * (x * y + z * w) * sx,
+    2 * (x * z - y * w) * sx,
+    0,
+    2 * (x * y - z * w) * sy,
+    (1 - 2 * (x * x + z * z)) * sy,
+    2 * (y * z + x * w) * sy,
+    0,
+    2 * (x * z + y * w) * sz,
+    2 * (y * z - x * w) * sz,
+    (1 - 2 * (x * x + y * y)) * sz,
+    0,
+    px,
+    py,
+    pz,
+    1,
+  )
+  if (parent) {
+    for (let i = 0; i < 16; i += 4) {
+      const a = result[i]!,
+        b = result[i + 1]!,
+        c = result[i + 2]!,
+        d = result[i + 3]!
+      for (let row = 0; row < 3; row++)
+        result[i + row] =
+          parent[row]! * a + parent[row + 4]! * b + parent[row + 8]! * c + parent[row + 12]! * d
+    }
+  }
+  if (!result.every((v) => Number.isFinite(Math.fround(v))))
+    throw new Error('World matrix overflow at Transform ' + node.id)
+  return result
+}
+
+/** A cache is scoped to one scene and one pose revision. Parents come first. */
+export function jointPalette(
+  nodes: ReadonlyMap<bigint, TransformNode>,
+  bones: readonly (bigint | null)[],
+  matrices: Map<bigint, Float64Array>,
+  rotation?: (node: TransformNode) => Quaternion,
+) {
+  function get(id: bigint) {
+    const world = matrices.get(id)
+    if (!world) throw new Error('Missing ancestor or unordered Transform ' + id)
+    return world
+  }
+  for (const node of nodes.values()) {
+    if (matrices.has(node.id)) continue
+    const local = rotation ? { ...node, rotation: rotation(node) } : node
+    matrices.set(node.id, matrix(local, node.parent === null ? undefined : get(node.parent)))
+  }
+  const world = new Float32Array(bones.length * 16)
+  bones.forEach((id, i) => {
+    if (id !== null) world.set(get(id), i * 16)
+  })
+  return world
+}
