@@ -108,11 +108,26 @@ export async function createViewport(
   lease: GpuLease,
   format: GPUTextureFormat,
   sources: readonly Drawable[],
+  surfaceIds?: readonly number[],
 ) {
   const { device, signal } = lease
   signal.throwIfAborted()
   if (!sources.length) throw new Error('No geometry')
-  for (const source of sources) checkSource(source)
+  const surfaces: Surface[] = []
+  const byId = new Map<number, Surface>()
+  for (const [part, source] of sources.entries()) {
+    checkSource(source)
+    for (const [section, { firstIndex, indexCount }] of source.submeshes.entries()) {
+      const id = surfaceIds ? surfaceIds[surfaces.length] : surfaces.length + 1
+      if (id === undefined || !Number.isInteger(id) || id < 1 || id > 0xffffffff || byId.has(id))
+        throw new RangeError('Invalid or duplicate surface ID')
+      const surface = { id, part, section, firstIndex, indexCount }
+      byId.set(id, surface)
+      surfaces.push(surface)
+    }
+  }
+  if (surfaceIds && surfaceIds.length !== surfaces.length)
+    throw new RangeError('Unexpected surface IDs')
   const pipeline = await pipelines(device, format)
   signal.throwIfAborted()
   const uniform = new ArrayBuffer(128)
@@ -126,7 +141,6 @@ export async function createViewport(
     entries: [{ binding: 0, resource: { buffer: camera } }],
   })
   const parts: Part[] = []
-  const surfaces: Surface[] = []
   let targets: ReturnType<typeof attachments> | undefined
   let view: View | undefined
   let serial = 0
@@ -150,7 +164,7 @@ export async function createViewport(
   }
 
   try {
-    for (const [part, source] of sources.entries()) {
+    for (const source of sources) {
       const size = Math.ceil(source.indices.byteLength / 4) * 4
       if (size > device.limits.maxBufferSize)
         throw new RangeError('Index buffer exceeds device limit')
@@ -176,8 +190,6 @@ export async function createViewport(
         skin.destroy()
         throw error
       }
-      for (const [section, { firstIndex, indexCount }] of source.submeshes.entries())
-        surfaces.push({ id: surfaces.length + 1, part, section, firstIndex, indexCount })
     }
   } catch (error) {
     destroy()
@@ -283,7 +295,7 @@ export async function createViewport(
     active()
     if (serial !== frame) throw new DOMException('View changed', 'AbortError')
     if (!sample) return null
-    const surface = surfaces[sample.objectId - 1]
+    const surface = byId.get(sample.objectId)
     if (!surface) throw new Error('Unknown surface in GPU readback')
     const part = parts[surface.part]!
     const hit = await readVertices(lease, [part.stream!], (vertices, stride) => {
