@@ -7,6 +7,34 @@ import { readOutfit, renameOutfit, verifyOutfit } from '../formats/outfit'
 import { blobSource, span, type ByteSource } from '../io/source'
 import { patch, snapshot, verifyPatch, type Snapshot, type Replacement } from '../io/patch'
 import { checkedValue, type Asset, type Edit, type Value } from './workspace'
+import {
+  isTimeScale,
+  maxTimelineBytes,
+  readTimeline,
+  writeTimeline,
+  verifyTimeline,
+  type TimelineTrack,
+} from '../timeline'
+
+function trackData(tracks: readonly TimelineTrack[]) {
+  const timeScales = tracks.filter(isTimeScale)
+  const fields = timeScales.flatMap((track) =>
+    track.keys.map((key) => ({
+      id: key.id,
+      label:
+        'Time scale · ' + key.sourceTime + ' s' + (timeScales.length > 1 ? ' · ' + track.id : ''),
+      value: key.value!,
+      offset: key.valueOffset!,
+      unit: 'scale' as const,
+    })),
+  )
+  const count = tracks.reduce((n, track) => n + track.keys.length, 0)
+  return {
+    timeScales,
+    fields,
+    sections: ['Tracks ' + tracks.length, 'Keys ' + count, 'Time scale keys ' + fields.length],
+  }
+}
 
 function reader(source: Snapshot) {
   return blobSource(source.blob, source.token, source.version)
@@ -66,8 +94,17 @@ async function parse(
         sections: ['Expression keys ' + clip.fields.length],
       }
     }
-    default:
-      throw new Error('Unsupported signature at byte 0. Choose a VMD, VRMA or KK card.')
+    default: {
+      if ([0x3c, 0x20, 0x09, 0x0a, 0x0d].includes(header[0]!) || magic >>> 8 === 0xefbbbf) {
+        if (source.size > maxTimelineBytes) throw new RangeError('Oversized Timeline XML')
+        const doc = readTimeline(await source.read(0, source.size, signal))
+        if (!doc.tracks.length) throw new Error('No Timeline tracks found in this XML file.')
+        return { format: 'timeline', version: 'Timeline XML', ...trackData(doc.tracks) }
+      }
+      throw new Error(
+        'Unsupported signature at byte 0. Choose VMD, VRMA, Timeline XML or a supported PNG.',
+      )
+    }
   }
 }
 
@@ -109,10 +146,10 @@ function fixedFields(asset: Asset, values: ReadonlyMap<string, Value>): Replacem
   return patches
 }
 
-function weights(values: ReadonlyMap<string, Value>) {
+function numbers(values: ReadonlyMap<string, Value>) {
   const numeric = new Map<string, number>()
   for (const [id, value] of values) {
-    if (typeof value !== 'number') throw new Error('Expected a weight at ' + id)
+    if (typeof value !== 'number') throw new Error('Expected a number at ' + id)
     numeric.set(id, value)
   }
   return numeric
@@ -122,6 +159,13 @@ function outfitName(values: ReadonlyMap<string, Value>) {
   const name = values.get('name')
   if (typeof name !== 'string') throw new Error('Expected an outfit name')
   return name
+}
+
+function needsRewrite(asset: Asset, edits: readonly Edit[]) {
+  return (
+    edits.length > 0 &&
+    (asset.format === 'outfit' || asset.format === 'vrma' || asset.format === 'timeline')
+  )
 }
 
 /** Reopen from the delivered bytes. Never use a preview or a writer's cached structure. */
@@ -155,13 +199,14 @@ export async function verifyCopy(
       )
   }
   const { source } = asset
-  if (!edits.length || (asset.format !== 'outfit' && asset.format !== 'vrma')) {
+  if (!needsRewrite(asset, edits)) {
     const count = await verifyPatch(source, copy, fixedFields(asset, values), signal)
     return count + ' changed bytes'
   }
   const before = await reader(source).read(0, source.size, signal)
   const staged = await reader(after.source).read(0, copy.size, signal)
-  if (asset.format === 'vrma') verifyVrma(before, staged, weights(values))
+  if (asset.format === 'vrma') verifyVrma(before, staged, numbers(values))
+  else if (asset.format === 'timeline') verifyTimeline(before, staged, numbers(values))
   else verifyOutfit(before, staged, outfitName(values))
   return 'Size change ' + (copy.size - source.size) + ' B'
 }
@@ -175,14 +220,16 @@ export async function prepareCopy(
   const asset = await inspectFile(source, '', signal)
   const values = resolveEdits(asset, edits)
   let copy: Blob
-  if (!edits.length || (asset.format !== 'outfit' && asset.format !== 'vrma')) {
+  if (!needsRewrite(asset, edits)) {
     copy = patch(source, fixedFields(asset, values))
   } else {
     const before = await reader(source).read(0, source.size, signal)
     const bytes =
       asset.format === 'vrma'
-        ? writeVrma(before, weights(values))
-        : renameOutfit(before, outfitName(values))
+        ? writeVrma(before, numbers(values))
+        : asset.format === 'timeline'
+          ? writeTimeline(before, numbers(values))
+          : renameOutfit(before, outfitName(values))
     copy = new Blob([bytes], { type: source.blob.type })
   }
   const difference = await verifyCopy(asset, copy, edits, signal)

@@ -1,7 +1,8 @@
 import type { Snapshot } from '../io/patch'
+import type { TimelineTrack } from '../timeline'
 import { History } from './history'
 
-export type Format = 'vmd' | 'card' | 'vrma' | 'outfit' | 'studio'
+export type Format = 'vmd' | 'card' | 'vrma' | 'outfit' | 'studio' | 'timeline'
 export type Value = number | string
 export interface Field {
   readonly id: string
@@ -9,7 +10,7 @@ export interface Field {
   readonly value: Value
   readonly offset: number
   readonly encoding?: 'f32le' | 'f32be' | 'bool'
-  readonly unit?: 'degrees' | 'weight' | 'flag'
+  readonly unit?: 'degrees' | 'weight' | 'flag' | 'scale'
 }
 export interface Asset {
   readonly source: Snapshot
@@ -18,6 +19,7 @@ export interface Asset {
   readonly version: string
   readonly fields: readonly Field[]
   readonly sections: readonly string[]
+  readonly timeScales?: readonly TimelineTrack[]
 }
 export interface Edit {
   readonly field: string
@@ -52,7 +54,7 @@ export function checkedValue(format: Format, value: Value, field?: Field): Value
   const stored = Math.fround(value)
   if (!Number.isFinite(stored) || (value !== 0 && stored === 0))
     throw new RangeError('Value exceeds float32 range.')
-  return stored
+  return field?.unit === 'scale' ? value : stored
 }
 
 export function currentValue(item: Instance, field: Field) {

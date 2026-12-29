@@ -7,8 +7,15 @@ import { sampleMotion } from './fixtures/vmd'
 import { sampleVrma } from './fixtures/vrma'
 import { sampleOutfit } from './fixtures/outfit'
 import { sampleStudio } from './fixtures/studio'
+import { sampleTimeline } from './fixtures/timeline'
 
 const examples = [
+  {
+    name: 'Timeline',
+    make: sampleTimeline,
+    first: { field: 'track/0/key/1', value: 0.125 },
+    second: { field: 'track/0/key/0', value: 1.25 },
+  },
   {
     name: 'Studio',
     make: sampleStudio,

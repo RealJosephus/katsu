@@ -30,7 +30,8 @@ export async function run<K extends Request['kind']>(
 }
 
 export function copyName(name: string, format: string) {
-  const suffix = format === 'vrma' ? 'vrma' : format === 'vmd' ? 'vmd' : 'png'
+  const suffix =
+    format === 'vrma' || format === 'vmd' ? format : format === 'timeline' ? 'xml' : 'png'
   const base =
     name
       .replace(/\.[^.]*$/, '')
