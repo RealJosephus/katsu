@@ -3,6 +3,14 @@ import { memorySource } from '../src/io/source'
 import { readMotion, sampleFov } from '../src/formats/vmd'
 import { sampleMotion } from './fixtures/vmd'
 
+it('accepts padding only after the terminated version signature', async () => {
+  const bytes = sampleMotion()
+  bytes[29] = 0xff
+  await expect(readMotion(memorySource(bytes))).resolves.toHaveProperty('version', 'VMD 0002')
+  bytes[25] = 0x31
+  await expect(readMotion(memorySource(bytes))).rejects.toThrow('VMD 0002')
+})
+
 it('indexes each segment and samples the original and edited camera track', async () => {
   const { sections, fields, tail } = await readMotion(memorySource(sampleMotion()))
   expect(sections.map((s) => s.count)).toEqual([0, 0, 2, 1, 1, 0])

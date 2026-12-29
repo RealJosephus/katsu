@@ -41,8 +41,10 @@ export async function readMotion(source: ByteSource, signal?: AbortSignal) {
     return n
   }
   const header = await peek(50)
-  const signature = new TextDecoder().decode(new Uint8Array(header.buffer, header.byteOffset, 25))
-  if (signature !== 'Vocaloid Motion Data 0002\0') throw new Error('Expected VMD 0002 at byte 0')
+  const signature = new TextDecoder('utf-8', { ignoreBOM: true })
+    .decode(new Uint8Array(header.buffer, header.byteOffset, 30))
+    .split('\0', 1)[0]
+  if (signature !== 'Vocaloid Motion Data 0002') throw new Error('Expected VMD 0002 at byte 0')
   skip(50)
   async function fixed(name: string, stride: number, optional = false) {
     if (optional && pos === source.size) return
