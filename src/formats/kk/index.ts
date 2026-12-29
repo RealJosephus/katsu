@@ -1,0 +1,188 @@
+import { span, subspan, type ByteSource, type Span } from '../../io/source'
+import { bodyLabels, faceLabels } from './labels'
+import { PackedReader } from './pack'
+import { editions, pngEnd } from './png'
+
+interface CardBlock extends Span {
+  readonly name: string
+  readonly formatVersion: string
+}
+
+interface ShapeField {
+  readonly id: string
+  readonly label: string
+  readonly value: number
+  readonly offset: number
+}
+
+export interface CharacterCard {
+  readonly version: string
+  readonly blocks: readonly CardBlock[]
+  readonly tail: Span
+  readonly fields: readonly ShapeField[]
+}
+
+function check(value: unknown, offset: number, reason: string): asserts value {
+  if (!value) throw new Error('Card at byte ' + offset + ': ' + reason)
+}
+
+function view(bytes: Uint8Array) {
+  return new DataView(bytes.buffer, bytes.byteOffset, bytes.length)
+}
+
+function readEntry(reader: PackedReader, data: Span): CardBlock {
+  let name = ''
+  let formatVersion = ''
+  let position = -1
+  let length = -1
+  reader.map((key) => {
+    if (key === 'name') name = reader.string()
+    else if (key === 'version') formatVersion = reader.string()
+    else if (key === 'pos') position = reader.natural()
+    else if (key === 'size') length = reader.natural()
+    else reader.skip()
+  })
+  check(
+    name && formatVersion && position >= 0 && length >= 0,
+    reader.offset,
+    'Incomplete block entry',
+  )
+  return { name, formatVersion, ...subspan(data, position, length) }
+}
+
+function directory(bytes: Uint8Array, offset: number, data: Span) {
+  const reader = new PackedReader(bytes, offset)
+  const blocks: CardBlock[] = []
+  const names = new Set<string>()
+  reader.map((key) => {
+    if (key !== 'lstInfo') return reader.skip()
+    const count = reader.array()
+    check(count <= 4096, reader.offset, 'Too many blocks')
+    for (let i = 0; i < count; i++) {
+      const block = readEntry(reader, data)
+      check(!names.has(block.name), reader.offset, 'Duplicate block')
+      names.add(block.name)
+      blocks.push(block)
+    }
+  })
+  reader.finish()
+
+  // The directory order may differ from the physical order.
+  let end = data.offset
+  for (const block of blocks.filter((entry) => entry.length).sort((a, b) => a.offset - b.offset)) {
+    check(block.offset >= end, block.offset, 'Overlapping blocks')
+    end = block.offset + block.length
+  }
+  for (const name of ['Custom', 'Coordinate', 'Parameter', 'Status']) {
+    check(
+      blocks.some((entry) => entry.name === name && entry.length),
+      offset,
+      'Missing block ' + name,
+    )
+  }
+  return blocks
+}
+
+function shapeFields(reader: PackedReader, part: 'Face' | 'Body') {
+  const labels = part === 'Body' ? bodyLabels : faceLabels
+  const prefix = part === 'Body' ? 'b' : 'f'
+  const fields: ShapeField[] = []
+  let version = ''
+  reader.map((key) => {
+    if (key === 'version') version = reader.string()
+    else if (key === 'shapeValue' + part) {
+      check(reader.array() === labels.length, reader.offset, 'Invalid ' + part + ' shape count')
+      for (const [i, label] of labels.entries()) {
+        const value = reader.float()
+        fields.push({ id: prefix + i, label, value, offset: reader.offset - 4 })
+      }
+    } else reader.skip()
+  })
+  reader.finish()
+  const supported = part === 'Body' ? ['0.0.2'] : ['0.0.1', '0.0.2', '0.0.3']
+  check(supported.includes(version), reader.offset, 'Unsupported ' + part + ' version')
+  check(fields.length, reader.offset, 'Missing ' + part + ' shape array')
+  return fields
+}
+
+function customFields(bytes: Uint8Array, custom: Span) {
+  let position = 0
+  function section() {
+    check(position + 4 <= bytes.length, custom.offset + position, 'Missing Custom section')
+    const length = view(bytes).getUint32(position, true)
+    position += 4
+    const range = subspan(custom, position, length)
+    const reader = new PackedReader(bytes.subarray(position, position + length), range.offset)
+    position += length
+    return reader
+  }
+  const face = shapeFields(section(), 'Face')
+  const body = shapeFields(section(), 'Body')
+  const hair = section()
+  hair.map(() => hair.skip())
+  hair.finish()
+  check(position === bytes.length, custom.offset + position, 'Unexpected data inside Custom')
+  return [...body, ...face]
+}
+
+async function checkTail(source: ByteSource, tail: Span, signal?: AbortSignal) {
+  if (!tail.length) return
+  const bytes = await source.read(tail.offset, Math.min(13, tail.length), signal)
+  // Older cards can have a separate length-prefixed KKEx record after all indexed blocks.
+  if (
+    bytes.length >= 5 &&
+    view(bytes).getUint8(0) === 4 &&
+    view(bytes).getUint32(1) === 0x4b4b4578
+  ) {
+    check(bytes.length >= 13, tail.offset, 'Truncated KKEx header')
+    if (view(bytes).getUint32(5, true) === 2) {
+      const size = view(bytes).getUint32(9, true)
+      check(size > 0 && size <= tail.length - 13, tail.offset, 'Invalid KKEx v2 size')
+    }
+  }
+}
+
+export async function readCard(source: ByteSource, signal?: AbortSignal): Promise<CharacterCard> {
+  const start = await pngEnd(source, signal)
+  // For all supported editions the product, two short strings and image size fit in 36 bytes.
+  const header = await source.read(start, 36, signal)
+  check(view(header).getInt32(0, true) === 100, start, 'Unsupported character card product')
+  let pos = 4
+  function shortString(maxLength: number) {
+    const length = view(header).getUint8(pos++)
+    check(length <= maxLength, start + pos - 1, 'Invalid header string length')
+    const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(
+      header.subarray(pos, pos + length),
+    )
+    pos += length
+    return text
+  }
+  const edition = editions.get(shortString(21))
+  check(edition, start + 4, 'Unknown character card marker')
+  const version = shortString(5)
+  check(version === '0.0.0', start + pos, 'Unsupported character card version')
+
+  const previewSize = view(header).getInt32(pos, true)
+  check(previewSize >= 0, start + pos, 'Negative face image size')
+  const index = start + pos + 4 + previewSize
+  const directorySize = view(await source.read(index, 4, signal)).getInt32(0, true)
+  check(directorySize > 0 && directorySize <= 1024 * 1024, index, 'Invalid block table size')
+  const table = await source.read(index + 4, directorySize + 8, signal)
+  const dataSize = view(table).getBigInt64(directorySize, true)
+  const dataOffset = index + 4 + table.length
+  check(
+    dataSize >= 0n && dataSize <= BigInt(source.size - dataOffset),
+    dataOffset - 8,
+    'Invalid block region',
+  )
+  const data = span(source, dataOffset, Number(dataSize))
+  const blocks = directory(table.subarray(0, directorySize), index + 4, data)
+  const custom = blocks.find((entry) => entry.name === 'Custom')!
+  check(custom.formatVersion === '0.0.0', custom.offset, 'Unsupported Custom version')
+  check(custom.length <= 4 * 1024 * 1024, custom.offset, 'Custom block exceeds the editing limit')
+  const end = data.offset + data.length
+  const tail = span(source, end, source.size - end)
+  await checkTail(source, tail, signal)
+  const fields = customFields(await source.read(custom.offset, custom.length, signal), custom)
+  return { version: edition + ' ' + version, fields, blocks, tail }
+}

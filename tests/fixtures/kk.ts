@@ -1,0 +1,88 @@
+import { encode } from '@msgpack/msgpack'
+
+function join(...parts: Uint8Array[]) {
+  const bytes = new Uint8Array(parts.reduce((size, part) => size + part.length, 0))
+  let offset = 0
+  for (const part of parts) {
+    bytes.set(part, offset)
+    offset += part.length
+  }
+  return bytes
+}
+
+function length(value: number, width = 4) {
+  const result = new Uint8Array(width)
+  new DataView(result.buffer).setUint32(0, value, true)
+  return result
+}
+
+function sized(bytes: Uint8Array) {
+  return join(length(bytes.length), bytes)
+}
+
+function short(value: string) {
+  const text = new TextEncoder().encode(value)
+  return join(Uint8Array.of(text.length), text)
+}
+
+// Single RGB pixel used by the synthetic PNG fixtures.
+export function samplePreview() {
+  return Uint8Array.from(
+    atob(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOQD88GAAF6AOLRQJi/AAAAAElFTkSuQmCC',
+    ),
+    (character) => character.charCodeAt(0),
+  )
+}
+
+export function sampleCoordinate(sun = false) {
+  return join(
+    sized(encode({ version: sun ? '0.0.2' : '0.0.1', parts: Array(9).fill({ id: 0 }) })),
+    sized(encode({ version: '0.0.2', parts: Array(20).fill({ type: 120, id: 0 }) })),
+    Uint8Array.of(0),
+    sized(encode({ version: '0.0.0' })),
+  )
+}
+
+// An independent shape-editing fixture.
+export function sampleCard(edition: 'KK' | 'KK SP' | 'KKS' = 'KK') {
+  const preview = samplePreview()
+  const sun = edition === 'KKS'
+  const suffix = sun ? 'Sun' : edition === 'KK SP' ? 'SP' : ''
+  const custom = join(
+    sized(
+      encode(
+        { version: sun ? '0.0.3' : '0.0.2', shapeValueFace: Array(52).fill(0.5) },
+        { forceFloat32: true },
+      ),
+    ),
+    sized(
+      encode({ version: '0.0.2', shapeValueBody: Array(44).fill(0.5) }, { forceFloat32: true }),
+    ),
+    sized(encode({ version: sun ? '0.0.5' : '0.0.4' })),
+  )
+  const outfit = sampleCoordinate(sun)
+  const blocks: [string, string, Uint8Array][] = [
+    ['Custom', '0.0.0', custom],
+    ['Coordinate', '0.0.0', encode([outfit])],
+    ['Parameter', '0.0.5', encode({ version: '0.0.5', sex: 1, firstname: 'Sample' })],
+    ['Status', '0.0.0', encode({ version: '0.0.0', coordinateType: 0 })],
+  ]
+  if (sun) blocks.push(['About', '0.0.0', encode({ version: '0.0.0' })])
+  let total = 0
+  const lstInfo = blocks.map(([name, version, data]) => {
+    const pos = total
+    total += data.length
+    return { name, version, pos, size: data.length }
+  })
+  return join(
+    preview,
+    length(100),
+    short('\u3010KoiKatuChara' + suffix + '\u3011'),
+    short('0.0.0'),
+    sized(preview),
+    sized(encode({ lstInfo })),
+    length(total, 8),
+    ...blocks.map(([, , data]) => data),
+  )
+}
