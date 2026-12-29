@@ -1,4 +1,18 @@
 import type { Request, Response } from './operations'
+import type { AssetPackage } from '../assets'
+
+export async function verifySource(
+  source: Pick<AssetPackage, 'size' | 'token' | 'digest'>,
+  file: Blob,
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted()
+  const { size, token, digest } = source
+  if (file.size !== size) throw new Error('Size mismatch for ' + token)
+  const result = await run({ kind: 'digest', file }, signal)
+  signal.throwIfAborted()
+  if (result.digest !== digest) throw new Error('SHA-256 mismatch for ' + token)
+}
 
 /** One bounded job owns its worker. Termination also cancels synchronous parsing. */
 export async function run<K extends Request['kind']>(
