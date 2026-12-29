@@ -50,6 +50,8 @@ export interface AssetEntry {
 }
 
 export interface AssetPackage extends Origin {
+  readonly title?: string
+  readonly author?: string
   readonly modified?: number
   readonly guid?: string
   readonly manifestVersion?: string
@@ -125,6 +127,10 @@ export function copyRef(ref: AssetRef) {
 
 export function snapshot(source: AssetPackage): AssetPackage {
   checkIdentity(source)
+  if (
+    [source.title, source.author].some((field) => field !== undefined && typeof field !== 'string')
+  )
+    throw new Error('Invalid package title or author')
   if (!source.token || !source.version || !isIndex(source.size))
     throw new Error('Invalid asset source')
   if (source.modified !== undefined && !Number.isSafeInteger(source.modified))
@@ -185,6 +191,8 @@ export function snapshot(source: AssetPackage): AssetPackage {
     token,
     version,
     size,
+    ...(source.title !== undefined && { title: source.title }),
+    ...(source.author !== undefined && { author: source.author }),
     ...(modified !== undefined && { modified }),
     ...(guid !== undefined && { guid }),
     ...(manifestVersion !== undefined && { manifestVersion }),

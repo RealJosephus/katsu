@@ -40,6 +40,7 @@ it('reads the root manifest through ZIP validation and leaves referenced bundles
   })
   const directory = await readZipDirectory(source)
   const result = await readManifest(source, directory)
+  expect(result?.package).toMatchObject({ title: 'Test & Co.', author: 'A' })
   expect(result).toMatchObject({
     ordinal: 1,
     schemaVersion: 1,

@@ -1,4 +1,4 @@
-import { assertOrigin, type ByteSource, type Origin } from '../io/source'
+import { assertOrigin, type Origin } from '../io/source'
 import { connect, discard, publish, restore, stage } from './database'
 import { AssetIndex, type AssetResolution, type Dependency } from './index'
 import { snapshot, type AssetPackage, type AssetRef, type Migration } from './records'
@@ -168,7 +168,7 @@ export async function openAssetLibrary(name: string, options: LibraryOptions = {
     resolve,
     inspect,
     /** A partial enumeration cannot remove files. Report removals explicitly. */
-    scan(files: Sources<ByteSource>, describe: Describe<ByteSource>, options: UpdateOptions = {}) {
+    scan<T extends Origin>(files: Sources<T>, describe: Describe<T>, options: UpdateOptions = {}) {
       return update(files, describe, true, options)
     },
     /** Import validated directory records or enrich a prior scan with content digests. */

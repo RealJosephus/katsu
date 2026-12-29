@@ -1,6 +1,10 @@
 import type { Request, Response } from './operations'
 import type { AssetPackage } from '../assets'
 
+export function createPackageWorker() {
+  return new Worker(new URL('./package.worker.ts', import.meta.url), { type: 'module' })
+}
+
 export async function verifySource(
   source: Pick<AssetPackage, 'size' | 'token' | 'digest'>,
   file: Blob,

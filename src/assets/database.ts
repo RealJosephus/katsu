@@ -151,6 +151,23 @@ function check(head: Head, draft: Draft) {
     throw new Error('Asset library changed. Reopen it before updating.')
 }
 
+/** Reclaim interrupted drafts as well as active rows. Invalidate in-flight writers. */
+export async function clearMetadata(name: string, signal: AbortSignal) {
+  const db = await connect(name, signal)
+  try {
+    return await transact(db, 'readwrite', signal, ({ head, active, packages, metadata }) => {
+      if (head.revision === Number.MAX_SAFE_INTEGER) throw new RangeError('Asset revision overflow')
+      const revision = head.revision + 1
+      active.clear()
+      packages.clear()
+      metadata.put({ revision, count: 0, pending: [] } satisfies Head, 'head')
+      return { revision, changed: head.count }
+    })
+  } finally {
+    db.close()
+  }
+}
+
 // Every package key is [generation, token]. Strings sort before arrays in IndexedDB.
 function prefix(generation: string) {
   return IDBKeyRange.bound([generation], [generation, []], true, true)

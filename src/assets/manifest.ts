@@ -183,6 +183,8 @@ export async function readManifest(
   })
   const version = fields.get('version')
   const descriptor = snapshot({
+    title: fields.get('name') ?? '',
+    author: fields.get('author') ?? '',
     token: source.token,
     version: source.version,
     size: source.size,
