@@ -1,0 +1,65 @@
+import { openAsBlob, readFileSync } from 'node:fs'
+import { expect, it, vi } from 'vitest'
+import {
+  blobSource,
+  byteLength,
+  byteSource,
+  maxWindow,
+  memorySource,
+  readSpans,
+  span,
+  subspan,
+} from '../src/io/source'
+
+it('matches a real file and memory including nonzero and end windows', async () => {
+  const path = 'package.json'
+  const original = readFileSync(path)
+  const source = memorySource(original)
+  const file = blobSource(await openAsBlob(path))
+  original.fill(0)
+  const window = subspan(span(source, 3, 20), 4, 10)
+  expect(window.offset).toBe(7)
+  expect(Object.isFrozen(window)).toBe(true)
+  expect(() => subspan(window, 9, 2)).toThrow('Truncated')
+  const bytes = await source.read(7, 10)
+  expect(bytes).toEqual(await file.read(7, 10))
+  structuredClone(bytes.buffer, { transfer: [bytes.buffer] })
+  expect(bytes.length).toBe(0)
+  expect(await source.read(7, 10)).toEqual(await file.read(7, 10))
+  expect(await file.read(source.size, 0)).toHaveLength(0)
+  expect(await readSpans(source, [span(source, 0, 7), window])).toEqual(await file.read(0, 17))
+})
+
+const id = { token: 'asset', size: maxWindow + 1, version: 'v1' }
+it('rejects invalid windows and mismatched versions before I/O', async () => {
+  const read = vi.fn(async () => ({ origin: id, bytes: new Uint8Array(0) }))
+  const source = byteSource(id, read)
+  for (const n of [-1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+    await expect(source.read(n, 1)).rejects.toThrow(RangeError)
+    await expect(source.read(0, n)).rejects.toThrow(RangeError)
+  }
+  await expect(source.read(0, id.size)).rejects.toThrow('window')
+  await expect(source.read(id.size - 1, 2)).rejects.toThrow('Truncated')
+  expect(() => byteLength(Number.MAX_SAFE_INTEGER, 2)).toThrow('overflow')
+  const first = span(id, 0, 1)
+  for (const mismatch of [{ version: 'v0' }, { token: 'other' }, { size: id.size - 1 }]) {
+    await expect(readSpans(source, [first, { ...first, ...mismatch }])).rejects.toThrow('version')
+  }
+  await expect(readSpans(source, [first, span(id, 1, maxWindow)])).rejects.toThrow('window')
+  expect(read).not.toHaveBeenCalled()
+})
+
+it('rejects late cancellation, short reads and a changed version from a provider', async () => {
+  const block = { origin: id, bytes: new Uint8Array([0]) }
+  const controller = new AbortController()
+  const provider = vi.fn(async () => block)
+  const source = byteSource(id, provider)
+  await expect(source.read(1, 2)).rejects.toThrow('byte 1')
+  provider.mockResolvedValueOnce({ ...block, origin: { ...id, version: 'v2' } })
+  await expect(source.read(0, 1)).rejects.toThrow('version')
+  const late = source.read(0, 1, controller.signal)
+  controller.abort()
+  await expect(late).rejects.toMatchObject({ name: 'AbortError' })
+  await expect(source.read(0, 1, controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+  expect(provider).toHaveBeenCalledTimes(3)
+})
