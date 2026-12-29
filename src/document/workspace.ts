@@ -1,10 +1,15 @@
 import type { Snapshot } from '../io/patch'
 import type { Span } from '../io/source'
+import type { ZipEntry } from '../assets/zip'
 import type { TimelineTrack } from '../timeline'
 import type { SceneBindings } from '../formats/studio/bindings'
 import { History } from './history'
 
-export type Format = 'vmd' | 'card' | 'vrma' | 'outfit' | 'studio' | 'timeline'
+export type Format = 'vmd' | 'card' | 'vrma' | 'outfit' | 'studio' | 'timeline' | 'zip'
+export type ArchiveMember = Pick<
+  ZipEntry,
+  'name' | 'method' | 'size' | 'packedSize' | 'checksum' | 'issue' | 'directory' | 'localOffset'
+>
 export type Value = number | string
 export interface Field {
   readonly id: string
@@ -34,6 +39,7 @@ export interface Asset {
   readonly cast?: SceneBindings
   readonly inspection?: { readonly range: Span; readonly bytes: Uint8Array<ArrayBuffer> }
   readonly trackLinks?: readonly TrackLink[]
+  readonly members?: readonly ArchiveMember[]
 }
 export interface Edit {
   readonly field: string

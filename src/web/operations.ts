@@ -1,11 +1,14 @@
 import { inspectFile, prepareCopy } from '../document/files'
 import type { Edit } from '../document/workspace'
 import { blobSource, readSpans, span, type Span } from '../io/source'
-import type { Snapshot } from '../io/patch'
+import { snapshot, type Snapshot } from '../io/patch'
+import { readZipDirectory } from '../assets/zip'
+import { copyZipEntry, readZipEntry } from '../assets/zipContent'
 
 export type Request =
   | { kind: 'digest'; file: Blob }
   | { kind: 'open'; source: Snapshot; name: string }
+  | { kind: 'member' | 'checkMember'; source: Snapshot; ordinal: number; offset: number }
   | { kind: 'copy'; source: Snapshot; edits: readonly Edit[] }
   | { kind: 'read'; source: Snapshot; range: Span }
 
@@ -21,6 +24,32 @@ export async function execute(request: Request) {
   }
   const { source } = request
   switch (request.kind) {
+    case 'member':
+    case 'checkMember': {
+      const archive = blobSource(source.blob, source.token, source.version)
+      const entry = (await readZipDirectory(archive)).entries[request.ordinal]
+      if (!entry || entry.localOffset !== request.offset)
+        throw new Error('ZIP member changed. Reopen this archive.')
+      if (request.kind === 'checkMember') {
+        const checked = await copyZipEntry(archive, entry, new WritableStream(), {
+          maxBytes: entry.size,
+        })
+        return { kind: request.kind, ...checked }
+      }
+      const bytes = await readZipEntry(archive, entry)
+      const name = entry.name.split(/[\\/]/).at(-1)!
+      const asset = await inspectFile(snapshot(new Blob([bytes])), name, undefined, true)
+      return {
+        kind: request.kind,
+        asset: {
+          ...asset,
+          sections: [
+            ...asset.sections,
+            'ZIP entry ' + (request.ordinal + 1) + ' · ' + entry.name + ' · CRC-32 verified',
+          ],
+        },
+      }
+    }
     case 'open':
       return { kind: request.kind, asset: await inspectFile(source, request.name, undefined, true) }
     case 'copy':

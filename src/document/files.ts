@@ -1,4 +1,5 @@
 import { readCard } from '../formats/kk'
+import { readZipDirectory } from '../assets/zip'
 import { inspectScene, readTracks, sceneChange, verifyScene } from './scene'
 import { writeStudio } from '../formats/studio/extension'
 import { cardKind } from '../formats/kk/png'
@@ -21,6 +22,40 @@ async function parse(
   const header = await source.read(0, 4, signal)
   const magic = new DataView(header.buffer).getUint32(0)
   switch (magic) {
+    case 0x504b0304:
+    case 0x504b0506:
+    case 0x504b0606: {
+      const directory = await readZipDirectory(source, signal)
+      const names = new Set<string>()
+      let blocked = 0
+      const members = directory.entries.map(
+        ({ name, method, size, packedSize, checksum, issue, directory, localOffset }) => {
+          names.add(name)
+          if (issue) blocked++
+          return {
+            name,
+            method,
+            size,
+            packedSize,
+            checksum,
+            directory,
+            localOffset,
+            ...(issue && { issue }),
+          }
+        },
+      )
+      return {
+        format: 'zip',
+        version: directory.zip64 ? 'ZIP64' : 'ZIP',
+        fields: [],
+        members,
+        sections: [
+          'Entries ' + members.length,
+          'Repeated names ' + (members.length - names.size),
+          'Blocked ' + blocked,
+        ],
+      }
+    }
     case 0x566f6361: {
       const motion = await readMotion(source, signal)
       const sections = motion.sections.map((section) => section.name + ' ' + section.count)
