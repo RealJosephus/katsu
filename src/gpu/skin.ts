@@ -1,0 +1,222 @@
+import shader from './skin.wgsl?raw'
+import {
+  checkVector,
+  gatherMatrices,
+  indexSkin,
+  skinBatch,
+  skinWorkgroup,
+  sourceStride,
+  vertexStride,
+  type SkinFrame,
+  type SkinSource,
+} from './skinInput'
+
+export type { SkinFrame, SkinSource } from './skinInput'
+
+export const skinVertexLayout: GPUVertexBufferLayout = {
+  arrayStride: vertexStride,
+  attributes: [
+    { shaderLocation: 0, offset: 0, format: 'float32x3' },
+    { shaderLocation: 1, offset: 16, format: 'float32x3' },
+  ],
+}
+
+export interface SkinStream {
+  /** Shared by all passes until the next revision or destruction of this part. */
+  readonly buffer: GPUBuffer
+  readonly vertexCount: number
+  readonly revision: number
+  readonly usedSlots: number
+  readonly extraWorldSlots: number
+  readonly extraBindSlots: number
+}
+
+export interface SkinPart {
+  /** Submit all consumers of this stream before deforming it again. */
+  deform(frame: SkinFrame, signal?: AbortSignal): SkinStream
+  destroy(): void
+}
+
+export interface SkinPipeline {
+  prepare(source: SkinSource, signal?: AbortSignal): SkinPart
+}
+
+interface Batch {
+  readonly start: number
+  readonly count: number
+  readonly morph: GPUBuffer
+  readonly group: GPUBindGroup
+}
+
+function packSource(source: SkinSource, indices: Uint32Array, start: number, count: number) {
+  const data = new Float32Array(count * (sourceStride / 4))
+  const joints = new Uint32Array(data.buffer)
+  for (let i = 0; i < count; ++i) {
+    const vertex = start + i
+    const offset = i * 16
+    for (let c = 0; c < 3; ++c) {
+      data[offset + c] = source.positions[vertex * 3 + c]!
+      data[offset + 4 + c] = source.normals[vertex * 3 + c]!
+    }
+    for (let c = 0; c < 4; ++c) {
+      joints[offset + 8 + c] = indices[vertex * 4 + c]!
+      data[offset + 12 + c] = source.weights[vertex * 4 + c]!
+    }
+  }
+  return data
+}
+
+function packMorph(data: Float32Array, batch: Batch, frame: SkinFrame) {
+  for (let i = 0; i < batch.count; ++i) {
+    const offset = (batch.start + i) * 3
+    for (let c = 0; c < 3; ++c) {
+      data[8 * i + c] = frame.delta?.[offset + c] ?? 0
+      data[8 * i + c + 4] = frame.normalDelta?.[offset + c] ?? 0
+    }
+  }
+}
+
+/** One pipeline per device. Both feature levels bind storage only in compute. */
+export async function createSkinPipeline(device: GPUDevice): Promise<SkinPipeline> {
+  const width = skinWorkgroup(device.limits)
+  const module = device.createShaderModule({ code: shader, label: 'Linear skinning' })
+  const compute = (entryPoint: string) =>
+    device.createComputePipelineAsync({
+      label: 'Skin ' + entryPoint,
+      layout: 'auto',
+      compute: { module, entryPoint, constants: { width } },
+    })
+  const [compose, deform] = await Promise.all([compute('compose'), compute('deform')])
+  const paletteLayout = compose.getBindGroupLayout(0)
+  const meshLayout = deform.getBindGroupLayout(0)
+  const groups = (count: number) => Math.ceil(count / width)
+  const { queue, limits } = device
+  const usage = GPUBufferUsage
+  let lost = false
+  void device.lost.then(() => {
+    lost = true
+  })
+
+  function prepare(source: SkinSource, signal?: AbortSignal): SkinPart {
+    signal?.throwIfAborted()
+    if (lost) throw new Error('Skin device lost')
+    const { vertexCount, indices, slots } = indexSkin(source)
+    const batchSize = skinBatch(limits, vertexCount, slots.length)
+    const matrices = new Float32Array(slots.length * 16)
+    const extraBindSlots = gatherMatrices(source.inverseBind, slots, matrices, 'inverse bind')
+    const owned: GPUBuffer[] = []
+    let destroyed = false
+    const destroy = () => {
+      destroyed = true
+      for (const resource of owned) resource.destroy()
+      owned.length = 0
+    }
+    function buffer(label: string, size: number, flags: GPUBufferUsageFlags = usage.COPY_DST) {
+      const resource = device.createBuffer({ label, size, usage: usage.STORAGE | flags })
+      owned.push(resource)
+      return resource
+    }
+
+    try {
+      const inverse = buffer('Inverse bind', matrices.byteLength)
+      const world = buffer('World pose', matrices.byteLength)
+      const palette = buffer('Part palette', matrices.byteLength, 0)
+      const output = buffer(
+        'Skin stream',
+        vertexCount * vertexStride,
+        usage.VERTEX | usage.COPY_SRC,
+      )
+      queue.writeBuffer(inverse, 0, matrices)
+      const paletteGroup = device.createBindGroup({
+        layout: paletteLayout,
+        entries: [world, inverse, palette].map((buffer, binding) => ({
+          binding,
+          resource: { buffer },
+        })),
+      })
+      const batches: Batch[] = []
+      for (let start = 0; start < vertexCount; start += batchSize) {
+        signal?.throwIfAborted()
+        const count = Math.min(vertexCount - start, batchSize)
+        const input = buffer('Skin source', count * sourceStride)
+        const morph = buffer('Local morphs', count * vertexStride)
+        queue.writeBuffer(input, 0, packSource(source, indices, start, count))
+        const group = device.createBindGroup({
+          layout: meshLayout,
+          entries: [
+            { binding: 3, resource: { buffer: palette } },
+            { binding: 4, resource: { buffer: input } },
+            { binding: 5, resource: { buffer: morph } },
+            {
+              binding: 6,
+              resource: {
+                buffer: output,
+                offset: start * vertexStride,
+                size: count * vertexStride,
+              },
+            },
+          ],
+        })
+        batches.push({ start, count, morph, group })
+      }
+
+      let latest: SkinStream | undefined
+      let scratch: Float32Array<ArrayBuffer> | undefined
+      let hadMorph = false
+      return {
+        destroy,
+        deform(frame, request) {
+          request?.throwIfAborted()
+          if (destroyed || lost) throw new Error('Inactive skin part')
+          const { revision, delta, normalDelta } = frame
+          if (!Number.isSafeInteger(revision) || revision < 0)
+            throw new RangeError('Invalid skin revision')
+          if (latest && revision < latest.revision) throw new Error('Stale skin revision')
+          if (latest?.revision === revision) return latest
+          const extraWorldSlots = gatherMatrices(frame.world, slots, matrices, 'world')
+          if (delta !== undefined) checkVector(delta, vertexCount * 3, 'position morph')
+          if (normalDelta !== undefined) checkVector(normalDelta, vertexCount * 3, 'normal morph')
+
+          const cmd = device.createCommandEncoder({ label: 'Skin part' })
+          queue.writeBuffer(world, 0, matrices)
+          const hasMorph = delta !== undefined || normalDelta !== undefined
+          if (hasMorph) {
+            scratch ??= new Float32Array(batchSize * (vertexStride / 4))
+            for (const batch of batches) {
+              packMorph(scratch, batch, frame)
+              queue.writeBuffer(batch.morph, 0, scratch, 0, batch.count * (vertexStride / 4))
+            }
+          } else if (hadMorph) {
+            for (const batch of batches) cmd.clearBuffer(batch.morph)
+          }
+          const pass = cmd.beginComputePass()
+          pass.setPipeline(compose)
+          pass.setBindGroup(0, paletteGroup)
+          pass.dispatchWorkgroups(groups(slots.length))
+          pass.setPipeline(deform)
+          for (const batch of batches) {
+            pass.setBindGroup(0, batch.group)
+            pass.dispatchWorkgroups(groups(batch.count))
+          }
+          pass.end()
+          request?.throwIfAborted()
+          queue.submit([cmd.finish()])
+          hadMorph = hasMorph
+          latest = Object.freeze({
+            buffer: output,
+            vertexCount,
+            revision,
+            usedSlots: slots.length,
+            extraWorldSlots,
+            extraBindSlots,
+          })
+          return latest
+        },
+      }
+    } catch (error) {
+      destroy()
+      throw error
+    }
+  }
+  return { prepare }
+}
