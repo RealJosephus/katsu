@@ -28,7 +28,13 @@ export default defineConfig({
             use: {
               browserName: 'chromium' as const,
               launchOptions: {
-                args: ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader'],
+                // Use the same software backend for WebGPU and canvas presentation.
+                args: [
+                  '--enable-unsafe-webgpu',
+                  '--use-webgpu-adapter=swiftshader',
+                  '--use-angle=swiftshader',
+                  '--enable-unsafe-swiftshader',
+                ],
               },
             },
           },
