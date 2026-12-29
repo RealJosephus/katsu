@@ -2,10 +2,11 @@ import type { BlendShapes } from '../assets/mesh'
 import type { TransformNode } from '../assets/transforms'
 import type { Drawable } from '../gpu/viewport'
 
-/** One linear delta field per glTF target in the primitive's own vertex order. */
+/** Linear target deltas, in vertex order or addressed by a sparse vertex list. */
 export interface LinearTargets {
   readonly channels: readonly {
     readonly name: string
+    readonly indices?: Uint32Array
     readonly positions?: Float32Array
     readonly normals?: Float32Array
   }[]

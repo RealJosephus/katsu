@@ -30,7 +30,15 @@ function linearTargets(vertexCount: number, shapes: LinearTargets) {
         const weight = weights[index]
         if (!weight || !values) continue
         output ??= new Float32Array(vertexCount * 3)
-        for (let i = 0; i < values.length; i++) output[i] = output[i]! + values[i]! * weight
+        if (target.indices) {
+          for (let i = 0; i < target.indices.length; i++) {
+            const start = target.indices[i]! * 3
+            for (let c = 0; c < 3; c++)
+              output[start + c] = output[start + c]! + values[3 * i + c]! * weight
+          }
+        } else {
+          for (let i = 0; i < values.length; i++) output[i] = output[i]! + values[i]! * weight
+        }
       }
       return output
     }
