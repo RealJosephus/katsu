@@ -1,4 +1,5 @@
 import { execute, type Request, type Response } from './operations'
+import { sceneTransfers } from '../scene/unity'
 
 const worker = self as unknown as {
   postMessage(message: Response, transfer?: Transferable[]): void
@@ -7,6 +8,10 @@ const worker = self as unknown as {
 worker.onmessage = async ({ data }) => {
   try {
     const response = await execute(data)
+    if (response.kind === 'geometry') {
+      worker.postMessage(response, sceneTransfers(response.scene))
+      return
+    }
     const bytes =
       response.kind === 'read' || response.kind === 'logical'
         ? response.bytes

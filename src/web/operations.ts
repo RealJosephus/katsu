@@ -10,6 +10,7 @@ import { unityFile, type UnityDirectory } from '../assets/unity'
 import { readSerializedFile } from '../assets/serialized'
 import { readObjectLinks } from '../assets/objectLinks'
 import { blockDecoder } from '../assets/decoder'
+import { readRiggedScene } from '../scene/unity'
 
 export interface BundleInput {
   source: Snapshot
@@ -22,6 +23,7 @@ export type Request =
   | { kind: 'digest'; file: Blob }
   | { kind: 'open'; source: Snapshot; name: string }
   | ({ kind: 'objects' } & BundleInput)
+  | ({ kind: 'geometry' } & BundleInput)
   | ({ kind: 'links'; pathId: bigint; offset: number; length: number } & BundleInput)
   | ({ kind: 'logical'; range: Span } & BundleInput)
   | {
@@ -45,6 +47,7 @@ export async function execute(request: Request) {
   switch (request.kind) {
     case 'links':
     case 'objects':
+    case 'geometry':
     case 'logical': {
       const input = await inspectionReader(source, request.inspection)
       const file = unityFile(input, request.directory, request.ordinal, await blockDecoder())
@@ -54,6 +57,9 @@ export async function execute(request: Request) {
         return { kind: request.kind, bytes }
       }
       const data = await readSerializedFile(file)
+      if (request.kind === 'geometry') {
+        return { kind: request.kind, scene: await readRiggedScene(file, data) }
+      }
       if (request.kind === 'links') {
         const record = data.objects.get(request.pathId)
         if (
