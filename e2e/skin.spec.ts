@@ -136,6 +136,8 @@ for (const level of ['core', 'compatibility'] as const) {
           device.destroy()
         }
       }, level)
+      if (test.info().project.name === 'webgpu')
+        expect(result, 'Required WebGPU adapter').not.toBeNull()
       if (!result) {
         test.skip(true, 'No WebGPU ' + level + ' adapter on this host')
         return

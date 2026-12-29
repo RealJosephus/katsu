@@ -17,5 +17,22 @@ export default defineConfig({
     command: 'npm run preview -- --host 127.0.0.1 --port 4173 --strictPort',
     url: baseURL + '/io/source.js',
   },
-  projects,
+  projects: [
+    ...projects,
+    // Keep the default engines intact. Exercise the shaders on hosts without a physical GPU.
+    ...(selected.includes('chromium')
+      ? [
+          {
+            name: 'webgpu',
+            testMatch: /\b(gpu|skin|viewport|geometry)\.spec\.ts$/,
+            use: {
+              browserName: 'chromium' as const,
+              launchOptions: {
+                args: ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader'],
+              },
+            },
+          },
+        ]
+      : []),
+  ],
 })
