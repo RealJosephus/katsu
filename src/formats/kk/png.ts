@@ -1,16 +1,8 @@
+import { crc32 } from '../../io/crc32'
 import type { ByteSource } from '../../io/source'
 
 function invalid(offset: number): never {
   throw new Error('Invalid PNG boundary at byte ' + offset)
-}
-
-function crc32(bytes: Uint8Array) {
-  let crc = 0xffffffff
-  for (const byte of bytes) {
-    crc ^= byte
-    for (let i = 0; i < 8; i++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0)
-  }
-  return ~crc >>> 0
 }
 
 // Validate the container boundaries. Compressed pixels are neither copied nor decoded here.
