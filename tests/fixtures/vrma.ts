@@ -1,4 +1,4 @@
-import { packGlb } from '../../src/formats/vrma/glb'
+import { packGlb } from '../../src/formats/glb'
 
 interface Node {
   name: string

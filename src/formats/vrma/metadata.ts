@@ -1,4 +1,4 @@
-import { check, record, type RecordValue } from './glb'
+import { check, record, type RecordValue } from '../glb'
 
 interface Range {
   start: number

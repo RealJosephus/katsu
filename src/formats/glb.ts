@@ -1,7 +1,7 @@
 export type RecordValue = Record<string, unknown>
 
 export function check(value: unknown, detail: string): asserts value {
-  if (!value) throw new Error('VRMA: ' + detail)
+  if (!value) throw new Error('glTF: ' + detail)
 }
 
 export function record(value: unknown, path: string): RecordValue {

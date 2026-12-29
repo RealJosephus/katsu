@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readVrma, verifyVrma, writeVrma } from '../../src/formats/vrma'
 import { sampleVrma } from '../fixtures/vrma'
+import { parseGlb } from '../../src/formats/glb'
 
 interface Animation {
   channels: { sampler: number; target: { node: number; path: string } }[]
@@ -80,6 +81,16 @@ function peaks(input: Uint8Array) {
 }
 
 describe('VRMA expression keys', () => {
+  it('resolves absolute offsets from a parsed container inside a larger buffer', () => {
+    const bytes = sampleVrma()
+    const outer = new Uint8Array(bytes.length + 17).fill(0xff)
+    outer.set(bytes, 7)
+    const glb = parseGlb(outer.subarray(7, 7 + bytes.length))
+    expect(readVrma(glb)).toEqual(readVrma(bytes))
+    for (const field of readVrma(glb).fields)
+      expect(new DataView(outer.buffer).getFloat32(7 + field.offset, true)).toBe(field.value)
+  })
+
   it('resolves shared keys by channel and preserves an unedited input byte for byte', () => {
     const sample = sampleVrma()
     const wrapped = Buffer.concat([Buffer.alloc(7), sample, Buffer.alloc(1)]).subarray(7, -1)

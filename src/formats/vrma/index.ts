@@ -1,8 +1,11 @@
-import { check, packGlb, type RecordValue } from './glb'
+import { check, packGlb, type Glb, type RecordValue } from '../glb'
 import { inspect, type ExpressionKey } from './tracks'
 
-export function readVrma(bytes: Uint8Array): { version: string; fields: readonly ExpressionKey[] } {
-  const { tracks } = inspect(bytes)
+export function readVrma(input: Uint8Array | Glb): {
+  version: string
+  fields: readonly ExpressionKey[]
+} {
+  const { tracks } = inspect(input)
   return { version: '1.0', fields: tracks.flatMap((track) => track.keys) }
 }
 

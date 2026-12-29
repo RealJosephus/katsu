@@ -1,4 +1,4 @@
-import { check, parseGlb, record, table, uint, type Glb, type RecordValue } from './glb'
+import { check, parseGlb, record, table, uint, type Glb, type RecordValue } from '../glb'
 import { Metadata } from './metadata'
 
 export interface ExpressionKey {
@@ -198,12 +198,20 @@ function layout(glb: Glb, metadata: Metadata) {
   return { buffer, views, accessors, exclusive, viewUsers, column }
 }
 
-export function inspect(bytes: Uint8Array) {
-  const glb = parseGlb(bytes)
+export function inspect(input: Uint8Array | Glb) {
+  try {
+    return inspectTracks(input instanceof Uint8Array ? parseGlb(input) : input)
+  } catch (cause) {
+    throw new Error('VRMA: ' + (cause instanceof Error ? cause.message : String(cause)), { cause })
+  }
+}
+
+function inspectTracks(glb: Glb) {
   const metadata = new Metadata(glb.json, glb.root)
   const { bones, expressions, gaze, nodes } = bindings(glb.root)
   const data = layout(glb, metadata)
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length)
+  const { binary, binaryOffset } = glb
+  const view = new DataView(binary.buffer, binary.byteOffset, binary.length)
   const tracks: Track[] = []
   const users = new Map<number, number>()
   const clips = table(glb.root.animations, 'animations').map((clip, index) => {
@@ -276,9 +284,9 @@ export function inspect(bytes: Uint8Array) {
       const keys: ExpressionKey[] = []
       let previous = -1
       for (let i = 0; i < input.count; i++) {
-        const time = view.getFloat32(input.offset + i * 4, true)
+        const time = view.getFloat32(input.offset - binaryOffset + i * 4, true)
         const offset = output.offset + (cubic ? i * 3 + 1 : i) * 12
-        const value = view.getFloat32(offset, true)
+        const value = view.getFloat32(offset - binaryOffset, true)
         check(
           time >= 0 && time > previous && Number.isFinite(time),
           'Invalid time at ' + prefix + '/key/' + i,
