@@ -1,4 +1,4 @@
-import { check, record, type RecordValue } from '../glb'
+import { check, record, type RecordValue } from './glb'
 
 interface Range {
   start: number
@@ -74,12 +74,15 @@ export class Metadata {
     visit(root, 0)
   }
 
+  location(owner: RecordValue, name: string) {
+    const range = this.properties.get(owner)?.get(name)
+    check(range, 'Missing JSON property ' + name)
+    return { ...range }
+  }
+
   private changes(owner: RecordValue, values: RecordValue): Edit[] {
-    const properties = this.properties.get(owner)
     return Object.entries(values).map(([name, value]) => {
-      const range = properties?.get(name)
-      check(range, 'Missing JSON property ' + name)
-      return { ...range, text: JSON.stringify(value) }
+      return { ...this.location(owner, name), text: JSON.stringify(value) }
     })
   }
 

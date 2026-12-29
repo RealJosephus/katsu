@@ -9,6 +9,8 @@ import { writeStudio } from '../formats/studio/extension'
 import { cardKind } from '../formats/kk/png'
 import { readMotion } from '../formats/vmd'
 import { readVrma, writeVrma, verifyVrma } from '../formats/vrma'
+import { parseGlb, record } from '../formats/glb'
+import { inspectAvatar, renameAvatar, verifyAvatar } from '../formats/vrm'
 import { readOutfit, renameOutfit, verifyOutfit } from '../formats/outfit'
 import { blobSource, memorySource, span, smallFileLimit, type ByteSource } from '../io/source'
 import { patch, snapshot, verifyPatch, type Snapshot, type Replacement } from '../io/patch'
@@ -112,7 +114,27 @@ async function parse(
       }
     }
     case 0x676c5446: {
-      const clip = readVrma(await source.read(0, source.size, signal))
+      const glb = parseGlb(await source.read(0, source.size, signal))
+      const extensions = record(glb.root.extensions, 'extensions')
+      if (Object.hasOwn(extensions, 'VRMC_vrm') || Object.hasOwn(extensions, 'VRM')) {
+        if (Object.hasOwn(extensions, 'VRMC_vrm_animation'))
+          throw new Error('Ambiguous avatar and animation extensions')
+        const { avatar, fields } = inspectAvatar(glb)
+        return {
+          format: 'vrm',
+          version: 'VRM ' + avatar.specVersion,
+          fields,
+          avatar,
+          sections: [
+            'Scene ' + avatar.scene,
+            'Nodes ' + avatar.nodes.size,
+            'Humanoid bones ' + avatar.humanBones.size,
+            'Source front ' + avatar.front,
+            'Meters',
+          ],
+        }
+      }
+      const clip = readVrma(glb)
       return {
         format: 'vrma',
         version: 'VRMA ' + clip.version,
@@ -128,7 +150,7 @@ async function parse(
         return { format: 'timeline', version: 'Timeline XML', ...readTracks(doc.tracks) }
       }
       throw new Error(
-        'Unsupported signature at byte 0. Choose VMD, VRMA, Timeline XML, ZIP, UnityFS or a supported PNG.',
+        'Unsupported signature at byte 0. Choose VMD, VRM, VRMA, Timeline XML, ZIP, UnityFS or a supported PNG.',
       )
     }
   }
@@ -204,16 +226,19 @@ function numbers(values: ReadonlyMap<string, Value>) {
   return numeric
 }
 
-function outfitName(values: ReadonlyMap<string, Value>) {
+function editedName(values: ReadonlyMap<string, Value>) {
   const name = values.get('name')
-  if (typeof name !== 'string') throw new Error('Expected an outfit name')
+  if (typeof name !== 'string') throw new Error('Expected a name')
   return name
 }
 
 function needsRewrite(asset: Asset, edits: readonly Edit[]) {
   return (
     edits.length > 0 &&
-    (asset.format === 'outfit' || asset.format === 'vrma' || asset.format === 'timeline')
+    (asset.format === 'outfit' ||
+      asset.format === 'vrma' ||
+      asset.format === 'vrm' ||
+      asset.format === 'timeline')
   )
 }
 
@@ -260,8 +285,9 @@ export async function verifyCopy(
   const before = await reader(source).read(0, source.size, signal)
   const staged = await reader(after.source).read(0, copy.size, signal)
   if (asset.format === 'vrma') verifyVrma(before, staged, numbers(values))
+  else if (asset.format === 'vrm') verifyAvatar(before, staged, editedName(values))
   else if (asset.format === 'timeline') verifyTimeline(before, staged, numbers(values))
-  else verifyOutfit(before, staged, outfitName(values))
+  else verifyOutfit(before, staged, editedName(values))
   return 'Size change ' + (copy.size - source.size) + ' B'
 }
 
@@ -285,9 +311,11 @@ export async function prepareCopy(
     const bytes =
       asset.format === 'vrma'
         ? writeVrma(before, numbers(values))
-        : asset.format === 'timeline'
-          ? writeTimeline(before, numbers(values))
-          : renameOutfit(before, outfitName(values))
+        : asset.format === 'vrm'
+          ? renameAvatar(before, editedName(values))
+          : asset.format === 'timeline'
+            ? writeTimeline(before, numbers(values))
+            : renameOutfit(before, editedName(values))
     copy = new Blob([bytes], { type: source.blob.type })
   }
   const difference = await verifyCopy(asset, copy, edits, signal)

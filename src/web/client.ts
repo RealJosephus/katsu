@@ -80,7 +80,11 @@ export async function run<K extends Request['kind']>(
         else if (data.kind !== request.kind) reject(new Error('Unexpected worker response'))
         else {
           if ('asset' in data) {
-            if (data.asset.format === 'unity' || data.asset.format === 'zip')
+            if (
+              data.asset.format === 'unity' ||
+              data.asset.format === 'zip' ||
+              data.asset.format === 'vrm'
+            )
               next = data.asset.source
           } else if (reuse || request.kind !== 'read') next = source
           resolve(data as Extract<Response, { kind: K }>)
@@ -106,7 +110,7 @@ export function copyName(name: string, format: string) {
         ? /\.zipmod$/i.test(name)
           ? 'zipmod'
           : 'zip'
-        : format === 'vrma' || format === 'vmd'
+        : format === 'vrma' || format === 'vrm' || format === 'vmd'
           ? format
           : format === 'timeline'
             ? 'xml'

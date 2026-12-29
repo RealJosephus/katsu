@@ -1,5 +1,5 @@
 import { check, parseGlb, record, table, uint, type Glb, type RecordValue } from '../glb'
-import { Metadata } from './metadata'
+import { Metadata } from '../glbMetadata'
 
 export interface ExpressionKey {
   readonly id: string

@@ -6,8 +6,11 @@ import type { ZipManifest } from '../assets/manifest'
 import type { TimelineTrack } from '../timeline'
 import type { SceneBindings } from '../formats/studio/bindings'
 import { History } from './history'
+import type { Avatar } from '../formats/vrm/avatar'
+import { validName } from '../formats/vrm'
 
-export type Format = 'vmd' | 'card' | 'vrma' | 'outfit' | 'studio' | 'timeline' | 'zip' | 'unity'
+export type Format =
+  'vmd' | 'card' | 'vrma' | 'vrm' | 'outfit' | 'studio' | 'timeline' | 'zip' | 'unity'
 export type ArchiveMember = Pick<
   ZipEntry,
   'name' | 'method' | 'size' | 'packedSize' | 'checksum' | 'issue' | 'directory' | 'localOffset'
@@ -21,6 +24,7 @@ export interface Field {
   readonly encoding?: 'f32le' | 'f32be' | 'bool' | 'u32le'
   readonly unit?: 'degrees' | 'weight' | 'flag' | 'scale'
   readonly choices?: readonly string[]
+  readonly allowEmpty?: boolean
 }
 export interface TrackLink {
   readonly id: string
@@ -48,6 +52,7 @@ export interface Asset {
   readonly members?: readonly ArchiveMember[]
   readonly manifest?: ZipManifest
   readonly bundle?: UnityDirectory
+  readonly avatar?: Avatar
 }
 export interface Edit {
   readonly field: string
@@ -62,6 +67,7 @@ export interface Instance {
 }
 
 export function checkedValue(format: Format, value: Value, field?: Field): Value {
+  if (format === 'vrm') return validName(value, field?.allowEmpty === true)
   if (format === 'outfit') {
     if (typeof value !== 'string') throw new Error('Expected an outfit name')
     return value
