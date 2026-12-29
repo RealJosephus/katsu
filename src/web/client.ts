@@ -1,4 +1,5 @@
 import type { Request, Response } from './operations'
+import type { Origin } from '../io/source'
 import type { AssetPackage } from '../assets'
 
 export function createPackageWorker() {
@@ -18,13 +19,56 @@ export async function verifySource(
   if (result.digest !== digest) throw new Error('SHA-256 mismatch for ' + token)
 }
 
-/** One bounded job owns its worker. Termination also cancels synchronous parsing. */
+interface IdleReader extends Origin {
+  worker: Worker
+  release: () => void
+  detach: () => void
+}
+
+let idle: IdleReader | undefined
+
+// Keep at most one warm module and Wasm arena for navigation within the same
+// archive. No job, response, Blob, or inspection window belongs to the pool.
+function retain(worker: Worker, { token, version, size }: Origin) {
+  idle?.release()
+  function release() {
+    if (idle?.release !== release) return
+    detach()
+    worker.terminate()
+  }
+  const timer = setTimeout(release, 30_000)
+  function detach() {
+    clearTimeout(timer)
+    window.removeEventListener('pagehide', release)
+    idle = undefined
+  }
+  worker.onmessage = worker.onerror = worker.onmessageerror = release
+  window.addEventListener('pagehide', release, { once: true })
+  idle = { worker, token, version, size, release, detach }
+}
+
+/** One bounded job exclusively owns its worker. Abort also stops synchronous parsing. */
 export async function run<K extends Request['kind']>(
   request: Request & { kind: K },
   signal: AbortSignal,
 ) {
   signal.throwIfAborted()
-  const worker = new Worker(new URL('./file.worker.ts', import.meta.url), { type: 'module' })
+  const source =
+    'source' in request && request.kind !== 'open' && request.kind !== 'copy'
+      ? request.source
+      : undefined
+  const reuse =
+    source &&
+    idle &&
+    source.token === idle.token &&
+    source.version === idle.version &&
+    source.size === idle.size
+      ? idle
+      : undefined
+  const worker =
+    reuse?.worker ?? new Worker(new URL('./file.worker.ts', import.meta.url), { type: 'module' })
+  reuse?.detach()
+  let next: Origin | undefined
   let abort: () => void
   try {
     return await new Promise<Extract<Response, { kind: K }>>((resolve, reject) => {
@@ -34,7 +78,13 @@ export async function run<K extends Request['kind']>(
         if (signal.aborted) abort()
         else if (data.kind === 'error') reject(new Error(data.message))
         else if (data.kind !== request.kind) reject(new Error('Unexpected worker response'))
-        else resolve(data as Extract<Response, { kind: K }>)
+        else {
+          if ('asset' in data) {
+            if (data.asset.format === 'unity' || data.asset.format === 'zip')
+              next = data.asset.source
+          } else if (reuse || request.kind !== 'read') next = source
+          resolve(data as Extract<Response, { kind: K }>)
+        }
       }
       worker.onerror = (event) =>
         reject(new Error(event.message || 'Unable to start the file worker.'))
@@ -43,7 +93,8 @@ export async function run<K extends Request['kind']>(
     })
   } finally {
     signal.removeEventListener('abort', abort!)
-    worker.terminate()
+    if (next && !signal.aborted) retain(worker, next)
+    else worker.terminate()
   }
 }
 
