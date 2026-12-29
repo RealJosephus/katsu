@@ -23,6 +23,12 @@ struct Vertex {
 @group(0) @binding(5) var<storage, read> morph: array<Vertex>;
 @group(0) @binding(6) var<storage, read_write> stream: array<Vertex>;
 
+struct Placement {
+  matrix: mat4x4f,
+  normal: mat3x3f,
+}
+@group(0) @binding(7) var<uniform> placement: Placement;
+
 // Apply the inverse transpose of the blended linear map. Normalization
 // cancels the determinant magnitude, but reflections require its sign.
 fn surfaceNormal(m: mat4x4f, n: vec3f) -> vec3f {
@@ -141,12 +147,7 @@ fn qdef(p: vec3f, n: vec3f, j: vec4u, w: vec4f) -> Vertex {
   return rigidVertex(rotate(q,p)+translation, n, q);
 }
 
-@compute @workgroup_size(width)
-fn deform(@builtin(global_invocation_id) id: vec3u) {
-  let i = id.x;
-  if (i >= arrayLength(&stream)) {
-    return;
-  }
+fn skin(i: u32) -> Vertex {
   let base = 4u*i;
   let tag = source[base].w;
   let position = bitcast<vec4f>(source[base]).xyz + morph[i].position.xyz;
@@ -154,16 +155,33 @@ fn deform(@builtin(global_invocation_id) id: vec3u) {
   let j = source[base+2u];
   let w = bitcast<vec4f>(source[base+3u]);
   if (tag == 3u) {
-    stream[i] = sdef(i,position,normal,j,w);
-    return;
+    return sdef(i,position,normal,j,w);
   }
   if (tag == 4u) {
-    stream[i] = qdef(position,normal,j,w);
-    return;
+    return qdef(position,normal,j,w);
   }
   let matrix = w.x * palette[j.x] + w.y * palette[j.y]
              + w.z * palette[j.z] + w.w * palette[j.w];
   let p = matrix * vec4f(position, 1.0);
   let n = surfaceNormal(matrix, normal);
-  stream[i] = Vertex(vec4f(p.xyz, 1.0), vec4f(n, 0.0));
+  return Vertex(vec4f(p.xyz, 1.0), vec4f(n, 0.0));
+}
+
+@compute @workgroup_size(width)
+fn deform(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x;
+  if (i >= arrayLength(&stream)) {
+    return;
+  }
+  var vertex = skin(i);
+  // An unplaced stream uses the zero-initialized uniform. A valid affine
+  // placement has a homogeneous bottom-right entry of one.
+  if (placement.matrix[3].w == 1.0) {
+    vertex.position = placement.matrix * vertex.position;
+    let n = placement.normal * vertex.normal.xyz;
+    if (dot(n,n) > 0.0) {
+      vertex.normal = vec4f(normalize(n), 0.0);
+    }
+  }
+  stream[i] = vertex;
 }

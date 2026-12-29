@@ -141,6 +141,12 @@ for (const level of ['core', 'compatibility'] as const) {
           const invalid = failure(() => special.deform({ revision: 1, world }))
           const pose = Float32Array.of(0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 2, 0, 0, 1, ...identity)
           const data = await read(special.deform({ revision: 1, world: pose, delta }).buffer)
+          // A reflected, sheared instance must not enter the rigid bone palette.
+          const placement = Float32Array.of(-2, 0, 0, 0, 1, 3, 0, 0, 0, 0, 0.1, 0, 5, -2, 7, 1)
+          const placed = await read(
+            special.deform({ revision: 2, world: pose, delta, placement }).buffer,
+          )
+          const cleared = await read(special.deform({ revision: 3, world: pose, delta }).buffer)
           special.destroy()
           const half = 0.75 * Math.SQRT1_2
           const norm = half ** 2 + (half + 0.25) ** 2
@@ -151,13 +157,31 @@ for (const level of ['core', 'compatibility'] as const) {
             [angle, (2 * half * (2 * half + 0.25)) / norm, (-0.5 * half) / norm],
           ] as const
           let specialError = 0
+          let placementError = 0
+          let restoredSource = true
           for (let i = 0; i < count; i++) {
             const [theta, tx, ty] = answers[i % 2]!
             const x = Math.cos(theta),
               y = Math.sin(theta)
             const expected = [tx + x - 0.25 * y, ty + y + 0.25 * x, 0, 1, x, y, 0, 0]
-            for (let k = 0; k < 8; k++)
+            const nx = -x / 2,
+              ny = (y - nx) / 3
+            const length = Math.hypot(nx, ny)
+            const target = [
+              5 - 2 * expected[0]! + expected[1]!,
+              3 * expected[1]! - 2,
+              7,
+              1,
+              nx / length,
+              ny / length,
+              0,
+              0,
+            ]
+            for (let k = 0; k < 8; k++) {
               specialError = Math.max(specialError, Math.abs(data[i * 8 + k]! - expected[k]!))
+              placementError = Math.max(placementError, Math.abs(placed[i * 8 + k]! - target[k]!))
+              if (!Object.is(data[i * 8 + k], cleared[i * 8 + k])) restoredSource = false
+            }
           }
           part.destroy()
           part.destroy()
@@ -167,6 +191,8 @@ for (const level of ['core', 'compatibility'] as const) {
           return {
             firstError,
             specialError,
+            placementError,
+            restoredSource,
             samples: Array.from(data.subarray(0, 16)),
             invalid,
             secondError,
@@ -201,6 +227,8 @@ for (const level of ['core', 'compatibility'] as const) {
       expect(result.firstError).toBeLessThan(1e-5)
       expect(result.secondError).toBeLessThan(1e-5)
       expect(result.specialError, JSON.stringify(result.samples)).toBeLessThan(1e-5)
+      expect(result.placementError).toBeLessThan(1e-5)
+      expect(result.restoredSource).toBe(true)
       expect(result.invalid).toContain('Non-rigid transform')
       // Reflection can produce negative zero. Compare every component numerically.
       const expected = [0.75, 1, 2, 1, -1, 0, 0, 0]

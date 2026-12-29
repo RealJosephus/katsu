@@ -11,8 +11,10 @@ export interface SkinSource {
 }
 
 export interface SkinFrame {
-  /** Increase on every change of pose, time or morph for this part. */
+  /** Increase on every change of pose, time, placement or morph for this part. */
   readonly revision: number
+  /** Optional source-to-scene transform, applied once after skinning. */
+  readonly placement?: Float32Array
   /** One column-major matrix per source bone slot, including any gaps. */
   readonly world: Float32Array
   /** Already weighted sums of local, three-component morph offsets. */
@@ -149,7 +151,7 @@ export const sdefStride = 48
 export const vertexStride = 32
 
 export function skinWorkgroup(limits: Limits) {
-  if (limits.maxStorageBuffersPerShaderStage < 4 || limits.maxBindingsPerBindGroup < 7)
+  if (limits.maxStorageBuffersPerShaderStage < 4 || limits.maxBindingsPerBindGroup < 8)
     throw new RangeError('Insufficient WebGPU compute bindings for skinning')
   const width = Math.min(
     64,

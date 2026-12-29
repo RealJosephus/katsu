@@ -1,4 +1,5 @@
 import shader from './skin.wgsl?raw'
+import { packPlacement, placementBytes } from './placement'
 import {
   checkVector,
   checkRigidPalette,
@@ -134,6 +135,12 @@ export async function createSkinPipeline(device: GPUDevice): Promise<SkinPipelin
       const inverse = buffer('Inverse bind', matrices.byteLength)
       const world = buffer('World pose', matrices.byteLength)
       const palette = buffer('Part palette', matrices.byteLength, 0)
+      const placement = device.createBuffer({
+        label: 'Instance placement',
+        size: placementBytes,
+        usage: usage.UNIFORM | usage.COPY_DST,
+      })
+      owned.push(placement)
       const output = buffer(
         'Skin stream',
         vertexCount * vertexStride,
@@ -169,6 +176,7 @@ export async function createSkinPipeline(device: GPUDevice): Promise<SkinPipelin
                 size: count * vertexStride,
               },
             },
+            { binding: 7, resource: { buffer: placement } },
           ],
         })
         batches.push({ start, count, morph, group })
@@ -177,6 +185,7 @@ export async function createSkinPipeline(device: GPUDevice): Promise<SkinPipelin
       let latest: SkinStream | undefined
       let scratch: Float32Array<ArrayBuffer> | undefined
       let hadMorph = false
+      let wasPlaced = false
       return {
         destroy,
         deform(frame, request) {
@@ -192,7 +201,10 @@ export async function createSkinPipeline(device: GPUDevice): Promise<SkinPipelin
           if (delta !== undefined) checkVector(delta, vertexCount * 3, 'position morph')
           if (normalDelta !== undefined) checkVector(normalDelta, vertexCount * 3, 'normal morph')
 
+          const transform = frame.placement && packPlacement(frame.placement)
           const cmd = device.createCommandEncoder({ label: 'Skin part' })
+          if (transform) queue.writeBuffer(placement, 0, transform)
+          else if (wasPlaced) cmd.clearBuffer(placement)
           queue.writeBuffer(world, 0, matrices)
           const hasMorph = delta !== undefined || normalDelta !== undefined
           if (hasMorph) {
@@ -217,6 +229,7 @@ export async function createSkinPipeline(device: GPUDevice): Promise<SkinPipelin
           request?.throwIfAborted()
           queue.submit([cmd.finish()])
           hadMorph = hasMorph
+          wasPlaced = !!transform
           latest = Object.freeze({
             buffer: output,
             vertexCount,
