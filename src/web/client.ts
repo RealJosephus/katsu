@@ -49,15 +49,17 @@ export async function run<K extends Request['kind']>(
 
 export function copyName(name: string, format: string) {
   const suffix =
-    format === 'zip'
-      ? /\.zipmod$/i.test(name)
-        ? 'zipmod'
-        : 'zip'
-      : format === 'vrma' || format === 'vmd'
-        ? format
-        : format === 'timeline'
-          ? 'xml'
-          : 'png'
+    format === 'unity'
+      ? (name.match(/\.(unity3d|bundle|assetbundle)$/i)?.[1] ?? 'unity3d')
+      : format === 'zip'
+        ? /\.zipmod$/i.test(name)
+          ? 'zipmod'
+          : 'zip'
+        : format === 'vrma' || format === 'vmd'
+          ? format
+          : format === 'timeline'
+            ? 'xml'
+            : 'png'
   const base =
     name
       .replace(/\.[^.]*$/, '')

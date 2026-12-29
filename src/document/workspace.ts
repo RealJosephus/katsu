@@ -1,12 +1,13 @@
 import type { Snapshot } from '../io/patch'
 import type { Span } from '../io/source'
 import type { ZipEntry } from '../assets/zip'
+import type { UnityDirectory } from '../assets/unity'
 import type { ZipManifest } from '../assets/manifest'
 import type { TimelineTrack } from '../timeline'
 import type { SceneBindings } from '../formats/studio/bindings'
 import { History } from './history'
 
-export type Format = 'vmd' | 'card' | 'vrma' | 'outfit' | 'studio' | 'timeline' | 'zip'
+export type Format = 'vmd' | 'card' | 'vrma' | 'outfit' | 'studio' | 'timeline' | 'zip' | 'unity'
 export type ArchiveMember = Pick<
   ZipEntry,
   'name' | 'method' | 'size' | 'packedSize' | 'checksum' | 'issue' | 'directory' | 'localOffset'
@@ -38,10 +39,15 @@ export interface Asset {
   readonly sections: readonly string[]
   readonly timeScales?: readonly TimelineTrack[]
   readonly cast?: SceneBindings
-  readonly inspection?: { readonly range: Span; readonly bytes: Uint8Array<ArrayBuffer> }
+  readonly inspection?: {
+    readonly range: Span
+    readonly bytes: Uint8Array<ArrayBuffer>
+    readonly digest: string
+  }
   readonly trackLinks?: readonly TrackLink[]
   readonly members?: readonly ArchiveMember[]
   readonly manifest?: ZipManifest
+  readonly bundle?: UnityDirectory
 }
 export interface Edit {
   readonly field: string

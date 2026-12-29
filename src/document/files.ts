@@ -1,13 +1,16 @@
 import { readCard } from '../formats/kk'
 import { readZipDirectory } from '../assets/zip'
 import { readManifest } from '../assets/manifest'
+import { sha256 } from '../io/digest'
+import { readUnityDirectory } from '../assets/unity'
+import { blockDecoder } from '../assets/decoder'
 import { inspectScene, readTracks, sceneChange, verifyScene } from './scene'
 import { writeStudio } from '../formats/studio/extension'
 import { cardKind } from '../formats/kk/png'
 import { readMotion } from '../formats/vmd'
 import { readVrma, writeVrma, verifyVrma } from '../formats/vrma'
 import { readOutfit, renameOutfit, verifyOutfit } from '../formats/outfit'
-import { blobSource, span, smallFileLimit, type ByteSource } from '../io/source'
+import { blobSource, memorySource, span, smallFileLimit, type ByteSource } from '../io/source'
 import { patch, snapshot, verifyPatch, type Snapshot, type Replacement } from '../io/patch'
 import { checkedValue, type Asset, type Edit, type Value } from './workspace'
 import { maxTimelineBytes, readTimeline, writeTimeline, verifyTimeline } from '../timeline'
@@ -23,6 +26,22 @@ async function parse(
   const header = await source.read(0, 4, signal)
   const magic = new DataView(header.buffer).getUint32(0)
   switch (magic) {
+    case 0x556e6974: {
+      const bundle = await readUnityDirectory(source, await blockDecoder(), signal)
+      return {
+        format: 'unity',
+        version: 'UnityFS ' + bundle.format,
+        fields: [],
+        bundle,
+        sections: [
+          'Engine ' + bundle.engineVersion,
+          'Files ' + bundle.files.length,
+          'Blocks ' + bundle.blocks.length,
+          bundle.tableAtEnd ? 'Directory at end' : 'Directory at start',
+          'Logical size ' + bundle.logicalSize.toLocaleString('en-US') + ' B',
+        ],
+      }
+    }
     case 0x504b0304:
     case 0x504b0506:
     case 0x504b0606: {
@@ -109,7 +128,7 @@ async function parse(
         return { format: 'timeline', version: 'Timeline XML', ...readTracks(doc.tracks) }
       }
       throw new Error(
-        'Unsupported signature at byte 0. Choose VMD, VRMA, Timeline XML, ZIP or a supported PNG.',
+        'Unsupported signature at byte 0. Choose VMD, VRMA, Timeline XML, ZIP, UnityFS or a supported PNG.',
       )
     }
   }
@@ -121,15 +140,29 @@ export async function inspectFile(
   signal?: AbortSignal,
   includeInspection = false,
 ): Promise<Asset> {
-  const input = reader(source)
+  return inspectSource(source, name, reader(source), includeInspection, signal)
+}
+
+/** The member bytes are already available. Snapshot them before yielding control. */
+export async function inspectMember(bytes: Uint8Array<ArrayBuffer>, name: string): Promise<Asset> {
+  const source = snapshot(new Blob([bytes]))
+  if (bytes.length > smallFileLimit) return inspectFile(source, name)
+  return inspectSource(source, name, memorySource(bytes, source.token, source.version), true)
+}
+
+async function inspectSource(
+  source: Snapshot,
+  name: string,
+  input: ByteSource,
+  includeInspection: boolean,
+  signal?: AbortSignal,
+): Promise<Asset> {
   const asset = await parse(input, signal)
-  const inspection =
-    includeInspection && source.size <= smallFileLimit
-      ? {
-          range: span(input, 0, source.size),
-          bytes: await input.read(0, source.size, signal),
-        }
-      : undefined
+  let inspection
+  if (includeInspection && source.size <= smallFileLimit) {
+    const bytes = await input.read(0, source.size, signal)
+    inspection = { range: span(input, 0, source.size), bytes, digest: await sha256(bytes) }
+  }
   signal?.throwIfAborted()
   return { source, name, ...asset, ...(inspection && { inspection }) }
 }

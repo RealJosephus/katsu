@@ -1,6 +1,7 @@
 import { blobSource, type ByteSource, type Span } from '../io/source'
 import { openAssetLibrary } from './library'
 import { clearMetadata } from './database'
+import { sha256 } from '../io/digest'
 import { readManifest } from './manifest'
 import { readZipDirectory } from './zip'
 
@@ -31,8 +32,7 @@ async function directoryRevision(
     hashes.set(new Uint8Array(hash), (offset / step) * 32)
   }
   signal.throwIfAborted()
-  const fingerprint = new Uint8Array(await crypto.subtle.digest('SHA-256', hashes))
-  const hex = Array.from(fingerprint, (b) => b.toString(16).padStart(2, '0')).join('')
+  const hex = await sha256(hashes)
   return ['directory-v1', source.size, modified, range.offset, range.length, hex].join('/')
 }
 

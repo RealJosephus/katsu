@@ -1,14 +1,35 @@
-import { inspectFile, prepareCopy } from '../document/files'
-import type { Edit } from '../document/workspace'
-import { blobSource, readSpans, span, type Span } from '../io/source'
+import { inspectFile, inspectMember, prepareCopy } from '../document/files'
+import type { Asset, Edit } from '../document/workspace'
+import { inspectionReader } from '../document/inspection'
+import { sha256 } from '../io/digest'
+import { blobSource, readSpans, span, smallFileLimit, type Span } from '../io/source'
 import { snapshot, type Snapshot } from '../io/patch'
 import { readZipDirectory } from '../assets/zip'
-import { copyZipEntry, readZipEntry } from '../assets/zipContent'
+import { copyZipEntry, readZipEntry, storedZipRange } from '../assets/zipContent'
+import { unityFile, type UnityDirectory } from '../assets/unity'
+import { readSerializedFile } from '../assets/serialized'
+import { blockDecoder } from '../assets/decoder'
+
+export interface BundleInput {
+  source: Snapshot
+  inspection: Asset['inspection']
+  directory: UnityDirectory
+  ordinal: number
+}
 
 export type Request =
   | { kind: 'digest'; file: Blob }
   | { kind: 'open'; source: Snapshot; name: string }
-  | { kind: 'member' | 'checkMember'; source: Snapshot; ordinal: number; offset: number }
+  | ({ kind: 'objects' } & BundleInput)
+  | ({ kind: 'logical'; range: Span } & BundleInput)
+  | {
+      kind: 'member'
+      source: Snapshot
+      ordinal: number
+      offset: number
+      inspection: Asset['inspection']
+    }
+  | { kind: 'checkMember'; source: Snapshot; ordinal: number; offset: number }
   | { kind: 'copy'; source: Snapshot; edits: readonly Edit[] }
   | { kind: 'read'; source: Snapshot; range: Span }
 
@@ -16,17 +37,46 @@ export async function execute(request: Request) {
   if (request.kind === 'digest') {
     if (request.file.size > 64 * 1024 * 1024) throw new RangeError('Link files up to 64 MiB.')
     const bytes = await request.file.arrayBuffer()
-    const hash = await crypto.subtle.digest('SHA-256', bytes)
-    const digest = Array.from(new Uint8Array(hash), (byte) =>
-      byte.toString(16).padStart(2, '0'),
-    ).join('')
-    return { kind: request.kind, digest }
+    return { kind: request.kind, digest: await sha256(bytes) }
   }
   const { source } = request
   switch (request.kind) {
+    case 'objects':
+    case 'logical': {
+      const input = await inspectionReader(source, request.inspection)
+      const file = unityFile(input, request.directory, request.ordinal, await blockDecoder())
+      if (request.kind === 'logical') {
+        if (request.range.length > 4096) throw new RangeError('Select at most 4096 bytes.')
+        const bytes = await readSpans(file, [request.range])
+        return { kind: request.kind, bytes }
+      }
+      const data = await readSerializedFile(file)
+      const objects = Array.from(
+        data.objects.values(),
+        ({ pathId, classId, typeIndex, range }) => ({
+          pathId: pathId.toString(),
+          classId,
+          typeIndex,
+          offset: range.offset,
+          length: range.length,
+        }),
+      )
+      return {
+        kind: request.kind,
+        objects,
+        format: data.formatVersion,
+        engine: data.unityVersion,
+        trees: data.hasTypeTree,
+        types: data.types.length,
+        externalCount: data.externals.length,
+      }
+    }
     case 'member':
     case 'checkMember': {
-      const archive = blobSource(source.blob, source.token, source.version)
+      const archive = await inspectionReader(
+        source,
+        request.kind === 'member' ? request.inspection : undefined,
+      )
       const entry = (await readZipDirectory(archive)).entries[request.ordinal]
       if (!entry || entry.localOffset !== request.offset)
         throw new Error('ZIP member changed. Reopen this archive.')
@@ -36,16 +86,31 @@ export async function execute(request: Request) {
         })
         return { kind: request.kind, ...checked }
       }
-      const bytes = await readZipEntry(archive, entry)
       const name = entry.name.split(/[\\/]/).at(-1)!
-      const asset = await inspectFile(snapshot(new Blob([bytes])), name, undefined, true)
+      const storedBundle = entry.method === 0 && /\.(unity3d|bundle|assetbundle)$/i.test(name)
+      let asset
+      if (storedBundle) {
+        const at = await storedZipRange(archive, entry, 0, entry.size)
+        asset =
+          at.length <= smallFileLimit
+            ? await inspectMember(await archive.read(at.offset, at.length), name)
+            : await inspectFile(snapshot(source.blob.slice(at.offset, at.offset + at.length)), name)
+      } else {
+        asset = await inspectMember(await readZipEntry(archive, entry), name)
+      }
+      if (storedBundle && asset.format !== 'unity')
+        throw new Error('Expected a stored UnityFS bundle.')
       return {
         kind: request.kind,
         asset: {
           ...asset,
           sections: [
             ...asset.sections,
-            'ZIP entry ' + (request.ordinal + 1) + ' · ' + entry.name + ' · CRC-32 verified',
+            'ZIP entry ' +
+              (request.ordinal + 1) +
+              ' · ' +
+              entry.name +
+              (storedBundle ? ' · Range access, CRC-32 unchecked' : ' · CRC-32 verified'),
           ],
         },
       }

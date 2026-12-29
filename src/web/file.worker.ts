@@ -8,7 +8,7 @@ worker.onmessage = async ({ data }) => {
   try {
     const response = await execute(data)
     const bytes =
-      response.kind === 'read'
+      response.kind === 'read' || response.kind === 'logical'
         ? response.bytes
         : 'asset' in response
           ? response.asset.inspection?.bytes

@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
-import { inspectFile, prepareCopy, verifyCopy } from '../src/document/files'
+import { inspectFile, inspectMember, prepareCopy, verifyCopy } from '../src/document/files'
+import { inspectionReader } from '../src/document/inspection'
 import { Workspace, changes } from '../src/document/workspace'
 import { snapshot } from '../src/io/patch'
 import { sampleCard } from './fixtures/kk'
@@ -8,6 +9,25 @@ import { sampleVrma } from './fixtures/vrma'
 import { sampleOutfit } from './fixtures/outfit'
 import { sampleStudio } from './fixtures/studio'
 import { sampleTimeline } from './fixtures/timeline'
+
+it('snapshots extracted bytes and refuses stale or partial inspection windows', async () => {
+  const bytes = sampleMotion()
+  const pending = inspectMember(bytes, 'Camera.vmd')
+  bytes.fill(0)
+  const { source, inspection } = await pending
+  const preview = await inspectionReader(source, inspection)
+  expect(await preview.read(0, source.size)).toEqual(sampleMotion())
+  await expect(inspectionReader(snapshot(source.blob), inspection)).rejects.toThrow('version')
+  await expect(inspectionReader(source, { ...inspection!, bytes: bytes.slice(1) })).rejects.toThrow(
+    'inspection window',
+  )
+  inspection!.bytes.fill(0)
+  await expect(inspectionReader(source, inspection)).rejects.toThrow('digest mismatch')
+  expect(await (await inspectionReader(source, undefined)).read(0, source.size)).toEqual(
+    sampleMotion(),
+  )
+  expect(await preview.read(0, source.size)).toEqual(sampleMotion())
+})
 
 const examples = [
   {
