@@ -100,12 +100,25 @@ export function blobSource(
   token: string = crypto.randomUUID(),
   version: string = crypto.randomUUID(),
 ): ByteSource {
-  return byteSource({ token, version, size: blob.size }, async (range) => ({
-    origin: range,
-    bytes: new Uint8Array(
-      await blob.slice(range.offset, range.offset + range.length).arrayBuffer(),
-    ),
-  }))
+  // Each File slice may require a separate trip to the browser's file service.
+  // Coalesce reads of small immutable inputs within this reader only.
+  let small: Promise<Uint8Array<ArrayBuffer>> | undefined
+  return byteSource({ token, version, size: blob.size }, async (range) => {
+    const end = range.offset + range.length
+    if (range.length === 0) return { origin: range, bytes: new Uint8Array() }
+    if (blob.size <= 64 * 1024) {
+      small ??= blob.arrayBuffer().then((buffer) => {
+        if (buffer.byteLength !== blob.size) throw new Error('Incomplete file snapshot')
+        return new Uint8Array(buffer)
+      })
+      const input = await small
+      return { origin: range, bytes: input.slice(range.offset, end) }
+    }
+    return {
+      origin: range,
+      bytes: new Uint8Array(await blob.slice(range.offset, end).arrayBuffer()),
+    }
+  })
 }
 
 export function memorySource(

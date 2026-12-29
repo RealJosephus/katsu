@@ -31,6 +31,28 @@ it('matches a real file and memory including nonzero and end windows', async () 
 })
 
 const id = { token: 'asset', size: maxWindow + 1, version: 'v1' }
+it('coalesces small reads without sharing owned buffers or crossing snapshots', async () => {
+  const blob = new Blob([Uint8Array.of(9, 8, 7, 6, 5)])
+  const read = vi.spyOn(blob, 'arrayBuffer')
+  const source = blobSource(blob)
+  await expect(source.read(3, 3)).rejects.toThrow('Truncated')
+  expect(read).not.toHaveBeenCalled()
+  const [a, b] = await Promise.all([source.read(1, 2), source.read(2, 2)])
+  a.fill(0)
+  expect([...b]).toEqual([7, 6])
+  structuredClone(b.buffer, { transfer: [b.buffer] })
+  expect([...(await source.read(1, 3))]).toEqual([8, 7, 6])
+  expect(read).toHaveBeenCalledTimes(1)
+  await blobSource(blob).read(0, 1)
+  expect(read).toHaveBeenCalledTimes(2)
+  const large = new Blob([new Uint8Array(65537)])
+  const whole = vi.spyOn(large, 'arrayBuffer')
+  const part = vi.spyOn(large, 'slice')
+  await blobSource(large).read(65534, 3)
+  expect(whole).not.toHaveBeenCalled()
+  expect(part).toHaveBeenCalledWith(65534, 65537)
+})
+
 it('rejects invalid windows and mismatched versions before I/O', async () => {
   const read = vi.fn(async () => ({ origin: id, bytes: new Uint8Array(0) }))
   const source = byteSource(id, read)
