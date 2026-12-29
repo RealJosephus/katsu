@@ -1,7 +1,7 @@
 import type { Snapshot } from '../io/patch'
 import { History } from './history'
 
-export type Format = 'vmd' | 'card' | 'vrma' | 'outfit'
+export type Format = 'vmd' | 'card' | 'vrma' | 'outfit' | 'studio'
 export type Value = number | string
 export interface Field {
   readonly id: string
@@ -44,7 +44,8 @@ export function checkedValue(format: Format, value: Value): Value {
   if (format === 'vrma' && (value < 0 || value > 1))
     throw new RangeError('Enter an expression weight from 0 to 1.')
   const stored = Math.fround(value)
-  if (!Number.isFinite(stored)) throw new RangeError('Value exceeds float32 range.')
+  if (!Number.isFinite(stored) || (value !== 0 && stored === 0))
+    throw new RangeError('Value exceeds float32 range.')
   return stored
 }
 

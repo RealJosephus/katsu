@@ -142,8 +142,9 @@ async function checkTail(source: ByteSource, tail: Span, signal?: AbortSignal) {
   }
 }
 
-export async function readCard(source: ByteSource, signal?: AbortSignal): Promise<CharacterCard> {
-  const start = await pngEnd(source, signal)
+// An embedded character starts at its product number, without the outer PNG.
+// Only the surrounding format knows what follows the indexed block region.
+export async function readCardEnvelope(source: ByteSource, start: number, signal?: AbortSignal) {
   // For all supported editions the product, two short strings and image size fit in 36 bytes.
   const header = await source.read(start, 36, signal)
   check(view(header).getInt32(0, true) === 100, start, 'Unsupported character card product')
@@ -177,6 +178,12 @@ export async function readCard(source: ByteSource, signal?: AbortSignal): Promis
   )
   const data = span(source, dataOffset, Number(dataSize))
   const blocks = directory(table.subarray(0, directorySize), index + 4, data)
+  return { edition, version, data, blocks }
+}
+
+export async function readCard(source: ByteSource, signal?: AbortSignal): Promise<CharacterCard> {
+  const start = await pngEnd(source, signal)
+  const { edition, version, data, blocks } = await readCardEnvelope(source, start, signal)
   const custom = blocks.find((entry) => entry.name === 'Custom')!
   check(custom.formatVersion === '0.0.0', custom.offset, 'Unsupported Custom version')
   check(custom.length <= 4 * 1024 * 1024, custom.offset, 'Custom block exceeds the editing limit')

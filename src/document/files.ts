@@ -1,4 +1,5 @@
 import { readCard } from '../formats/kk'
+import { readStudio } from '../formats/studio'
 import { cardKind } from '../formats/kk/png'
 import { readMotion } from '../formats/vmd'
 import { readVrma, writeVrma, verifyVrma } from '../formats/vrma'
@@ -26,6 +27,20 @@ async function parse(
     }
     case 0x89504e47: {
       const kind = await cardKind(source, signal)
+      if (kind === 'studio') {
+        const scene = await readStudio(source, signal)
+        const sections = [
+          'Objects ' + scene.objectCount,
+          'Characters ' + scene.characterCount,
+          'Separate extensions ' + scene.sidecars.length,
+        ]
+        return {
+          format: 'studio',
+          version: 'Studio ' + scene.version,
+          fields: scene.fields,
+          sections,
+        }
+      }
       if (kind === 'character') {
         const card = await readCard(source, signal)
         const sections = card.blocks.map((block) => block.name + ' ' + block.length + ' B')
@@ -84,8 +99,8 @@ function fixedFields(asset: Asset, values: ReadonlyMap<string, Value>): Replacem
     if (typeof value !== 'number') continue
     const data = new Uint8Array(4)
     const view = new DataView(data.buffer)
-    if (asset.format === 'card') view.setFloat32(0, value, false)
-    else view.setUint32(0, value, true)
+    if (asset.format === 'vmd') view.setUint32(0, value, true)
+    else view.setFloat32(0, value, asset.format === 'studio')
     patches.push({ at: span(asset.source, field.offset, 4), data })
   }
   return patches
@@ -137,7 +152,7 @@ export async function verifyCopy(
       )
   }
   const { source } = asset
-  if (!edits.length || asset.format === 'card' || asset.format === 'vmd') {
+  if (!edits.length || (asset.format !== 'outfit' && asset.format !== 'vrma')) {
     const count = await verifyPatch(source, copy, fixedFields(asset, values), signal)
     return count + ' changed bytes'
   }
@@ -157,7 +172,7 @@ export async function prepareCopy(
   const asset = await inspectFile(source, '', signal)
   const values = resolveEdits(asset, edits)
   let copy: Blob
-  if (!edits.length || asset.format === 'card' || asset.format === 'vmd') {
+  if (!edits.length || (asset.format !== 'outfit' && asset.format !== 'vrma')) {
     copy = patch(source, fixedFields(asset, values))
   } else {
     const before = await reader(source).read(0, source.size, signal)

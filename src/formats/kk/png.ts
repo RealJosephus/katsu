@@ -74,14 +74,20 @@ export const editions: ReadonlyMap<string, string> = new Map([
 ])
 
 export const outfitMarker = '\u3010KoiKatuClothes\u3011'
+export const studioVersions: ReadonlySet<string> = new Set(['1.0.0', '1.0.3', '1.0.4.2'])
 
 export async function cardKind(
   source: ByteSource,
   signal?: AbortSignal,
-): Promise<'character' | 'outfit'> {
+): Promise<'character' | 'outfit' | 'studio'> {
   const offset = await pngEnd(source, signal)
   const bytes = await source.read(offset, 26, signal)
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length)
+  const versionLength = view.getUint8(0)
+  if (versionLength === 5 || versionLength === 7) {
+    const version = new TextDecoder().decode(bytes.subarray(1, 1 + versionLength))
+    if (studioVersions.has(version)) return 'studio'
+  }
   const length = view.getUint8(4)
   if (view.getInt32(0, true) === 100 && length <= 21) {
     const marker = new TextDecoder('utf-8', { ignoreBOM: true }).decode(

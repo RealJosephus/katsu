@@ -6,8 +6,15 @@ import { sampleCard } from './fixtures/kk'
 import { sampleMotion } from './fixtures/vmd'
 import { sampleVrma } from './fixtures/vrma'
 import { sampleOutfit } from './fixtures/outfit'
+import { sampleStudio } from './fixtures/studio'
 
 const examples = [
+  {
+    name: 'Studio',
+    make: sampleStudio,
+    first: { field: 'camera/fov', value: 29 },
+    second: { field: 'slot/4/fov', value: 48.5 },
+  },
   {
     name: 'MMD',
     make: sampleMotion,
