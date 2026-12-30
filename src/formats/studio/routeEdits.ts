@@ -1,28 +1,31 @@
 import { assertOrigin, type ByteSource } from '../../io/source'
-import type { SavedTarget } from './controls'
+import type { RouteKeys } from './routeKeys'
+import {
+  encodePoints,
+  planPoints,
+  routeFlag,
+  routeMode,
+  routeScalar,
+  samePoints,
+  type StudioRoutePointEdit,
+  type StudioRouteAction,
+} from './routePoints'
 import { studioString } from './folder'
 import type { StudioScene } from './index'
 import { SceneReader } from './reader'
 import { editRouteColor } from './routeColor'
 import { readRouteControls, type StudioRouteIndex } from './routes'
 
-type TransformEdit = Partial<Omit<SavedTarget, 'key'>>
-
-export interface StudioRoutePointEdit extends TransformEdit {
-  /** Check both the ordinal and the hidden key. Neither can be reassigned. */
-  readonly index: number
-  readonly key: number
-  readonly speed?: number
-  readonly easeType?: number
-  readonly connection?: number
-  readonly link?: boolean
-  readonly aid?: TransformEdit & { readonly key: number; readonly initialized?: boolean }
-}
+export type { StudioRoutePointEdit } from './routePoints'
 
 export interface StudioRouteEdit {
   readonly route: Pick<StudioRouteIndex, 'key' | 'pointData'>
   readonly name?: string
   readonly points?: readonly StudioRoutePointEdit[]
+  /** Evaluated after edits to existing fields, using the original point references. */
+  readonly actions?: readonly StudioRouteAction[]
+  /** Native default allows a start and ten additional points. */
+  readonly limitPoints?: boolean
   readonly active?: boolean
   readonly loop?: boolean
   readonly visibleLine?: boolean
@@ -36,71 +39,24 @@ interface Change {
   readonly data: Uint8Array<ArrayBuffer>
 }
 
-function scalar(value: number) {
-  const stored = Math.fround(value)
-  if (!Number.isFinite(value) || !Number.isFinite(stored) || (value !== 0 && stored === 0))
-    throw new RangeError('Invalid Studio route component')
-  return stored
-}
+type PointTables = Map<number, ReturnType<typeof planPoints>>
 
-function fields(changes: Change[], table?: Change) {
-  let dirty = false
-  function bytes(offset: number, length: number) {
-    if (table) {
-      if (!dirty) changes.push(table)
-      dirty = true
-      return new DataView(table.data.buffer, table.data.byteOffset + offset - table.offset, length)
-    }
-    const data = new Uint8Array(length)
-    changes.push({ offset, length, data })
-    return new DataView(data.buffer)
-  }
-  function flag(at: number, previous: boolean, value: boolean | undefined) {
-    if (value === undefined || value === previous) return
-    if (typeof value !== 'boolean') throw new TypeError('Invalid Studio route flag')
-    bytes(at, 1).setUint8(0, Number(value))
-  }
-  function mode(at: number, previous: number, value: number | undefined, max: number) {
-    if (value === undefined) return
-    if (!Number.isInteger(value) || value < 0 || value > max)
-      throw new RangeError('Invalid Studio route mode')
-    if (previous === value) return
-    bytes(at, 4).setInt32(0, value, true)
-  }
-  function numberAt(at: number, previous: number, value: number) {
-    const stored = scalar(value)
-    if (Object.is(previous, stored)) return
-    bytes(at, 4).setFloat32(0, stored, true)
-  }
-  function target(at: number, previous: SavedTarget, edit: TransformEdit) {
-    let offset = at + 4
-    for (const axis of ['position', 'rotation', 'scale'] as const) {
-      const vector = edit[axis]
-      if (vector !== undefined) {
-        if (!Array.isArray(vector) || vector.length !== 3)
-          throw new TypeError('Invalid Studio route vector')
-        for (let i = 0; i < 3; i++) numberAt(offset + i * 4, previous[axis][i]!, vector[i]!)
-      }
-      offset += 12
-    }
-  }
-
-  return { flag, mode, numberAt, target }
-}
-
-/** Resolve every write against the parser's own offsets. Replanning against
- * a delivered scene must produce no changes, even when strings moved records. */
 export async function routeChanges(
   source: ByteSource,
   scene: StudioScene,
   edits: readonly StudioRouteEdit[],
-  phase: 'original' | 'saved',
+  request:
+    { phase: 'original'; keys: RouteKeys | undefined } | { phase: 'saved'; tables: PointTables },
   signal?: AbortSignal,
 ) {
   const changes: Change[] = []
-  if (!edits.length) return changes
+  const tables: PointTables = new Map()
+  if (!edits.length) return { changes, tables }
   const routes = new Map(scene.objects.filter((o) => o.kind === 4).map((o) => [o.key, o]))
-  const { flag, mode } = fields(changes)
+  function flag(offset: number, previous: boolean, value: boolean | undefined) {
+    const next = routeFlag(previous, value)
+    if (previous !== next) changes.push({ offset, length: 1, data: Uint8Array.of(Number(next)) })
+  }
   for (const edit of edits) {
     signal?.throwIfAborted()
     const { key, pointData } = edit.route
@@ -108,7 +64,7 @@ export async function routeChanges(
     const object = routes.get(key)
     if (!index || !object) throw new Error('Missing or duplicate Studio route ' + key)
     routes.delete(key)
-    if (phase === 'original') {
+    if (request.phase === 'original') {
       assertOrigin(source, pointData)
       if (
         pointData.offset !== index.pointData.offset ||
@@ -124,23 +80,50 @@ export async function routeChanges(
       await reader.string()
       changes.push({ offset, length: reader.offset - offset, data: studioString(edit.name) })
     }
+    const actions = edit.actions === undefined ? [] : edit.actions
+    const points = edit.points === undefined ? [] : edit.points
+    if (!Array.isArray(actions) || !Array.isArray(points))
+      throw new TypeError('Invalid Studio route point list')
+    const limit = routeFlag(true, edit.limitPoints)
+    if (points.length || actions.length) {
+      const controls = await readRouteControls(source, index, signal)
+      if (request.phase === 'original') {
+        const planned = planPoints(controls, points, actions, limit, request.keys)
+        tables.set(key, planned)
+        if (!samePoints(planned, controls.points)) {
+          const { offset, length } = index.pointData
+          changes.push({ offset, length, data: encodePoints(index.version, planned) })
+        }
+      } else {
+        const planned = request.tables.get(key)
+        if (!planned || !samePoints(planned, controls.points))
+          throw new Error('Saved Studio point table does not match route ' + key)
+      }
+    }
     const settings = index.pointData.offset + index.pointData.length
     if (
       index.version === '1.0.0' &&
       (edit.active !== undefined || edit.loop !== undefined || edit.visibleLine !== undefined)
     )
       throw new Error('This Studio version has no route flags')
-    flag(settings, index.active, edit.active)
+    // DeletePoint calls Stop(true). An explicit active flag can request a restart.
+    const stop = actions.some((action) => action.kind === 'remove')
+    flag(settings, index.active, edit.active === undefined && stop ? false : edit.active)
     flag(settings + 1, index.loop, edit.loop)
     flag(settings + 2, index.visibleLine, edit.visibleLine)
     if (!extended && (edit.orient !== undefined || edit.color !== undefined))
       throw new Error('This Studio version has no route orientation or color')
-    mode(settings + 3, index.orient, edit.orient, 2)
+    const orient = routeMode(index.orient, edit.orient, 2)
+    if (orient !== index.orient) {
+      const data = new Uint8Array(4)
+      new DataView(data.buffer).setInt32(0, orient, true)
+      changes.push({ offset: settings + 3, length: 4, data })
+    }
     if (edit.color !== undefined) {
       if (!Array.isArray(edit.color) || edit.color.length !== 4)
         throw new TypeError('Invalid Studio route color')
       const [r, g, b, a] = edit.color
-      const color = [scalar(r), scalar(g), scalar(b), scalar(a)] as const
+      const color = [routeScalar(r), routeScalar(g), routeScalar(b), routeScalar(a)] as const
       if (color.some((value, i) => !Object.is(value, index.color[i]))) {
         const offset = settings + 7
         const reader = new SceneReader(source, offset, signal)
@@ -149,51 +132,6 @@ export async function routeChanges(
         changes.push({ offset, length: reader.offset - offset, data: studioString(value) })
       }
     }
-
-    if (edit.points === undefined) continue
-    if (!Array.isArray(edit.points)) throw new TypeError('Invalid Studio route point list')
-    if (!edit.points.length) continue
-    const { points } = await readRouteControls(source, index, signal)
-    // One bounded copy preserves every untouched point byte, including
-    // the legacy flag. Dense edits do not create a Blob part per component.
-    const { offset, length } = index.pointData
-    const table =
-      phase === 'original'
-        ? { offset, length, data: await source.read(offset, length, signal) }
-        : undefined
-    const write = fields(changes, table)
-    const seen = new Set<number>()
-    for (const change of edit.points) {
-      const point = points[change.index]
-      if (
-        !Number.isInteger(change.index) ||
-        !point ||
-        point.key !== change.key ||
-        seen.has(change.index)
-      )
-        throw new Error('Missing, stale or duplicate Studio route point')
-      seen.add(change.index)
-      const at = point.range.offset
-      write.target(at, point, change)
-      if (change.speed !== undefined) {
-        if (!(change.speed > 0)) throw new RangeError('Invalid Studio route speed')
-        write.numberAt(at + 40, point.speed, change.speed)
-      }
-      write.mode(at + 44, point.easeType, change.easeType, 31)
-      if (
-        !extended &&
-        (change.connection !== undefined || change.aid !== undefined || change.link !== undefined)
-      )
-        throw new Error('This Studio version has no route connection or auxiliary point')
-      write.mode(at + 48, point.connection, change.connection, 1)
-      if (change.aid !== undefined) {
-        if (!point.aid || change.aid.key !== point.aid.key)
-          throw new Error('Stale Studio auxiliary point')
-        write.target(at + 52, point.aid, change.aid)
-        write.flag(at + 92, point.aid.initialized, change.aid.initialized)
-      }
-      write.flag(at + 93, point.link, change.link)
-    }
   }
-  return changes.sort((a, b) => a.offset - b.offset)
+  return { changes: changes.sort((a, b) => a.offset - b.offset), tables }
 }

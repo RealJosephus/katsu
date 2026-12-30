@@ -21,11 +21,18 @@ export class SceneReader {
   private base = 0
   private cursor: number
   private highestKey = -1
+  private readonly onKey: ((key: number) => void) | undefined
 
-  constructor(source: ByteSource, start: number, signal?: AbortSignal) {
+  constructor(
+    source: ByteSource,
+    start: number,
+    signal?: AbortSignal,
+    onKey?: (key: number) => void,
+  ) {
     this.source = source
     this.signal = signal
     this.cursor = start
+    this.onKey = onKey
   }
 
   /** Bound all page reads, including read-ahead, to this record. Offsets start at zero. */
@@ -85,6 +92,7 @@ export class SceneReader {
   // Hidden control targets share the key space with visible scene objects.
   async key() {
     const value = await this.int()
+    this.onKey?.(value)
     this.highestKey = Math.max(this.highestKey, value)
     return value
   }

@@ -5,7 +5,15 @@ import { rootFolder, type StudioFolder } from './folder'
 import { readStudio, type StudioScene } from './index'
 import { checkedPlugin, pluginIndex, pluginValue, type PluginIndex } from './plugins'
 import { routeChanges, type StudioRouteEdit } from './routeEdits'
+import { RouteKeys, type StudioRouteSession } from './routeKeys'
 
+export {
+  routePointRef,
+  type StudioRoutePointRef,
+  type NewStudioRoutePoint,
+  type StudioRouteAction,
+} from './routePoints'
+export type { StudioRouteSession } from './routeKeys'
 export { locatePlugin, readPlugin } from './plugins'
 export type { StudioFolder } from './folder'
 export type { StudioRouteEdit, StudioRoutePointEdit } from './routeEdits'
@@ -13,6 +21,8 @@ export type { StudioRouteEdit, StudioRoutePointEdit } from './routeEdits'
 export interface StudioEdit {
   readonly folders?: readonly StudioFolder[]
   readonly routes?: readonly StudioRouteEdit[]
+  /** Omit on cold open. Retain the returned session across live route commands. */
+  readonly routeSession?: StudioRouteSession
   readonly plugin?: {
     readonly name: string
     /** Exact MessagePack [version, data]. Null deletes an existing entry. */
@@ -84,9 +94,19 @@ async function plan(source: Snapshot, edit: StudioEdit, signal?: AbortSignal) {
   }
   const folders = structuredClone(edit.folders ?? [])
   const routes = structuredClone(edit.routes ?? [])
+  const session = edit.routeSession && structuredClone(edit.routeSession)
   const original = blobSource(source.blob, source.token, source.version)
-  const scene = await readStudio(original, signal)
-  const changes = await routeChanges(original, scene, routes, 'original', signal)
+  const controls = routes.some((route) => route.actions?.length) ? new RouteKeys() : undefined
+  const scene = await readStudio(original, signal, controls && ((key) => controls.claim(key)))
+  controls?.load(scene, session)
+  for (const folder of folders) controls?.claim(folder.key)
+  const { changes, tables } = await routeChanges(
+    original,
+    scene,
+    routes,
+    { phase: 'original', keys: controls },
+    signal,
+  )
   let end = scene.roots.offset
   for (const change of changes) {
     if (
@@ -114,7 +134,18 @@ async function plan(source: Snapshot, edit: StudioEdit, signal?: AbortSignal) {
         throw new Error('KKEx plugin already exists or has changed')
     }
   }
-  return { original, scene, folders, rows, plugin, index, routes, changes }
+  return {
+    original,
+    scene,
+    folders,
+    rows,
+    plugin,
+    index,
+    routes,
+    changes,
+    tables,
+    session: controls?.session() ?? session,
+  }
 }
 
 type Plan = Awaited<ReturnType<typeof plan>>
@@ -164,7 +195,17 @@ async function verify(plan: Plan, copy: Blob, signal?: AbortSignal) {
   if (result + end - before + plan.rows.reduce((total, row) => total + row.length, 0) !== newEnd)
     throw new Error('Saved Studio root length mismatch')
   await retained(before, result, end - before)
-  if ((await routeChanges(staged, after, plan.routes, 'saved', signal)).length)
+  if (
+    (
+      await routeChanges(
+        staged,
+        after,
+        plan.routes,
+        { phase: 'saved', tables: plan.tables },
+        signal,
+      )
+    ).changes.length
+  )
     throw new Error('Saved Studio route does not match the requested edit')
   await retained(end, newEnd, frameStart(scene) - end)
 
@@ -222,6 +263,11 @@ export async function verifyStudio(
 
 /** Edit routes, append root folders and change at most one named plugin in a single copy. */
 export async function writeStudio(source: Snapshot, edit: StudioEdit, signal?: AbortSignal) {
+  return (await stageStudio(source, edit, signal)).copy
+}
+
+/** Unlike a new file load, editing in place retains non-serialized guide reservations. */
+export async function stageStudio(source: Snapshot, edit: StudioEdit, signal?: AbortSignal) {
   const request = await plan(source, edit, signal)
   const { scene, rows, index, plugin } = request
   const { blob } = source
@@ -229,7 +275,7 @@ export async function writeStudio(source: Snapshot, edit: StudioEdit, signal?: A
   // must not invalidate control handles or consume an undo step.
   if (!request.changes.length && !rows.length && !plugin) {
     signal?.throwIfAborted()
-    return blob
+    return { copy: blob, session: request.session }
   }
   const { offset, length } = scene.roots
   const frame = frameStart(scene)
@@ -253,5 +299,5 @@ export async function writeStudio(source: Snapshot, edit: StudioEdit, signal?: A
     { type: blob.type },
   )
   await verify(request, copy, signal)
-  return copy
+  return { copy, session: request.session }
 }

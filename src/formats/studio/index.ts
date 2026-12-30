@@ -366,8 +366,12 @@ async function finish(r: SceneReader) {
   return extension
 }
 
-export async function readStudio(source: ByteSource, signal?: AbortSignal): Promise<StudioScene> {
-  const r = new SceneReader(source, await pngEnd(source, signal), signal)
+export async function readStudio(
+  source: ByteSource,
+  signal?: AbortSignal,
+  onKey?: (key: number) => void,
+): Promise<StudioScene> {
+  const r = new SceneReader(source, await pngEnd(source, signal), signal, onKey)
   const version = await r.string(7)
   if (!studioVersions.has(version)) r.fail('Unsupported Studio version ' + version)
   const { characters, ...summary } = await objects(r, version)
