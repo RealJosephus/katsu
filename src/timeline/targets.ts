@@ -16,10 +16,16 @@ export interface CharacterRig {
   readonly workSlots: readonly { readonly path: string; readonly slot: number }[]
 }
 
+export interface ItemRig {
+  readonly generation: number
+  /** Paths are relative to the instantiated root. A null value denotes an ambiguous path. */
+  readonly itemPaths: ReadonlyMap<string, bigint | null>
+}
+
 export interface StudioTargets {
   readonly sceneId: string
   readonly objects: readonly ObjectRef[]
-  readonly rigs?: ReadonlyMap<number, CharacterRig>
+  readonly rigs?: ReadonlyMap<number, CharacterRig | ItemRig>
   readonly constraints?: readonly Attributes[]
 }
 
@@ -28,6 +34,7 @@ export interface StudioTarget {
     | 'root'
     | 'body'
     | 'head'
+    | 'item'
     | 'work'
     | 'gaze'
     | 'expression'
@@ -157,11 +164,17 @@ export function studioTargets(input: StudioTargets) {
     .map(({ key, kind }) => ({ key, kind }))
     .sort((a, b) => a.key - b.key)
   const rigs = new Map<number, ReturnType<typeof indexRig>>()
+  const items = new Map<number, ItemRig>()
   for (const [i, object] of objects.entries()) {
     if (!Number.isSafeInteger(object.key) || object.key < 0 || object.key === objects[i - 1]?.key)
       throw new Error('Invalid or ambiguous Studio object key')
     const rig = input.rigs?.get(object.key)
-    if (rig && object.kind === 0) rigs.set(object.key, indexRig(rig))
+    if (rig && object.kind === 0 && 'bodyPaths' in rig) rigs.set(object.key, indexRig(rig))
+    if (rig && object.kind === 1 && 'itemPaths' in rig) {
+      if (!Number.isSafeInteger(rig.generation) || rig.generation < 0)
+        throw new Error('Invalid item generation')
+      items.set(object.key, rig)
+    }
   }
 
   function bound(
@@ -173,7 +186,9 @@ export function studioTargets(input: StudioTargets) {
     slot: number | null = null,
   ): TargetResult {
     const objectKey = object?.key ?? null
-    const generation = object ? (rigs.get(object.key)?.generation ?? null) : null
+    const generation = object
+      ? (rigs.get(object.key)?.generation ?? items.get(object.key)?.generation ?? null)
+      : null
     // A replacement changes the backing generation, not the logical control.
     const id = JSON.stringify([sceneId, objectKey, owner, channel, kind, path])
     return {
@@ -193,10 +208,17 @@ export function studioTargets(input: StudioTargets) {
       return owner === 'KKPE'
         ? failure('missing', 'Missing plugin bone path')
         : bound(owner, channel, 'root', object)
-    const rig = rigs.get(object.key)
-    if (!rig) return failure('missing', 'No matching rig for object ' + object.key)
     const missing = () => failure('missing', 'Missing target ' + path)
     const ambiguous = () => failure('ambiguous', 'Ambiguous target ' + path)
+    const item = items.get(object.key)
+    if (item && owner === 'NodesConstraints') {
+      const id = item.itemPaths.get(path)
+      if (id === undefined) return missing()
+      if (id === null) return ambiguous()
+      return bound(owner, channel, 'item', object, path)
+    }
+    const rig = rigs.get(object.key)
+    if (!rig) return failure('missing', 'No matching rig for object ' + object.key)
     if (owner !== 'KKPE' && path.endsWith('(work)')) {
       const name = path.slice(0, -6)
       const slot = rig.work.get(name)

@@ -93,7 +93,8 @@ export function studioHierarchy(
   const unavailable: { key: number; parent: number; attachment: number | null }[] = []
   const ids = new Set<string>()
   for (const { object, parent } of queue) {
-    const generation = object.kind === 0 ? rigs?.get(object.key)?.generation : null
+    const generation =
+      object.kind === 0 || object.kind === 1 ? rigs?.get(object.key)?.generation : null
     const root = objectMount(object, parent, axes(object), generation)
     if (ids.has(root.id)) throw new Error('Duplicate Studio root ' + root.id)
     ids.add(root.id)
