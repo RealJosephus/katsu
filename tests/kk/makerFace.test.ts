@@ -10,6 +10,7 @@ import { memorySource } from '../../src/io/source'
 import {
   bindMakerFace,
   createMakerBlink,
+  createPatternBlend,
   faceAmounts,
   faceWeights,
 } from '../../src/scene/makerFace'
@@ -139,4 +140,59 @@ it('retains the active expression and last writer across a native card load and 
   expect(read().eyesLast).toBe(true)
   expect(() => w.replace(source, w.capture(), [{ field: 'status.eyesBlink', value: 2 }])).toThrow()
   expect(w.selected!.asset).toBe(next)
+})
+
+it('advances pattern clocks independently and interrupts from the previous target', () => {
+  const base = { brows: 0, eyes: 0, mouth: 0 }
+  const blend = createPatternBlend(base)
+  expect(blend.active).toBe(false)
+  expect(blend.advance(10)).toEqual(base)
+  blend.select({ ...base, brows: 1 })
+  expect(blend.advance(0.075)).toEqual({ ...base, brows: { from: 0, to: 1, rate: 0.5 } })
+  blend.select({ ...base, brows: 1, mouth: 3 })
+  expect(blend.advance(0.075)).toEqual({ ...base, brows: 1, mouth: { from: 0, to: 3, rate: 0.5 } })
+  blend.select({ ...base, brows: 2, mouth: 4 })
+  blend.select({ ...base, brows: 1, mouth: 4 })
+  expect(blend.active).toBe(true)
+  expect(blend.advance(0.075)).toEqual({
+    eyes: 0,
+    brows: { from: 2, to: 1, rate: 0.5 },
+    mouth: { from: 3, to: 4, rate: 0.5 },
+  })
+  expect(blend.advance(0.2)).toEqual({ ...base, brows: 1, mouth: 4 })
+  expect(blend.active).toBe(false)
+  expect(() => blend.advance(-1)).toThrow()
+  expect(() => blend.advance(NaN)).toThrow()
+})
+
+it('accumulates shared channels in source order without rounding the complement early', async () => {
+  const decode = await createBlockDecoder(await readFile('src/assets/generated/blocks.wasm'))
+  const data = await readMakerFace(memorySource(faceFixture()), decode)
+  const renderers = new Map(data.targets.map((t, i) => [i, t.rendererId]))
+  const patterns = { brows: 0, eyes: 0, mouth: 0 }
+  const rig = { data, renderers, gaze, patterns }
+  const amounts = { brows: 0, eyes: 30, mouth: 60 }
+  const evaluate = bindMakerFace(rig, data.targets)
+  const a = evaluate(amounts)
+  const blend = createPatternBlend(patterns)
+  blend.select({ ...patterns, brows: 1 })
+  const b = evaluate(amounts, blend.advance(1 / 30))
+  const mid = blend.advance(1 / 30)
+  expect([...faceWeights(data.targets[0]!, amounts, mid)]).toEqual([
+    Math.fround(100 * (1 - Math.fround(4 / 9))),
+    Math.fround(100 * Math.fround(4 / 9)),
+  ])
+  expect([
+    ...faceWeights(data.targets[0]!, amounts, {
+      ...patterns,
+      brows: { from: 0, to: 1, rate: 0.5 },
+    }),
+  ]).toEqual([50, 50])
+  const c = evaluate(amounts, mid)
+  expect(b.get(0)).not.toBe(a.get(0))
+  expect(c.get(0)).not.toBe(b.get(0))
+  expect(c.get(1)).toBe(a.get(1))
+  expect(c.get(2)).toBe(a.get(2))
+  const d = evaluate(amounts, blend.advance(1))
+  expect(evaluate({ ...amounts }, blend.advance(1))).toBe(d)
 })

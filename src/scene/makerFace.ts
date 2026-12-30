@@ -19,6 +19,54 @@ export interface MakerGaze {
   readonly vertical: number
 }
 export type FaceAmounts = Readonly<Record<FaceControl, number>>
+type Pattern = number | { readonly from: number; readonly to: number; readonly rate: number }
+export type FacePatterns = Readonly<Record<FaceControl, Pattern>>
+
+/** Each control has its own clock. Interrupting a transition starts from the
+ * last requested pattern, even if it never reached full weight. */
+export function createPatternBlend(initial: FaceAmounts) {
+  const duration = f(0.15)
+  const channel = (current: number) => {
+    let previous = current,
+      elapsed = duration
+    return {
+      select(next: number) {
+        if (current === next) return
+        previous = current
+        current = next
+        elapsed = 0
+      },
+      advance(delta: number): Pattern {
+        if (elapsed < duration) elapsed = f(elapsed + delta)
+        return elapsed >= duration
+          ? current
+          : { from: previous, to: current, rate: f(elapsed / duration) }
+      },
+      get active() {
+        return elapsed < duration
+      },
+    }
+  }
+  const brows = channel(initial.brows),
+    eyes = channel(initial.eyes),
+    mouth = channel(initial.mouth)
+  return {
+    select(next: FaceAmounts) {
+      brows.select(next.brows)
+      eyes.select(next.eyes)
+      mouth.select(next.mouth)
+    },
+    advance(seconds: number): FacePatterns {
+      const dt = f(seconds)
+      if (!Number.isFinite(dt) || seconds < 0) throw new RangeError('Invalid expression interval')
+      return { brows: brows.advance(dt), eyes: eyes.advance(dt), mouth: mouth.advance(dt) }
+    },
+    get active() {
+      return brows.active || eyes.active || mouth.active
+    },
+  }
+}
+
 export interface FaceDelta {
   readonly delta?: Float32Array
   readonly normalDelta?: Float32Array
@@ -96,14 +144,24 @@ export function faceAmounts(
   }
 }
 
-export function faceWeights(target: FaceTarget, amounts: FaceAmounts, patterns: FaceAmounts) {
+export function faceWeights(target: FaceTarget, amounts: FaceAmounts, patterns: FacePatterns) {
   const weights = new Float32Array(target.shapes.channels.length)
   for (const binding of target.bindings) {
-    const pair = binding.patterns[patterns[binding.control]]
-    if (!pair) throw new RangeError('Missing ' + binding.control + ' expression pattern')
     const open = amounts[binding.control]
-    weights[pair.close] = weights[pair.close]! + 100 - open
-    weights[pair.open] = weights[pair.open]! + open
+    // Round at the channel write. Narrowing the complement or the product
+    // earlier changes the sum when several pairs share a channel.
+    const add = (id: number, factor: number) => {
+      const pair = binding.patterns[id]
+      if (!pair) throw new RangeError('Missing ' + binding.control + ' expression pattern')
+      weights[pair.close] = weights[pair.close]! + (100 - open) * factor
+      weights[pair.open] = weights[pair.open]! + open * factor
+    }
+    const pattern = patterns[binding.control]
+    if (typeof pattern === 'number') add(pattern, 1)
+    else {
+      add(pattern.from, 1 - pattern.rate)
+      add(pattern.to, pattern.rate)
+    }
   }
   return weights
 }
@@ -142,15 +200,24 @@ export function bindMakerFace(
   })
   if (controls.size !== 3) throw new Error('Incomplete Maker face assembly')
   let previous: FaceAmounts | undefined
+  let lastPatterns: FacePatterns | undefined
   let result: ReadonlyMap<number, FaceDelta> = new Map()
-  return (amounts: FaceAmounts) => {
+  return (amounts: FaceAmounts, patterns: FacePatterns = rig.patterns) => {
     let next: Map<number, FaceDelta> | undefined
     for (const { index, target, evaluate } of parts) {
-      if (target.bindings.every(({ control }) => previous?.[control] === amounts[control])) continue
+      if (
+        target.bindings.every(
+          ({ control }) =>
+            previous?.[control] === amounts[control] &&
+            lastPatterns?.[control] === patterns[control],
+        )
+      )
+        continue
       next ??= new Map(result)
-      next.set(index, evaluate(faceWeights(target, amounts, rig.patterns)))
+      next.set(index, evaluate(faceWeights(target, amounts, patterns)))
     }
     previous = amounts
+    lastPatterns = patterns
     if (next) result = next
     return result
   }
