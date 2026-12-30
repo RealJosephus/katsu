@@ -71,6 +71,7 @@ export async function readSceneAnimation(source: ByteSource, signal?: AbortSigna
   )
   return {
     objects: scene.objects,
+    controlIndex: scene.controlIndex,
     constraints,
     sections,
     tracks: timeline?.tracks ?? [],

@@ -11,7 +11,8 @@ export interface CharacterRig {
   readonly bodyPaths: readonly string[]
   readonly headPaths: readonly string[]
   readonly gazeParents: readonly string[]
-  /** Full backing paths of registered controls, without the runtime suffix. */
+  /** Full backing paths without the runtime suffix. Slots are the nine solver
+   * effectors followed by four bend goals, independent of Studio save IDs. */
   readonly workSlots: readonly { readonly path: string; readonly slot: number }[]
 }
 
@@ -110,7 +111,7 @@ function count(values: readonly string[]) {
   return counts
 }
 
-function indexRig(rig: CharacterRig) {
+export function indexRig(rig: CharacterRig) {
   if (!Number.isSafeInteger(rig.generation) || rig.generation < 0)
     throw new Error('Invalid character generation')
   const body = count(rig.bodyPaths)

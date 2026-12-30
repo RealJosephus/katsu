@@ -1,5 +1,6 @@
 import { inspectFile, inspectMember, prepareCopy } from '../document/files'
 import { readSceneAnimation } from '../document/scene'
+import { readActorControls, type ControlIndex } from '../formats/studio/controls'
 import type { Asset, Edit } from '../document/workspace'
 import { inspectionReader } from '../document/inspection'
 import { sha256 } from '../io/digest'
@@ -32,6 +33,7 @@ export type Request =
   | ({ kind: 'avatarGeometry' } & FileInput)
   | ({ kind: 'modelGeometry' } & FileInput)
   | ({ kind: 'sceneAnimation' } & FileInput)
+  | ({ kind: 'actorControls'; index: ControlIndex } & FileInput)
   | ({ kind: 'links'; pathId: bigint; offset: number; length: number } & BundleInput)
   | ({ kind: 'logical'; range: Span } & BundleInput)
   | {
@@ -53,6 +55,10 @@ export async function execute(request: Request) {
   }
   const { source } = request
   switch (request.kind) {
+    case 'actorControls': {
+      const input = await inspectionReader(source, request.inspection)
+      return { kind: request.kind, controls: await readActorControls(input, request.index) }
+    }
     case 'sceneAnimation': {
       const input = await inspectionReader(source, request.inspection)
       return { kind: request.kind, animation: await readSceneAnimation(input) }

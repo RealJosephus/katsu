@@ -1,8 +1,42 @@
 import { test, expect } from '@playwright/test'
 import { encode } from '@msgpack/msgpack'
 import { sampleTimeline } from '../tests/fixtures/timeline'
+import { sampleControls } from '../tests/fixtures/controls'
 import { sampleStudioWithFolders } from '../tests/fixtures/studio'
 import { openRuntime } from './browser'
+
+test('reads actor controls on demand across the worker boundary without a Timeline plugin', async ({
+  page,
+}) => {
+  await openRuntime(page)
+  const state = await page.evaluate(
+    async (data) => {
+      const { run, snapshot } = window.runtime
+      const source = snapshot(new File([Uint8Array.from(data)], 'Actor.png'))
+      const signal = new AbortController().signal
+      const { asset } = await run({ kind: 'open', source, name: 'Actor.png' }, signal)
+      const input = { source, inspection: asset.inspection }
+      const { animation } = await run({ kind: 'sceneAnimation', ...input }, signal)
+      const index = animation.controlIndex.get(42)!
+      const { controls } = await run({ kind: 'actorControls', ...input, index }, signal)
+      return {
+        tracks: animation.tracks.length,
+        keys: [controls.bones.get(3)!.key, controls.targets.get(3)!.key, controls.gaze.key],
+        hand: controls.targets.get(3)!.position,
+        ik: controls.ik.active,
+        fk: controls.fk.active,
+      }
+    },
+    [...sampleControls()],
+  )
+  expect(state).toEqual({
+    tracks: 0,
+    keys: [103, 203, 555],
+    hand: [3, -0.25, 2],
+    ik: [false, false, true, false, true],
+    fk: [true, false, false, true, false, false, true],
+  })
+})
 
 function scene() {
   const xml = Buffer.from(sampleTimeline())

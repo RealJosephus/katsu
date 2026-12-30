@@ -3,6 +3,7 @@ import { readCardEnvelope } from '../kk'
 import { PackedReader } from '../kk/pack'
 import { pngEnd, studioVersions } from '../kk/png'
 import { SceneReader } from './reader'
+import type { ControlIndex } from './controls'
 
 interface StudioField {
   readonly id: string
@@ -35,6 +36,7 @@ export interface StudioScene {
   readonly rootCount: number
   readonly objectCount: number
   readonly characterCount: number
+  readonly controlIndex: ReadonlyMap<number, ControlIndex>
   readonly sidecars: readonly Span[]
   readonly fields: readonly StudioField[]
   /** Preorder traversal with the native child order preserved. */
@@ -117,6 +119,7 @@ async function expressionFields(
 }
 
 async function pose(r: SceneReader, key: number, fields: StudioField[]) {
+  const start = r.offset
   r.skip(6 * 4 + 4 + 5) // Kinematics, motion selection, hands and appearance
   // The scene object owns the opening. The embedded card's mouthOpenMax is separate.
   const offset = r.offset
@@ -132,6 +135,7 @@ async function pose(r: SceneReader, key: number, fields: StudioField[]) {
   await r.target() // Look-at target
   await r.flags(6 + 8 + 8) // IK, FK, expression switches
   r.skip(8)
+  const settings = span(r.source, start, r.offset - start)
   await r.flags(2)
   await r.records(12) // Voice list
   r.skip(4)
@@ -145,12 +149,14 @@ async function pose(r: SceneReader, key: number, fields: StudioField[]) {
   r.skip(4)
   await r.records(8) // Accessory groups
   await r.records(8) // Accessory numbers
+  return settings
 }
 
 async function objects(r: SceneReader, version: string) {
   const keys = new Set<number>()
   const sidecars: Span[] = []
   const characters: StudioField[][] = []
+  const controlIndex = new Map<number, ControlIndex>()
   const objects: StudioObject[] = []
 
   async function children(depth: number, parent: number, attachment: number | null = null) {
@@ -204,14 +210,17 @@ async function objects(r: SceneReader, version: string) {
           await r.extension(2)
           sidecars.push(span(r.source, at, r.offset - at))
         }
+        const controlStart = r.offset
         for (let group = 0; group < 2; group++) {
           for (let n = await r.count(boneRecord); n > 0; n--) {
             r.skip(4) // Bone or IK dictionary index
             await r.target()
           }
         }
+        const controls = span(r.source, controlStart, r.offset - controlStart)
         for (let n = await r.count(8); n > 0; n--) await children(depth, key, await r.int())
-        await pose(r, key, fields)
+        const settings = await pose(r, key, fields)
+        controlIndex.set(key, { key, controls, settings })
         break
       }
       case 1:
@@ -269,6 +278,7 @@ async function objects(r: SceneReader, version: string) {
     rootCount,
     objectCount: keys.size,
     characterCount: characters.length,
+    controlIndex,
     sidecars,
     characters,
     objects,
