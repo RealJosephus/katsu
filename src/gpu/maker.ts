@@ -56,6 +56,7 @@ interface Part {
   uv: GPUBuffer
   shadow?: { uv: GPUBuffer; group: GPUBindGroup }
   joints: Float32Array<ArrayBuffer>
+  weighted: Uint8Array
   pose?: { world: readonly Float64Array[]; morph: FaceDelta; revision: number }
   overlay?: { colors: GPUBuffer; paint: ReturnType<typeof highlightWeights> }
 }
@@ -67,6 +68,37 @@ interface Command {
   count: number
   queue: number
   layer: ForegroundLayer | undefined
+}
+
+/** A turn can replace the whole world array while moving only the eyes.
+ * Reuse a part's stream exactly when its GPU matrices and morph still match. */
+function updatePose(part: Part, world: readonly Float64Array[], morph: FaceDelta) {
+  const previous = part.pose
+  let reuse = previous?.morph === morph
+  if (previous?.world !== world) {
+    // A missing joint or rejected deformation must not leave the previous
+    // revision associated with a partially overwritten palette.
+    delete part.pose
+    for (const [slot, index] of part.mesh.bones.entries()) {
+      if (index === -1) continue
+      const matrix = world[index]
+      if (!matrix || matrix.length !== 16) throw new Error('Missing Maker bone: ' + index)
+      // Clothing may list the entire body rig while using only a few slots.
+      if (!part.weighted[slot]) continue
+      const offset = slot * 16
+      if (reuse) {
+        for (let i = 0; i < 16; i++) {
+          if (!Object.is(part.joints[offset + i], Math.fround(matrix[i]!))) {
+            reuse = false
+            break
+          }
+        }
+        if (reuse) continue
+      }
+      part.joints.set(matrix, offset)
+    }
+  }
+  return reuse ? previous?.revision : undefined
 }
 
 /** Use the shared compute skin stream. Base color consumes the same
@@ -282,11 +314,14 @@ export async function createMakerRenderer(
       signal?.throwIfAborted()
       const count = mesh.positions.length / 3
       checkVector(mesh.uv, count * 2, 'texture coordinates')
+      const weighted = new Uint8Array(mesh.bones.length)
       for (const [i, weight] of mesh.weights.entries()) {
         if (!weight) continue
-        const bone = mesh.bones[mesh.joints[i]!]
+        const joint = mesh.joints[i]!
+        const bone = mesh.bones[joint]
         if (bone === undefined || !Number.isInteger(bone) || bone < 0)
           throw new Error('Missing weighted Maker bone')
+        weighted[joint] = 1
       }
       if (!mesh.surfaces.length) throw new Error('Missing Maker surface')
       const part: Part = {
@@ -295,6 +330,7 @@ export async function createMakerRenderer(
         mesh,
         uv: buffer(mesh.uv, GPUBufferUsage.VERTEX),
         joints: new Float32Array(mesh.bones.length * 16),
+        weighted,
       }
       if (mesh.eyeShadow) {
         const { uv, color, map } = mesh.eyeShadow
@@ -424,17 +460,7 @@ export async function createMakerRenderer(
         // Unaffected parts retain their compute streams through a blink.
         const morph = face?.get(slotIndex) ?? part.mesh
         const { delta, normalDelta } = morph
-        const sameWorld = part.pose?.world === world
-        const revision = sameWorld && part.pose?.morph === morph ? part.pose.revision : ++version
-        if (!sameWorld) {
-          delete part.pose
-          for (const [slot, index] of part.mesh.bones.entries()) {
-            if (index === -1) continue
-            const matrix = world[index]
-            if (!matrix || matrix.length !== 16) throw new Error('Missing Maker bone: ' + index)
-            part.joints.set(matrix, slot * 16)
-          }
-        }
+        const revision = updatePose(part, world, morph) ?? ++version
         const stream = part.skin.deform(
           {
             revision,

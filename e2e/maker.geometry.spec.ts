@@ -123,6 +123,74 @@ for (const level of ['core', 'compatibility'] as const) {
             await draw(0, true),
           ]
           renderer.destroy()
+          // Both palettes list both joints, but the two parts use different
+          // slots. Count actual skin encoders and read both GPU streams.
+          const pair = await createMakerRenderer(
+            device,
+            'rgba8unorm',
+            [
+              [0, 1, -1],
+              [1, 0, -1],
+            ].map((bones) => ({
+              ...mesh,
+              bones,
+              surfaces: [base],
+              highlight: false,
+            })),
+            control.signal,
+          )
+          const create = device.createCommandEncoder
+          let dispatches = 0
+          device.createCommandEncoder = (descriptor) => {
+            if (descriptor?.label === 'Skin part') dispatches++
+            return create.call(device, descriptor)
+          }
+          function translated(x: number) {
+            const matrix = Float64Array.from(identity)
+            matrix[12] = x
+            return matrix
+          }
+          const shift = { delta: Float32Array.of(1, 0, 0, 1, 0, 0, 1, 0, 0) }
+          async function sample(world: Float64Array[], morph = false) {
+            dispatches = 0
+            const streams = pair.draw(
+              target,
+              identity,
+              world,
+              undefined,
+              morph ? new Map([[0, shift]]) : undefined,
+            )
+            const encoder = device.createCommandEncoder()
+            streams.forEach((stream, i) => encoder.copyBufferToBuffer(stream, 0, read, i * 4, 4))
+            device.queue.submit([encoder.finish()])
+            await read.mapAsync(GPUMapMode.READ)
+            const positions = new Float32Array(read.getMappedRange(), 0, 2)
+            const values = [dispatches, ...positions]
+            read.unmap()
+            return values
+          }
+          const skinSamples: number[][] = []
+          let rejected = ''
+          try {
+            const moved = [translated(0), translated(1)]
+            skinSamples.push(await sample([translated(0), translated(0)]))
+            skinSamples.push(await sample(moved))
+            skinSamples.push(await sample([translated(0), translated(1 + 2 ** -26)]))
+            skinSamples.push(await sample(moved, true))
+            skinSamples.push(await sample([translated(0), translated(1)], true))
+            skinSamples.push(await sample(moved))
+            // A failure after updating the first slot must invalidate that palette.
+            try {
+              pair.draw(target, identity, [translated(1)])
+            } catch (error) {
+              rejected = String(error)
+            }
+            skinSamples.push(await sample(moved))
+            skinSamples.push(await sample([translated(1), translated(0)]))
+          } finally {
+            device.createCommandEncoder = create
+            pair.destroy()
+          }
           const eyePath = '/scene/makerEyes.js'
           const { bindMakerEyes }: typeof import('../src/scene/makerEyes') = await import(eyePath)
           const units = [
@@ -435,6 +503,8 @@ for (const level of ['core', 'compatibility'] as const) {
             after,
             expressionFrames,
             frames,
+            skinSamples,
+            rejected,
             eyeFrames,
             makeupFrames,
             hidden,
@@ -479,6 +549,17 @@ for (const level of ['core', 'compatibility'] as const) {
     expect(result.frames[0]).toEqual([0, 0, 255, 255, 0, 0, 0, 0, -0.875])
     expect(result.frames[1]).toEqual([0, 0, 0, 0, 0, 0, 255, 255, 0.125])
     expect(result.frames[2]).toEqual(result.frames[0])
+    expect(result.rejected).toContain('Missing Maker bone: 1')
+    expect(result.skinSamples).toEqual([
+      [2, -0.875, -0.875],
+      [1, -0.875, 0.125],
+      [0, -0.875, 0.125],
+      [1, 0.125, 0.125],
+      [0, 0.125, 0.125],
+      [1, -0.875, 0.125],
+      [1, -0.875, 0.125],
+      [2, 0.125, -0.875],
+    ])
     expect(result.eyeFrames).toEqual([
       [0, 0, 255, 255],
       [0, 0, 0, 0],
