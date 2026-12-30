@@ -1,3 +1,5 @@
+import { makerClip, type MakerCamera } from '../../../scene/makerCamera'
+import { bindMakerCamera } from './camera'
 import type { SliderHighlight } from '../../../formats/kk/sliderHighlight'
 import type { MakerCurves } from '../../../assets/makerCurves'
 import { makerShapeState } from '../../../document/maker'
@@ -7,13 +9,15 @@ import { createMakerPose, type MakerNode, type BodyResponse } from '../../../sce
 
 /** One assembled character. Each binding belongs to the source it was
  * resolved from. A replacement must provide its own assembly and materials. */
-export interface MakerModel {
+export type MakerModel = (
+  | { readonly camera: MakerCamera; readonly clip?: never }
+  | { readonly camera?: never; readonly clip: Float32Array }
+) & {
   readonly asset: Asset
   readonly nodes: readonly MakerNode[]
   readonly curves: MakerCurves
   readonly calibration: readonly BodyResponse[]
   readonly meshes: readonly MakerMesh[]
-  readonly clip: Float32Array
   readonly highlights?: {
     readonly settings: SliderHighlight
     readonly bindings: ReadonlyMap<string, readonly number[]>
@@ -42,13 +46,17 @@ export async function mountMakerPreview(
     left: '32.5%',
     width: '67.5%',
     height: 'auto',
-    pointerEvents: 'none',
+    pointerEvents: model.camera ? 'auto' : 'none',
+    touchAction: model.camera ? 'none' : 'auto',
   })
   const context = canvas.getContext('webgpu')
   if (!context) throw new Error('Maker requires a WebGPU canvas')
   const format = navigator.gpu.getPreferredCanvasFormat()
   const renderer = await createMakerRenderer(device, format, model.meshes, signal)
   const settings = model.highlights?.settings
+  let camera = model.camera
+  let lastCamera: MakerCamera | undefined
+  let navigation: ReturnType<typeof bindMakerCamera> | undefined
   let hover: string | undefined
   let lastHover: string | undefined
   let world: readonly Float64Array[] | undefined
@@ -62,6 +70,7 @@ export async function mountMakerPreview(
     stopped = true
     cancelAnimationFrame(pending)
     unsubscribe?.()
+    navigation?.destroy()
     signal.removeEventListener('abort', destroy)
     renderer.destroy()
     context?.unconfigure()
@@ -85,15 +94,16 @@ export async function mountMakerPreview(
       previous &&
       previous.widthLast === next.widthLast &&
       next.values.every((v, i) => previous!.values[i] === v)
-    if (unchanged && lastHover === hover) return
+    if (unchanged && lastHover === hover && lastCamera === camera) return
     if (!unchanged || !world) world = pose(next.values, next.widthLast).world
     const targets = hover && model.highlights?.bindings.get(hover)
     renderer.draw(
       context!.getCurrentTexture(),
-      model.clip,
+      camera ? makerClip(camera) : model.clip!,
       world,
       settings?.enabled && targets ? { targets, color: settings.color } : undefined,
     )
+    lastCamera = camera
     lastHover = hover
     canvas.hidden = false
     frames++
@@ -102,6 +112,7 @@ export async function mountMakerPreview(
   function changed() {
     if (workspace.selected?.asset !== model.asset) {
       canvas.hidden = true
+      navigation?.cancel()
       hover = undefined
       previous = undefined
     }
@@ -119,6 +130,11 @@ export async function mountMakerPreview(
     context.configure({ device, format, alphaMode: 'premultiplied' })
     host.append(canvas)
     render()
+    if (camera)
+      navigation = bindMakerCamera(canvas, camera, (next) => {
+        camera = next
+        changed()
+      })
     unsubscribe = workspace.subscribe(changed)
     signal.addEventListener('abort', destroy, { once: true })
     void device.lost.then((info) => fail(new Error('Maker device lost: ' + info.message)))
@@ -131,6 +147,9 @@ export async function mountMakerPreview(
         if (hover === next) return
         hover = next
         changed()
+      },
+      get camera() {
+        return camera
       },
       get frames() {
         return frames

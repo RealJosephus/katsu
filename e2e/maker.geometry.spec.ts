@@ -18,9 +18,10 @@ for (const level of ['core', 'compatibility'] as const) {
           const path = '/gpu/maker.js'
           const { createMakerRenderer }: typeof import('../src/gpu/maker') = await import(path)
           const entry = '/web/legacy/maker.js'
-          const { mountMakerPreview }: typeof import('../src/web/legacy/maker') = await import(
-            entry
-          )
+          const {
+            mountMakerPreview,
+            initialMakerCamera,
+          }: typeof import('../src/web/legacy/maker') = await import(entry)
           const canvas = document.createElement('canvas')
           canvas.width = canvas.height = 2
           const ctx = canvas.getContext('2d')!
@@ -131,7 +132,7 @@ for (const level of ['core', 'compatibility'] as const) {
             asset,
             meshes: [mesh],
             nodes: [{ name: 'root', parent: -1, local }],
-            clip: identity,
+            camera: initialMakerCamera,
             curves: { body: table, head: table },
             calibration: [{ name: 'root', control: 0, neutral: local, samples }],
           }
@@ -159,6 +160,23 @@ for (const level of ['core', 'compatibility'] as const) {
           workspace.undo()
           await tick()
           counts.push(mounted.frames)
+          const revision = workspace.revision
+          const scroll = (deltaY: number, deltaMode: number) =>
+            mounted.canvas.dispatchEvent(
+              new WheelEvent('wheel', { deltaY, deltaMode, cancelable: true }),
+            )
+          const accepted = scroll(-100, 0)
+          await tick()
+          const distance = mounted.camera?.distance
+          scroll(3, 1)
+          await tick()
+          const camera = {
+            accepted,
+            distance,
+            restored: mounted.camera?.distance,
+            frames: mounted.frames,
+            unchanged: workspace.revision === revision,
+          }
           workspace.clear()
           const hidden = mounted.canvas.hidden
           control.abort()
@@ -166,6 +184,7 @@ for (const level of ['core', 'compatibility'] as const) {
           await device.queue.onSubmittedWorkDone()
           const validation = await device.popErrorScope()
           return {
+            camera,
             counts,
             frames,
             hidden,
@@ -194,6 +213,13 @@ for (const level of ['core', 'compatibility'] as const) {
     expect(result.frames[3]).toEqual([255, 0, 255, 255, 0, 0, 0, 0, -0.875])
     expect(result.frames[4]).toEqual(result.frames[0])
     expect(result.counts).toEqual([1, 2, 3, 4, 5])
+    expect(result.camera).toEqual({
+      accepted: false,
+      distance: expect.closeTo(1.9, 6),
+      restored: expect.closeTo(2.1, 6),
+      frames: 7,
+      unchanged: true,
+    })
     expect(result.hidden).toBe(true)
     expect(result.connected).toBe(false)
   })
