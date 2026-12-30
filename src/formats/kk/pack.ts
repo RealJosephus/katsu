@@ -97,10 +97,18 @@ export class PackedReader {
   }
 
   map(visit: (key: string) => void) {
+    this.visitMap(() => this.string(), visit)
+  }
+
+  naturalMap(visit: (key: number) => void) {
+    this.visitMap(() => this.natural(), visit)
+  }
+
+  private visitMap<T>(read: () => T, visit: (key: T) => void) {
     const count = this.count(this.byte(), true)
-    const keys = new Set<string>()
+    const keys = new Set<T>()
     for (let i = 0; i < count; i++) {
-      const key = this.string()
+      const key = read()
       if (keys.has(key)) this.fail('Duplicate map key')
       keys.add(key)
       visit(key)

@@ -37,6 +37,17 @@ export async function loadMakerProfile(inputs: readonly PackageInput[], signal: 
   return profile
 }
 
+export async function loadMakerPatterns(menus: File, characters: File, signal: AbortSignal) {
+  if (menus.name !== 'customscenelist.unity3d' || characters.name !== '00.unity3d')
+    throw new Error('Select the base Maker menu and character list archives')
+  const { catalog } = await run(
+    { kind: 'makerPatterns', source: snapshot(menus), characters: snapshot(characters) },
+    signal,
+  )
+  signal.throwIfAborted()
+  return catalog
+}
+
 export async function loadMakerFace(head: File, signal: AbortSignal) {
   if (head.name !== 'bo_head_00.unity3d') throw new Error('Select the base Maker head archive')
   const { face } = await run({ kind: 'makerFace', source: snapshot(head) }, signal)
