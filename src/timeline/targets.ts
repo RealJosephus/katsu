@@ -95,7 +95,11 @@ export function readConstraintPlugin(record: Uint8Array): readonly Attributes[] 
   })
   parser.on('opentag', ({ name, attributes }) => {
     if (++depth > 64 || ++elements > 100_000) throw new Error('Constraint XML limit exceeded')
-    if (depth === 1 && (name !== 'constraints' || attributes.version !== '1.2.1'))
+    if (
+      depth === 1 &&
+      (name !== 'constraints' ||
+        (attributes.version !== '1.2.1' && attributes.version !== '1.2.1.5'))
+    )
       throw new Error('Unsupported constraints document')
     if (depth === 2 && name === 'constraint') entries.push(Object.freeze(attributes))
   })

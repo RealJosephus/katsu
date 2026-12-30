@@ -174,6 +174,26 @@ const document = (entries: string) => '<constraints version="1.2.1">' + entries 
 const plugin = (entries: string) => encode([0, { constraints: document(entries) }])
 const enabled = track('constraintEnabled', { parameter: '7' }, 'NodesConstraints')
 
+test('binds the zero-based switch and root endpoints saved by NodesConstraints 1.2.1.5', () => {
+  const body =
+    '<constraints version="1.2.1.5"><constraint enabled="true" parentObjectIndex="0" parentPath="" ' +
+    'childObjectIndex="1" childPath="" uniqueLoadId="0" position="true" positionOffsetX="0" ' +
+    'positionOffsetY="1" positionOffsetZ="0" rotation="false" scale="false" alias="Follow"/></constraints>'
+  const constraints = readConstraintPlugin(encode([0, { constraints: body }]))
+  expect(constraints).toMatchObject([{ uniqueLoadId: '0', alias: 'Follow', positionOffsetY: '1' }])
+  const lookup = studioTargets({ ...input(), constraints })
+  expect(lookup.constraints).toMatchObject([
+    {
+      loadId: 0,
+      parent: { status: 'bound', target: { kind: 'root', objectKey: 7 } },
+      child: { status: 'bound', target: { kind: 'root', objectKey: 25 } },
+    },
+  ])
+  expect(
+    target(lookup.resolve(track('constraintEnabled', { parameter: '0' }, 'NodesConstraints'))),
+  ).toMatchObject({ kind: 'constraint', path: '0' })
+})
+
 test('constraint parameters refer to a unique load ID, independently of array order', () => {
   const constraints = readConstraintPlugin(plugin('<ignored>' + row + '</ignored>' + row))
   const lookup = studioTargets({ ...input(), constraints })
@@ -216,6 +236,8 @@ test('rejects unknown constraint versions, doctypes, nested decoys and trailing 
   for (const record of [
     encode([1, { constraints: document(row) }]),
     encode([0, { constraints: '<constraints version="2"/>' }]),
+    encode([0, { constraints: '<constraints version="1.2.1.6"/>' }]),
+    encode([0, { constraints: '<other version="1.2.1.5"/>' }]),
     encode([0, { constraints: '<!DOCTYPE constraints>' + document(row) }]),
     encode([0, { data: { constraints: document(row) } }]),
     encode([0, { constraints: 42 }]),
