@@ -52,10 +52,16 @@ it('reads compressed item lists without decoding bundles, handles two headers an
     number: 43,
     table: sheet,
     row: 2,
-    member: { ordinal: 0, offset: 0 },
+    // The fixture reverses central records. The first local member is listed last.
+    member: { ordinal: 3, offset: 0 },
     animated: false,
     scalable: true,
   })
+  const record = entry.member!.record
+  const central = Buffer.from(await file.read(record.offset, record.length))
+  expect(central.readUInt32LE(0)).toBe(0x02014b50)
+  expect(central.readUInt32LE(42)).toBe(entry.member!.offset)
+  expect(central.toString('utf8', 46, 46 + central.readUInt16LE(28))).toBe(props)
   const base = studioItemCatalog([
     {
       path: 'studio/info/00.unity3d',

@@ -49,13 +49,14 @@ test('opens the exact Studio package member and its prefab in workers', async ({
         items.guid,
         item.number,
         item.member!.ordinal,
+        pack.members![item.member!.ordinal]!.localOffset === item.member!.offset,
         item.asset === root.name,
         String(root.id),
       ]
     },
     [...bytes],
   )
-  expect(result).toEqual(['room.set', 8, 2, true, String(parent)])
+  expect(result).toEqual(['room.set', 8, 0, true, true, String(parent)])
 })
 
 test('reads one named Studio table through a bundle worker', async ({ page }) => {
