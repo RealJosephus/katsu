@@ -98,3 +98,27 @@ export function makerGesture(workspace: Workspace, field: Field, range: SliderLi
     },
   }
 }
+
+/** Include live edits before release. A neutral press does not claim a
+ * shared axis. A reopened card starts in the file's normal evaluation order. */
+export function makerShapeState(workspace: Workspace) {
+  const item = workspace.selected
+  if (!item) throw new Error('Missing Maker selection')
+  const fields = makerFields(item.asset)
+  const values = new Float32Array(96)
+  for (let i = 0; i < 96; i++) {
+    const id = i < 44 ? 'b' + i : 'f' + (i - 44)
+    const field = fields.get(id)
+    if (!field) throw new Error('Missing Maker control: ' + id)
+    values[i] = makerValue(workspace, field)
+  }
+  let widthLast = false
+  for (const { field } of item.writes) {
+    if (field === 'b22' || field === 'b23') widthLast = field === 'b22'
+  }
+  const live = workspace.preview
+  if (live && !Object.is(currentValue(item, live.field), live.value)) {
+    if (live.field.id === 'b22' || live.field.id === 'b23') widthLast = live.field.id === 'b22'
+  }
+  return { values, widthLast }
+}

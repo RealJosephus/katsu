@@ -7,6 +7,7 @@ import {
   makerInput,
   makerPercent,
   makerRange,
+  makerShapeState,
   makerSubmission,
   makerValue,
 } from '../../src/document/maker'
@@ -154,4 +155,28 @@ it('commits ordered changes once and preserves every other byte of the character
     { ...edits[0]!, value: 0.625 },
   ])
   expect(workspace.selected!.writes.map((w) => w.field)).toEqual([...ids.slice(1), 'b1', ids[0]])
+})
+
+it('retains the live shared axis across release, cancellation, undo and an explicit write back', async () => {
+  const w = new Workspace()
+  w.add([await inspectMember(sampleCard(), 'A.png')])
+  w.commitFields([
+    { field: 'b23', value: 0.75 },
+    { field: 'b22', value: 0.125 },
+  ])
+  const read = () => makerShapeState(w)
+  expect(read().widthLast).toBe(true)
+  expect(read().values.slice(22, 24)).toEqual(Float32Array.of(0.125, 0.75))
+  w.begin('b23')
+  expect(read().widthLast).toBe(true)
+  w.move(0.5)
+  expect(read().widthLast).toBe(false)
+  w.cancel()
+  expect(read().widthLast).toBe(true)
+  w.commitFields([{ field: 'b23', value: 0.5 }])
+  expect(read().widthLast).toBe(false)
+  w.undo()
+  expect(read().widthLast).toBe(true)
+  w.redo()
+  expect(read().widthLast).toBe(false)
 })
