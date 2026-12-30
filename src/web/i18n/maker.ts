@@ -1,4 +1,4 @@
-import { browPatterns, mouthPatterns } from '../../formats/kk/patterns'
+import { browPatterns, eyePatterns, mouthPatterns } from '../../formats/kk/patterns'
 import type { MakerCategory, MakerControl, MakerPage } from '../legacy/maker/pages'
 
 export interface MakerMessages {
@@ -15,7 +15,7 @@ export interface MakerMessages {
   }
   readonly display: Record<'title' | 'background' | 'previous' | 'next' | 'empty', string>
   readonly patterns: Record<
-    'browPattern' | 'mouthPattern',
+    'browPattern' | 'eyePattern' | 'mouthPattern',
     {
       readonly title: string
       readonly choices: readonly string[]
@@ -59,6 +59,12 @@ export const englishMaker: MakerMessages = {
       choices: browPatterns,
       previous: 'Previous eyebrow pattern',
       next: 'Next eyebrow pattern',
+    },
+    eyePattern: {
+      title: 'Eye pattern',
+      choices: eyePatterns,
+      previous: 'Previous eye pattern',
+      next: 'Next eye pattern',
     },
     mouthPattern: {
       title: 'Mouth pattern',

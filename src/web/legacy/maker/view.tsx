@@ -44,6 +44,8 @@ export interface MakerOptions {
   readonly expressions?: {
     readonly asset: Asset
     readonly catalog?: MakerPatternCatalog
+    /** Published by the mounted preview after binding the eye materials. */
+    readonly eyeMenu?: MakerPatternCatalog['eyes']
     readonly sidebarScroll?: boolean
   }
   readonly highlight?: (field?: string) => void
@@ -241,8 +243,15 @@ function Maker({
                   {expression && options.expressions && (
                     <div key={item.id + '/' + item.asset.source.version}>
                       {catalog &&
-                        (['browPattern', 'mouthPattern'] as const).map((kind) => {
+                        (['browPattern', 'eyePattern', 'mouthPattern'] as const).map((kind) => {
                           const field = expression[kind]
+                          const menu =
+                            kind === 'browPattern'
+                              ? catalog.brows
+                              : kind === 'eyePattern'
+                                ? options.expressions?.eyeMenu
+                                : catalog.mouth
+                          if (!menu) return null
                           return (
                             field && (
                               <PatternDropdown
@@ -250,7 +259,7 @@ function Maker({
                                 workspace={workspace}
                                 field={field}
                                 kind={kind}
-                                menu={kind === 'browPattern' ? catalog.brows : catalog.mouth}
+                                menu={menu}
                                 messages={messages.patterns[kind]}
                               />
                             )

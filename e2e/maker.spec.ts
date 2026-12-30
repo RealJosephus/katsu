@@ -104,7 +104,7 @@ async function openMaker(
           ...(expression && {
             expressions: {
               asset: original,
-              ...(catalog && { catalog }),
+              ...(catalog && { catalog, eyeMenu: catalog.eyes }),
               sidebarScroll: expression === 'sidebar',
             },
           }),
@@ -140,7 +140,12 @@ async function openMaker(
                   eyesOpenMax: 0.75,
                   eyesBlink: true,
                   mouthOpenMax: 0.25,
-                  ...(expression === 'patterns' && { eyebrowPtn: 0, mouthPtn: 0, tongueState: 0 }),
+                  ...(expression === 'patterns' && {
+                    eyebrowPtn: 0,
+                    eyesPtn: 0,
+                    mouthPtn: 0,
+                    tongueState: 0,
+                  }),
                 },
                 { forceFloat32: true },
               )
@@ -736,4 +741,56 @@ test('selects complete Maker pattern lists with wraparound, scroll, keyboard and
   ).toBe(6)
   await button('Next eyebrow pattern').click()
   await expect(brow).toHaveText('Curious R')
+})
+
+test('matches eye pattern controls to menu IDs and reloads a live eye selection', async ({
+  page,
+}) => {
+  await openMaker(page, false, false, 'empty', 'patterns')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const eye = button('Eye pattern')
+  expect(await eye.boundingBox()).toEqual({ x: 1764, y: 276, width: 120, height: 24 })
+  await expect(eye).toHaveText('Default')
+  // Menu rows in this user archive run from ID 32 to ID 0.
+  await button('Next eye pattern').click()
+  await expect(eye).toHaveText('Comic tears')
+  await eye.click()
+  const popup = page.getByRole('listbox')
+  const options = popup.getByRole('option')
+  await expect(options).toHaveCount(33)
+  expect(await popup.boundingBox()).toEqual({ x: 1764, y: 298, width: 120, height: 512 })
+  await expect(page.getByRole('scrollbar')).toHaveAttribute('aria-valuemax', '412')
+  await expect(options.nth(7)).toHaveText('Heart pupils')
+  await options.nth(7).click()
+  await expect(eye).toHaveText('Heart pupils')
+  await button('Next eye pattern').click()
+  await expect(eye).toHaveText('Star pupils')
+  await page.evaluate(() => window.makerDocument.undo())
+  await expect(eye).toHaveText('Heart pupils')
+  await page.evaluate(() => window.makerDocument.redo())
+  await expect(eye).toHaveText('Star pupils')
+  const result = await page.evaluate(async () => {
+    const item = window.makerDocument.selected!
+    const { snapshot, changes, run } = window.runtime
+    const signal = new AbortController().signal
+    const { copy } = await run(
+      { kind: 'copy', source: item.asset.source, edits: changes(item) },
+      signal,
+    )
+    const { asset } = await run({ kind: 'open', source: snapshot(copy), name: 'Eyes.png' }, signal)
+    const path = '/web/legacy/maker.js'
+    const { sharesMakerAssembly }: typeof import('../src/web/legacy/maker') = await import(path)
+    return {
+      edits: changes(item),
+      enabled: await sharesMakerAssembly(item.asset, asset, signal, true, true),
+      disabled: await sharesMakerAssembly(item.asset, asset, signal, true),
+      selected: asset.fields.find((f) => f.id === 'status.eyesPtn')?.value,
+    }
+  })
+  expect(result).toEqual({
+    edits: [{ field: 'status.eyesPtn', value: 24 }],
+    enabled: true,
+    disabled: false,
+    selected: 24,
+  })
 })
