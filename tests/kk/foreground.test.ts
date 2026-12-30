@@ -62,11 +62,24 @@ for (const edition of ['KK', 'KK SP'] as const) {
   )
 }
 
-it('leaves other editions, old layouts, missing keys and nonstandard encodings untouched', async () => {
+it('preserves the original face version and layout when editing older KK cards', async () => {
+  const original = { version: '0.0.1', foregroundEyes: 1, foregroundEyebrow: 2 }
+  const source = card('KK', original)
+  const expected = card('KK', { ...original, foregroundEyes: 2, foregroundEyebrow: 0 })
+  const edits = [
+    { field: eyes, value: 2 },
+    { field: brow, value: 0 },
+  ]
+  const { copy } = await prepareCopy(source, edits)
+  expect(await copy.arrayBuffer()).toEqual(await expected.blob.arrayBuffer())
+  await verifyCopy(await inspectFile(source, 'old.png'), copy, edits)
+})
+
+it('leaves other editions, unsupported layouts, missing keys and nonstandard encodings untouched', async () => {
   const valid = { foregroundEyes: 0, foregroundEyebrow: 2 }
   for (const source of [
     card('KKS', { ...valid, version: '0.0.2' }),
-    card('KK', { ...valid, version: '0.0.1' }),
+    card('KK', { ...valid, version: '0.0.3' }),
     card('KK', {}),
     card('KK', { foregroundEyes: 3, foregroundEyebrow: true }),
     card('KK', { foregroundEyes: 0.25, foregroundEyebrow: -1 }),

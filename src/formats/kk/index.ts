@@ -260,7 +260,7 @@ function shapeFields(reader: PackedReader, part: 'Face' | 'Body', scalars: Shape
   const supported = part === 'Body' ? ['0.0.2'] : ['0.0.1', '0.0.2', '0.0.3']
   check(supported.includes(version), reader.offset, 'Unsupported ' + part + ' version')
   check(fields.length, reader.offset, 'Missing ' + part + ' shape array')
-  return { fields, foreground: version === '0.0.2' ? foreground : [] }
+  return { fields, foreground: version === '0.0.1' || version === '0.0.2' ? foreground : [] }
 }
 
 function customFields(bytes: Uint8Array, custom: Span) {
