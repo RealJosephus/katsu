@@ -30,6 +30,7 @@ import styles from './maker.css?inline'
 
 export interface MakerOptions {
   readonly skin: MakerSkin
+  readonly highlight?: (field?: string) => void
   /** Initial characters supplied by the library, one per available profile. */
   readonly defaults: readonly Asset[]
   readonly messages?: MakerMessages
@@ -102,6 +103,7 @@ function Maker({
     return (
       <ShapeSlider
         key={id}
+        highlight={options.highlight}
         workspace={workspace}
         field={fields!.get(id)!}
         messages={messages}

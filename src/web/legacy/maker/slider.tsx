@@ -19,6 +19,7 @@ interface Props {
   label: string
   messages: MakerMessages
   limits: SliderLimits | undefined
+  highlight: ((field?: string) => void) | undefined
 }
 
 type Drag = {
@@ -35,7 +36,21 @@ function pointer(event: PointerEvent<HTMLDivElement>) {
 
 const f = Math.fround
 
-export function ShapeSlider({ workspace, field, label, reset, messages, limits }: Props) {
+export function ShapeSlider({
+  workspace,
+  field,
+  label,
+  reset,
+  messages,
+  limits,
+  highlight,
+}: Props) {
+  const over = useRef(false)
+  function leave() {
+    if (!over.current) return
+    over.current = false
+    highlight?.()
+  }
   const element = useRef<HTMLDivElement>(null)
   const drag = useRef<Drag | null>(null)
   const [draft, setDraft] = useState<string | null>(null)
@@ -71,6 +86,7 @@ export function ShapeSlider({ workspace, field, label, reset, messages, limits }
 
   useLayoutEffect(() => {
     function interrupted() {
+      leave()
       cancel()
       editing.current = null
       setDraft(null)
@@ -78,6 +94,7 @@ export function ShapeSlider({ workspace, field, label, reset, messages, limits }
     window.addEventListener('blur', interrupted)
     window.addEventListener('pagehide', interrupted)
     return () => {
+      leave()
       window.removeEventListener('blur', interrupted)
       window.removeEventListener('pagehide', interrupted)
       cancel()
@@ -140,6 +157,12 @@ export function ShapeSlider({ workspace, field, label, reset, messages, limits }
         aria-valuemin={minimum * 100}
         aria-valuemax={maximum * 100}
         aria-valuenow={percent}
+        onPointerEnter={(event) => {
+          if (event.pointerType === 'touch' || !event.isPrimary) return
+          over.current = true
+          highlight?.(field.id)
+        }}
+        onPointerLeave={leave}
         onPointerDown={start}
         onPointerMove={move}
         onPointerUp={(event) => {

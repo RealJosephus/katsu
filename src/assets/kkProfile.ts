@@ -1,3 +1,4 @@
+import { readSliderHighlight, type SliderHighlight } from '../formats/kk/sliderHighlight'
 import { readExpandMaleMaker, type ExpandMaleMaker } from '../formats/kk/expandMaleMaker'
 import type { PackageInput } from './catalog'
 import { libraryPath, readPluginList, type PluginRecord } from '../formats/kk/pluginList'
@@ -12,10 +13,25 @@ export interface KKProfile {
   readonly host: PluginHost
   readonly plugins: ReadonlyMap<string, HostPlugin>
   readonly sliderUnlocker?: SliderLimits
+  readonly sliderHighlight?: SliderHighlight
   readonly expandMaleMaker?: ExpandMaleMaker
-  readonly issues: readonly { guid: string; reason: 'missing' | 'ambiguous' | 'version' }[]
+  readonly issues: readonly {
+    guid: string
+    reason: 'missing' | 'ambiguous' | 'version' | 'dependency'
+  }[]
 }
 
+function installed(plugin: HostPlugin | undefined, minimum: readonly number[]) {
+  if (plugin?.location !== 'present' || !/^\d+(?:\.\d+){1,3}$/.test(plugin.version)) return false
+  const parts = plugin.version.split('.').map(Number)
+  for (const [index, value] of minimum.entries()) {
+    const n = parts[index] ?? 0
+    if (n !== value) return n > value
+  }
+  return true
+}
+
+const highlight = 'SliderHighlight'
 const expansion = 'kokaiinum.KKExpandMaleMaker'
 const unlocker = 'com.bepis.bepinex.sliderunlocker'
 
@@ -66,10 +82,20 @@ export async function readKKProfile(
   }
   const limits = await settings(unlocker, '18.2')
   const male = await settings(expansion, '1.1')
+  let hover = await settings(highlight, '2.1.1.1')
+  if (
+    hover !== undefined &&
+    (!installed(plugins.get('KKABMX.Core'), [4, 4, 4]) ||
+      !installed(plugins.get('marco.kkapi'), [1, 20, 2]))
+  ) {
+    issues.push({ guid: highlight, reason: 'dependency' })
+    hover = undefined
+  }
   return {
     host,
     plugins,
     issues,
+    ...(hover !== undefined && { sliderHighlight: readSliderHighlight(hover) }),
     ...(limits !== undefined && { sliderUnlocker: readSliderLimits(limits) }),
     ...(male !== undefined && { expandMaleMaker: readExpandMaleMaker(male) }),
   }

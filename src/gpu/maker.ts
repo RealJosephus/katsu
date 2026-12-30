@@ -1,3 +1,4 @@
+import { highlightWeights, type HighlightSelection } from '../scene/sliderHighlight'
 import { createSkinPipeline, skinVertexLayout, type SkinSource, type SkinPart } from './skin'
 import { checkVector } from './skinInput'
 import source from './maker.wgsl?raw'
@@ -18,6 +19,7 @@ export interface MakerSurface {
 
 export interface MakerMesh extends SkinSource {
   readonly name: string
+  readonly highlight?: boolean
   readonly bones: readonly number[]
   readonly uv: Float32Array
   readonly delta?: Float32Array
@@ -30,6 +32,7 @@ interface Part {
   mesh: MakerMesh
   uv: GPUBuffer
   joints: Float32Array<ArrayBuffer>
+  overlay?: { colors: GPUBuffer; paint: ReturnType<typeof highlightWeights> }
 }
 
 interface Command {
@@ -51,7 +54,7 @@ export async function createMakerRenderer(
   signal?.throwIfAborted()
   if (!meshes.length) throw new Error('Empty Maker model')
   const module = device.createShaderModule({ code: source, label: 'Maker base color' })
-  const [skin, pipeline] = await Promise.all([
+  const [skin, pipeline, overlay, display] = await Promise.all([
     createSkinPipeline(device),
     device.createRenderPipelineAsync({
       label: 'Maker base color',
@@ -64,9 +67,56 @@ export async function createMakerRenderer(
           { arrayStride: 8, attributes: [{ shaderLocation: 2, offset: 0, format: 'float32x2' }] },
         ],
       },
-      fragment: { module, entryPoint: 'baseColor', targets: [{ format }] },
+      fragment: {
+        module,
+        entryPoint: 'baseColor',
+        targets: [{ format: 'rgba16float' }],
+      },
       primitive: { topology: 'triangle-list' },
       depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less-equal' },
+    }),
+    meshes.some((m) => m.highlight)
+      ? device.createRenderPipelineAsync({
+          label: 'Maker bone highlights',
+          layout: 'auto',
+          vertex: {
+            module,
+            entryPoint: 'projectHighlight',
+            buffers: [
+              skinVertexLayout,
+              {
+                arrayStride: 4,
+                attributes: [{ shaderLocation: 2, offset: 0, format: 'unorm8x4' }],
+              },
+            ],
+          },
+          fragment: {
+            module,
+            entryPoint: 'highlight',
+            targets: [
+              {
+                format: 'rgba16float',
+                blend: {
+                  color: { srcFactor: 'one', dstFactor: 'one' },
+                  alpha: { srcFactor: 'zero', dstFactor: 'one' },
+                },
+              },
+            ],
+          },
+          primitive: { topology: 'triangle-list', cullMode: 'none' },
+          depthStencil: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'always' },
+        })
+      : undefined,
+    device.createRenderPipelineAsync({
+      label: 'Maker linear composite',
+      layout: 'auto',
+      vertex: { module, entryPoint: 'screen' },
+      fragment: {
+        module,
+        entryPoint: 'present',
+        constants: { encodeOutput: format.endsWith('-srgb') ? 0 : 1 },
+        targets: [{ format }],
+      },
     }),
   ])
   const resources = new Set<{ destroy(): void }>()
@@ -76,10 +126,13 @@ export async function createMakerRenderer(
   }
   let disposed = false
   let depth: GPUTexture | undefined
+  let linear: GPUTexture | undefined
+  let result: GPUBindGroup | undefined
   function destroy() {
     if (disposed) return
     disposed = true
     depth?.destroy()
+    linear?.destroy()
     for (const resource of resources) resource.destroy()
     resources.clear()
   }
@@ -148,6 +201,12 @@ export async function createMakerRenderer(
       layout: pipeline.getBindGroupLayout(0),
       entries: [{ binding: 0, resource: { buffer: camera } }],
     })
+    const overlayView =
+      overlay &&
+      device.createBindGroup({
+        layout: overlay.getBindGroupLayout(0),
+        entries: [{ binding: 0, resource: { buffer: camera } }],
+      })
     const sampler = device.createSampler({
       addressModeU: 'repeat',
       addressModeV: 'repeat',
@@ -165,11 +224,20 @@ export async function createMakerRenderer(
           throw new Error('Missing weighted Maker bone')
       }
       if (!mesh.surfaces.length) throw new Error('Missing Maker surface')
-      const part = {
+      const part: Part = {
         skin: own(skin.prepare(mesh, signal)),
         mesh,
         uv: buffer(mesh.uv, GPUBufferUsage.VERTEX),
         joints: new Float32Array(mesh.bones.length * 16),
+      }
+      if (mesh.highlight) {
+        const colors = own(
+          device.createBuffer({
+            size: count * 4,
+            usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+          }),
+        )
+        part.overlay = { colors, paint: highlightWeights(mesh) }
       }
       parts.push(part)
       for (const { queue, tint, albedo, scaleOffset, palette, mask, indices } of mesh.surfaces) {
@@ -210,13 +278,19 @@ export async function createMakerRenderer(
     }
     commands.sort((a, b) => a.queue - b.queue)
     signal?.throwIfAborted()
-    function draw(target: GPUTexture, clip: Float32Array, world: readonly Float64Array[]) {
+    let prior: readonly Float64Array[] | undefined
+    function draw(
+      target: GPUTexture,
+      clip: Float32Array,
+      world: readonly Float64Array[],
+      selection?: HighlightSelection,
+    ) {
       signal?.throwIfAborted()
       if (disposed) throw new Error('Inactive Maker renderer')
       checkVector(clip, 16, 'camera')
       queue.writeBuffer(camera, 0, clip.slice())
       const streams = new Map<Part, GPUBuffer>()
-      const revision = ++version
+      const revision = prior === world ? version : ++version
       for (const part of parts) {
         const { delta, normalDelta, bones } = part.mesh
         for (const [slot, index] of bones.entries()) {
@@ -236,8 +310,24 @@ export async function createMakerRenderer(
         )
         streams.set(part, stream.buffer)
       }
-      if (!depth || depth.width !== target.width || depth.height !== target.height) {
+      if (
+        !linear ||
+        !result ||
+        !depth ||
+        depth.width !== target.width ||
+        depth.height !== target.height
+      ) {
         depth?.destroy()
+        linear?.destroy()
+        linear = device.createTexture({
+          size: [target.width, target.height],
+          format: 'rgba16float',
+          usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+        })
+        result = device.createBindGroup({
+          layout: display.getBindGroupLayout(0),
+          entries: [{ binding: 1, resource: linear.createView() }],
+        })
         depth = device.createTexture({
           size: [target.width, target.height],
           format: 'depth24plus',
@@ -248,7 +338,7 @@ export async function createMakerRenderer(
       const pass = encoder.beginRenderPass({
         colorAttachments: [
           {
-            view: target.createView(),
+            view: linear.createView(),
             loadOp: 'clear',
             clearValue: [0, 0, 0, 0],
             storeOp: 'store',
@@ -270,8 +360,40 @@ export async function createMakerRenderer(
         pass.setIndexBuffer(indices, 'uint32')
         pass.drawIndexed(count)
       }
+      if (selection && overlay && overlayView) {
+        pass.setPipeline(overlay)
+        pass.setBindGroup(0, overlayView)
+        for (const part of parts) {
+          if (!part.overlay) continue
+          const colors = part.overlay.paint(selection)
+          if (!colors) continue
+          queue.writeBuffer(part.overlay.colors, 0, colors)
+          pass.setVertexBuffer(0, streams.get(part)!)
+          pass.setVertexBuffer(1, part.overlay.colors)
+          for (const command of commands) {
+            if (command.part !== part) continue
+            pass.setIndexBuffer(command.indices, 'uint32')
+            pass.drawIndexed(command.count)
+          }
+        }
+      }
       pass.end()
+      const output = encoder.beginRenderPass({
+        colorAttachments: [
+          {
+            view: target.createView(),
+            loadOp: 'clear',
+            clearValue: [0, 0, 0, 0],
+            storeOp: 'store',
+          },
+        ],
+      })
+      output.setPipeline(display)
+      output.setBindGroup(0, result)
+      output.draw(3)
+      output.end()
       queue.submit([encoder.finish()])
+      prior = world
       return parts.map((part) => streams.get(part)!)
     }
     return { draw, destroy }

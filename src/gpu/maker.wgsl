@@ -1,3 +1,5 @@
+override encodeOutput: bool = true;
+
 struct Surface {
     tint: vec4f,
     second: vec4f,
@@ -32,7 +34,38 @@ fn baseColor(input: Vertex) -> @location(0) vec4f {
     if surface.usePalette != 0u {
         result = mix(mix(surface.tint, surface.second, color.g), surface.third, color.b);
     }
+    return vec4f(result.rgb, 1.0);
+}
+
+// Apply the display transfer once, after all additive passes.
+@group(0) @binding(1) var composite: texture_2d<f32>;
+
+@vertex
+fn screen(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+    let uv = vec2f(f32((index << 1u) & 2u), f32(index & 2u));
+    return vec4f(2.0 * uv - 1.0, 0.0, 1.0);
+}
+
+@fragment
+fn present(@builtin(position) p: vec4f) -> @location(0) vec4f {
+    let result = textureLoad(composite, vec2i(p.xy), 0);
+    if !encodeOutput { return result; }
     let encoded = select(1.055 * pow(max(result.rgb, vec3f(0.0)), vec3f(1.0/2.4)) - 0.055,
                          12.92 * result.rgb, result.rgb <= vec3f(0.0031308));
-    return vec4f(encoded, 1.0);
+    return vec4f(encoded, result.a);
+}
+
+struct HighlightVertex {
+    @builtin(position) @invariant position: vec4f,
+    @location(0) color: vec3f,
+}
+
+@vertex
+fn projectHighlight(@location(0) position: vec3f, @location(2) color: vec4f) -> HighlightVertex {
+    return HighlightVertex(clip * vec4f(position, 1.0), color.rgb);
+}
+
+@fragment
+fn highlight(input: HighlightVertex) -> @location(0) vec4f {
+    return vec4f(input.color, 0.0);
 }

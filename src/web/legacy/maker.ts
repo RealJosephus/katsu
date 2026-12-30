@@ -23,7 +23,7 @@ export async function loadMakerSkin(assets: File, resource: File, signal: AbortS
 export async function loadMakerProfile(inputs: readonly PackageInput[], signal: AbortSignal) {
   signal.throwIfAborted()
   const files = inputs.filter(({ path }) =>
-    /^BepInEx[\\/](Koikatu_PluginList\.json|plugins[\\/].*\.dll|config[\\/](?:com\.bepis\.bepinex\.sliderunlocker|kokaiinum\.KKExpandMaleMaker)\.cfg)$/i.test(
+    /^BepInEx[\\/](Koikatu_PluginList\.json|plugins[\\/].*\.dll|config[\\/](?:com\.bepis\.bepinex\.sliderunlocker|kokaiinum\.KKExpandMaleMaker|SliderHighlight)\.cfg)$/i.test(
       path,
     ),
   )

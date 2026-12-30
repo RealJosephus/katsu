@@ -41,6 +41,7 @@ for (const level of ['core', 'compatibility'] as const) {
           } as const
           const mesh = {
             name: 'Surface',
+            highlight: true,
             bones: [0, -1],
             positions: Float32Array.of(-0.875, -0.5, 0.4, -0.125, -0.5, 0.4, -0.5, 0.5, 0.4),
             normals: Float32Array.of(0, 0, 1, 0, 0, 1, 0, 0, 1),
@@ -74,10 +75,15 @@ for (const level of ['core', 'compatibility'] as const) {
             size: 512,
             usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
           })
-          async function draw(x: number) {
+          async function draw(x: number, hover = false) {
             const world = Float64Array.from(identity)
             world[12] = x
-            const stream = renderer.draw(target, identity, [world])[0]!
+            const stream = renderer.draw(
+              target,
+              identity,
+              [world],
+              hover ? { targets: [0], color: [1, 0, 0, 1] } : undefined,
+            )[0]!
             const encoder = device.createCommandEncoder()
             encoder.copyTextureToBuffer(
               { texture: target, origin: [0, 32] },
@@ -97,7 +103,13 @@ for (const level of ['core', 'compatibility'] as const) {
             read.unmap()
             return values
           }
-          const frames = [await draw(0), await draw(1), await draw(0)]
+          const frames = [
+            await draw(0),
+            await draw(1),
+            await draw(0),
+            await draw(0, true),
+            await draw(0),
+          ]
           renderer.destroy()
           target.destroy()
           read.destroy()
@@ -179,6 +191,8 @@ for (const level of ['core', 'compatibility'] as const) {
     expect(result.frames[0]).toEqual([0, 0, 255, 255, 0, 0, 0, 0, -0.875])
     expect(result.frames[1]).toEqual([0, 0, 0, 0, 0, 0, 255, 255, 0.125])
     expect(result.frames[2]).toEqual(result.frames[0])
+    expect(result.frames[3]).toEqual([255, 0, 255, 255, 0, 0, 0, 0, -0.875])
+    expect(result.frames[4]).toEqual(result.frames[0])
     expect(result.counts).toEqual([1, 2, 3, 4, 5])
     expect(result.hidden).toBe(true)
     expect(result.connected).toBe(false)

@@ -1,3 +1,4 @@
+import type { SliderHighlight } from '../../../formats/kk/sliderHighlight'
 import type { MakerCurves } from '../../../assets/makerCurves'
 import { makerShapeState } from '../../../document/maker'
 import type { Asset, Workspace } from '../../../document/workspace'
@@ -13,6 +14,10 @@ export interface MakerModel {
   readonly calibration: readonly BodyResponse[]
   readonly meshes: readonly MakerMesh[]
   readonly clip: Float32Array
+  readonly highlights?: {
+    readonly settings: SliderHighlight
+    readonly bindings: ReadonlyMap<string, readonly number[]>
+  }
 }
 
 /** The host owns the device. Pose edits, including uncommitted drags, are
@@ -43,6 +48,10 @@ export async function mountMakerPreview(
   if (!context) throw new Error('Maker requires a WebGPU canvas')
   const format = navigator.gpu.getPreferredCanvasFormat()
   const renderer = await createMakerRenderer(device, format, model.meshes, signal)
+  const settings = model.highlights?.settings
+  let hover: string | undefined
+  let lastHover: string | undefined
+  let world: readonly Float64Array[] | undefined
   let pending = 0,
     stopped = false,
     frames = 0
@@ -72,14 +81,20 @@ export async function mountMakerPreview(
       return
     }
     const next = makerShapeState(workspace)
-    if (
+    const unchanged =
       previous &&
       previous.widthLast === next.widthLast &&
       next.values.every((v, i) => previous!.values[i] === v)
+    if (unchanged && lastHover === hover) return
+    if (!unchanged || !world) world = pose(next.values, next.widthLast).world
+    const targets = hover && model.highlights?.bindings.get(hover)
+    renderer.draw(
+      context!.getCurrentTexture(),
+      model.clip,
+      world,
+      settings?.enabled && targets ? { targets, color: settings.color } : undefined,
     )
-      return
-    const { world } = pose(next.values, next.widthLast)
-    renderer.draw(context!.getCurrentTexture(), model.clip, world)
+    lastHover = hover
     canvas.hidden = false
     frames++
     previous = next
@@ -87,6 +102,7 @@ export async function mountMakerPreview(
   function changed() {
     if (workspace.selected?.asset !== model.asset) {
       canvas.hidden = true
+      hover = undefined
       previous = undefined
     }
     if (!pending && !stopped)
@@ -109,6 +125,13 @@ export async function mountMakerPreview(
     return {
       canvas,
       destroy,
+      highlight(field?: string) {
+        if (!settings?.enabled || stopped || workspace.selected?.asset !== model.asset) return
+        const next = field && model.highlights?.bindings.has(field) ? field : undefined
+        if (hover === next) return
+        hover = next
+        changed()
+      },
       get frames() {
         return frames
       },

@@ -96,3 +96,45 @@ it('combines the two Maker adapters without enabling them for Studio or ambiguou
   ])
   expect(studio.expandMaleMaker).toBeUndefined()
 })
+
+it('loads configured SliderHighlight colors only on a compatible Maker installation', async () => {
+  const entry = (id: string, version: string) => ({
+    GUID: id,
+    Name: id,
+    Version: version,
+    Path: 'BepInEx/plugins/' + id + '.dll',
+  })
+  const hover = entry('SliderHighlight', '2.1.1.1')
+  const abmx = entry('KKABMX.Core', '4.4.6.1')
+  const api = entry('marco.kkapi', '1.36.0.1')
+  const check = (items: (typeof hover)[], cfg?: string) =>
+    readKKProfile('Koikatu', [
+      input('BepInEx/Koikatu_PluginList.json', JSON.stringify(items)),
+      ...items.map((p) => input(p.Path, 'test')),
+      ...(cfg ? [input('BepInEx/config/SliderHighlight.cfg', cfg)] : []),
+    ])
+  const base = await check([api, abmx, hover])
+  expect(base.sliderHighlight).toEqual({ enabled: true, color: [0, 1, 1, 1] })
+  expect(base.issues).toEqual([])
+  for (const record of [
+    [hover],
+    [hover, api],
+    [hover, api, entry(abmx.GUID, '4.4.3')],
+    [hover, abmx, entry(api.GUID, '1.2.10')],
+  ]) {
+    const missing = await check(record)
+    expect(missing.sliderHighlight).toBeUndefined()
+    expect(missing.issues).toEqual([{ guid: hover.GUID, reason: 'dependency' }])
+  }
+  const ok = await check(
+    [hover, api, abmx],
+    '[Maker Highlights]\nColor = ff00807f\nSlider Highlights = false',
+  )
+  expect(ok.sliderHighlight).toEqual({ enabled: false, color: [1, 0, 128 / 255, 127 / 255] })
+  await expect(check([hover, api, abmx], '[Maker Highlights]\nColor = 1234567')).rejects.toThrow(
+    'Invalid',
+  )
+  await expect(
+    check([hover, api, abmx], '[Maker Highlights]\nColor = ff00807f\nColor = ffffffff'),
+  ).rejects.toThrow('Duplicate')
+})
