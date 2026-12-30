@@ -117,6 +117,28 @@ export function makerPosition(value: number, { minimum, maximum }: SliderLimits)
   return f(Math.min(maximum, Math.max(minimum, value)))
 }
 
+/** Slider Unlocker patches the numeric input for lower waist width but
+ * leaves its initial drag range at 0..1 on both pages. Explicit numeric
+ * submissions expand from those endpoints, independently of hip angle. */
+export function makerFieldRange(field: Field, value: number, limits?: SliderLimits) {
+  return makerRange(value, limits && field.id === 'b24' ? stock : limits)
+}
+
+/** Reading a control never runs the native change callback. In particular,
+ * an out-of-range file value remains available to both the pose and writer. */
+export function makerSliderState(
+  workspace: Workspace,
+  field: Field,
+  limits?: SliderLimits,
+  retained?: SliderLimits,
+) {
+  const effective = makerValue(workspace, field)
+  const initialWidth =
+    field.id === 'b24' && !workspace.selected!.writes.some((w) => w.field === field.id)
+  const range = retained ?? (initialWidth ? stock : makerFieldRange(field, effective, limits))
+  return { stored: field.value, displayed: makerPosition(effective, range), effective, range }
+}
+
 export function makerPercent(value: number, limits?: SliderLimits) {
   const n = f(value) * 100
   if (!limits) return Math.trunc(f(n))

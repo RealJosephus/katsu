@@ -7,6 +7,8 @@ import {
   makerInput,
   makerPercent,
   makerRange,
+  makerFieldRange,
+  makerSliderState,
   makerShapeState,
   makerSubmission,
   makerValue,
@@ -180,4 +182,50 @@ it('retains the live shared axis across release, cancellation, undo and an expli
   expect(read().widthLast).toBe(true)
   w.redo()
   expect(read().widthLast).toBe(false)
+})
+
+it('separates lower waist card values, display limits and live pose input without dirtying the source', async () => {
+  for (const value of [-0.08, 1.13]) {
+    const bytes = sampleCard()
+    const fields = makerFields(await inspectMember(bytes, 'Source.png'))
+    for (const id of ['b24', 'b27'])
+      new DataView(bytes.buffer).setFloat32(fields.get(id)!.offset, value)
+    const card = await inspectMember(bytes, 'Loaded.png')
+    const w = new Workspace()
+    w.add([card])
+    const width = makerFields(card).get('b24')!,
+      hip = makerFields(card).get('b27')!
+    const stored = Math.fround(value)
+    const endpoint = value < 0 ? 0 : 1
+    const state = () => makerSliderState(w, width, unlocked)
+    expect(state()).toEqual({
+      stored,
+      displayed: endpoint,
+      effective: stored,
+      range: { minimum: 0, maximum: 1 },
+    })
+    expect(makerSliderState(w, hip, unlocked)).toEqual({
+      stored,
+      displayed: stored,
+      effective: stored,
+      range: unlocked,
+    })
+    expect(makerSliderState(w, hip).displayed).toBe(endpoint)
+    expect(makerShapeState(w).values[24]).toBe(stored)
+    const touch = makerGesture(w, width, state().range)!
+    touch.move(endpoint)
+    touch.finish()
+    expect(w.revision).toBe(1)
+    const drag = makerGesture(w, width, state().range)!
+    drag.move(0.5)
+    expect(state()).toMatchObject({ stored, displayed: 0.5, effective: 0.5 })
+    drag.finish()
+    expect(makerShapeState(w).values[24]).toBe(0.5)
+    w.undo()
+    expect(state().effective).toBe(stored)
+    expect(w.selected!.writes).toEqual([])
+    expect(makerFieldRange(width, stored, unlocked)).toEqual(
+      value < 0 ? { minimum: -1, maximum: 1 } : { minimum: 0, maximum: 2 },
+    )
+  }
 })

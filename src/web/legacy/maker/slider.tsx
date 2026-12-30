@@ -3,10 +3,9 @@ import {
   makerGesture,
   makerInput,
   makerPercent,
-  makerPosition,
-  makerRange,
+  makerFieldRange,
+  makerSliderState,
   makerSubmission,
-  makerValue,
 } from '../../../document/maker'
 import type { Field, Workspace } from '../../../document/workspace'
 import type { SliderLimits } from '../../../formats/kk/sliderUnlocker'
@@ -60,21 +59,30 @@ function useSlider(
   // Direct manipulation retains the expanded range until the next input or
   // reset. An external write or a history change rebinds the controller.
   const [retained, retain] = useState<{ revision: number; range: SliderLimits } | null>(null)
-  const raw = makerValue(workspace, field)
-  const range =
-    drag.current?.range ??
-    (retained?.revision === workspace.revision ? retained.range : makerRange(raw, limits))
+  const { range, displayed: value } = makerSliderState(
+    workspace,
+    field,
+    limits,
+    drag.current?.range ?? (retained?.revision === workspace.revision ? retained.range : undefined),
+  )
   const { minimum, maximum } = range
-  const value = makerPosition(raw, range)
   const normalized = (value - minimum) / (maximum - minimum)
   const percent = makerPercent(value, limits)
 
-  function set(next: number, bounds: SliderLimits, keep: boolean) {
-    const gesture = makerGesture(workspace, field, bounds)
+  function step(next: number) {
+    const gesture = makerGesture(workspace, field, range)
     if (!gesture) return
     gesture.move(next)
     gesture.finish()
-    retain(keep ? { revision: workspace.revision, range: bounds } : null)
+    retain({ revision: workspace.revision, range })
+  }
+
+  function assign(next: number) {
+    if (workspace.preview || !workspace.selected?.asset.fields.includes(field)) return
+    // An explicit numeric edit or reset can replace an outlier even when
+    // its clipped thumb is already at the requested endpoint.
+    workspace.commitFields([{ field: field.id, value: next }])
+    retain({ revision: workspace.revision, range: makerFieldRange(field, next, limits) })
   }
 
   function cancel() {
@@ -110,7 +118,7 @@ function useSlider(
       event.preventDefault()
       if (workspace.preview) return
       const lines = event.deltaY / (event.deltaMode === 0 ? 100 : event.deltaMode === 1 ? 3 : 1)
-      set(f(value + f(lines / 100)), range, true)
+      step(f(value + f(lines / 100)))
     }
     node.addEventListener('wheel', wheel, { passive: false })
     return () => node.removeEventListener('wheel', wheel)
@@ -174,8 +182,8 @@ function useSlider(
         if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
         event.preventDefault()
         event.stopPropagation()
-        const step = f(f(maximum - minimum) * f(0.1))
-        set(f(value + (event.key === 'ArrowRight' ? step : -step)), range, true)
+        const amount = f(f(maximum - minimum) * f(0.1))
+        step(f(value + (event.key === 'ArrowRight' ? amount : -amount)))
       }}
     >
       <span className="kk-track" />
@@ -186,7 +194,7 @@ function useSlider(
       />
     </div>
   )
-  return { slider, percent, set }
+  return { slider, percent, assign }
 }
 
 export function ExpressionSlider({
@@ -212,7 +220,7 @@ export function ShapeSlider(props: Props) {
   const { workspace, label, reset, messages, limits } = props
   const [draft, setDraft] = useState<string | null>(null)
   const editing = useRef<ReturnType<Workspace['capture']> | null>(null)
-  const { slider, percent, set } = useSlider(props, shapeTrack, true, () => {
+  const { slider, percent, assign } = useSlider(props, shapeTrack, true, () => {
     editing.current = null
     setDraft(null)
   })
@@ -222,7 +230,7 @@ export function ShapeSlider(props: Props) {
     setDraft(null)
     if (!session || !workspace.accepts(session) || draft === null) return
     const next = makerSubmission(draft, limits)
-    set(next, makerRange(next, limits), false)
+    assign(next)
   }
 
   return (
@@ -251,11 +259,7 @@ export function ShapeSlider(props: Props) {
         }}
         onBlur={submit}
       />
-      <button
-        className="kk-reset"
-        type="button"
-        onClick={() => set(reset, makerRange(reset, limits), false)}
-      >
+      <button className="kk-reset" type="button" onClick={() => assign(reset)}>
         {messages.reset}
       </button>
     </div>
