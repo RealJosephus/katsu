@@ -1,3 +1,4 @@
+import { readExpandMaleMaker, type ExpandMaleMaker } from '../formats/kk/expandMaleMaker'
 import type { PackageInput } from './catalog'
 import { libraryPath, readPluginList, type PluginRecord } from '../formats/kk/pluginList'
 import { readSliderLimits, type SliderLimits } from '../formats/kk/sliderUnlocker'
@@ -11,9 +12,11 @@ export interface KKProfile {
   readonly host: PluginHost
   readonly plugins: ReadonlyMap<string, HostPlugin>
   readonly sliderUnlocker?: SliderLimits
+  readonly expandMaleMaker?: ExpandMaleMaker
   readonly issues: readonly { guid: string; reason: 'missing' | 'ambiguous' | 'version' }[]
 }
 
+const expansion = 'kokaiinum.KKExpandMaleMaker'
 const unlocker = 'com.bepis.bepinex.sliderunlocker'
 
 async function metadata(file: File, signal?: AbortSignal) {
@@ -53,15 +56,21 @@ export async function readKKProfile(
     plugins.set(guid, { ...entry, location })
     if (location !== 'present') issues.push({ guid, reason: location })
   }
-  const plugin = plugins.get(unlocker)
-  if (host === 'Koikatu' && plugin?.location === 'present') {
-    const config = lookup.get('bepinex/config/' + unlocker + '.cfg')
-    if (plugin.version !== '18.2') issues.push({ guid: unlocker, reason: 'version' })
-    else if (config === null) issues.push({ guid: unlocker, reason: 'ambiguous' })
-    else {
-      const limits = readSliderLimits(config ? await metadata(config, signal) : '')
-      return { host, plugins, issues, sliderUnlocker: limits }
-    }
+  async function settings(guid: string, version: string) {
+    const plugin = plugins.get(guid)
+    if (host !== 'Koikatu' || plugin?.location !== 'present') return
+    const config = lookup.get('bepinex/config/' + guid.toLowerCase() + '.cfg')
+    if (plugin.version !== version) issues.push({ guid, reason: 'version' })
+    else if (config === null) issues.push({ guid, reason: 'ambiguous' })
+    else return config ? metadata(config, signal) : ''
   }
-  return { host, plugins, issues }
+  const limits = await settings(unlocker, '18.2')
+  const male = await settings(expansion, '1.1')
+  return {
+    host,
+    plugins,
+    issues,
+    ...(limits !== undefined && { sliderUnlocker: readSliderLimits(limits) }),
+    ...(male !== undefined && { expandMaleMaker: readExpandMaleMaker(male) }),
+  }
 }

@@ -58,3 +58,41 @@ it('does not silently activate stale, conflicting or unknown plugin records', as
     expect(() => readPluginList(JSON.stringify([{ ...plugin, Path }]))).toThrow()
   }
 })
+
+it('combines the two Maker adapters without enabling them for Studio or ambiguous configs', async () => {
+  const entry = {
+    GUID: 'kokaiinum.KKExpandMaleMaker',
+    Name: 'Expand Male Maker',
+    Version: '1.1',
+    Path: 'BepInEx/plugins/KK_ExpandMaleMaker.dll',
+  }
+  const files = [
+    file,
+    config,
+    input(entry.Path, 'test'),
+    input('BepInEx/Koikatu_PluginList.json', JSON.stringify([plugin, entry])),
+  ]
+  const cfg = (text: string) => input('BepInEx/config/' + entry.GUID + '.cfg', text)
+  const base = await readKKProfile('Koikatu', files)
+  expect(base.expandMaleMaker).toEqual({ height: true, underhair: true, compatibility: true })
+  const custom = await readKKProfile('Koikatu', [
+    ...files,
+    cfg(
+      '[Other]\nEdit Male Height = true\n[Config]\nEdit Male Height = False\nCompatability Mode = false',
+    ),
+  ])
+  expect(custom.expandMaleMaker).toEqual({ height: false, underhair: true, compatibility: false })
+  expect(custom.sliderUnlocker).toEqual({ minimum: -1.5, maximum: 2.25 })
+  await expect(
+    readKKProfile('Koikatu', [...files, cfg('[Config]\nEdit Male Underhair = 1')]),
+  ).rejects.toThrow('Invalid')
+  const duplicate = await readKKProfile('Koikatu', [...files, cfg(''), cfg('')])
+  expect(duplicate.issues).toEqual([{ guid: entry.GUID, reason: 'ambiguous' }])
+  expect(duplicate.expandMaleMaker).toBeUndefined()
+  expect(duplicate.sliderUnlocker).toEqual(base.sliderUnlocker)
+  const studio = await readKKProfile('CharaStudio', [
+    ...files,
+    input('BepInEx/CharaStudio_PluginList.json', JSON.stringify([entry])),
+  ])
+  expect(studio.expandMaleMaker).toBeUndefined()
+})
