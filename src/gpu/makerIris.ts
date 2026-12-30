@@ -1,8 +1,10 @@
 import type { Point } from '../scene/camera'
+import type { EyeLightFrame } from '../scene/makerEyeLight'
 import type { PupilTransforms } from '../scene/makerPupils'
 import { skinVertexLayout } from './skin'
 import { eyeBlend, makerDepth } from './makerLayers'
 import { checkVector } from './skinInput'
+import { uploadEyeTexture } from './texture'
 import type { MakerMesh } from './maker'
 import source from './makerIris.wgsl?raw'
 
@@ -17,6 +19,8 @@ export interface MakerIris {
   readonly tangents: Float32Array
   readonly rotation: number
   readonly expressionST: Vector
+  readonly expressionStrength?: number
+  readonly highlightStrength?: number
   readonly upper: IrisHighlight
   readonly lower: IrisHighlight
 }
@@ -40,7 +44,7 @@ export async function createIrisPipeline(device: GPUDevice, foreground = false) 
       entryPoint: 'baseColor',
       targets: [{ format: 'rgba16float', blend: eyeBlend }],
     },
-    primitive: { frontFace: 'cw', cullMode: foreground ? 'back' : 'none' },
+    primitive: { frontFace: 'ccw', cullMode: foreground ? 'back' : 'none' },
     // Even a fully transparent iris fragment masks later front hair.
     depthStencil: makerDepth('eye'),
   })
@@ -56,10 +60,12 @@ export async function bindIris(
   texture: (bytes: Uint8Array, linear: boolean) => Promise<GPUTextureView>,
   marks: ReadonlyMap<string, GPUTextureView>,
   own: <T extends { destroy(): void }>(resource: T) => T,
+  shade?: Point,
 ) {
   const surface = mesh.surfaces[0]
   if (
-    !(surface?.albedo instanceof Uint8Array) ||
+    !surface?.albedo ||
+    (!(surface.albedo instanceof Uint8Array) && surface.albedo.repeat) ||
     surface.mask ||
     surface.palette ||
     mesh.surfaces.length !== 1 ||
@@ -75,14 +81,17 @@ export async function bindIris(
       throw new Error('Invalid iris tangent frame')
   }
   const angle = -2 * Math.PI * iris.rotation
-  const data = new Float32Array(80)
+  const { expressionStrength = 1, highlightStrength = 1 } = iris
+  if ([expressionStrength, highlightStrength].some((v) => !Number.isFinite(v) || v < 0 || v > 1))
+    throw new RangeError('Invalid Maker iris strength')
+  const data = new Float32Array(92)
   data.set(mesh.inverseBind, 32)
   data.set(
     [
       Math.cos(angle),
       Math.sin(angle),
-      0,
-      0,
+      expressionStrength,
+      highlightStrength,
       ...surface.scaleOffset,
       ...iris.expressionST,
       ...iris.upper.scaleOffset,
@@ -92,7 +101,9 @@ export async function bindIris(
     ],
     52,
   )
-  checkVector(data, 80, 'iris parameters')
+  if (shade) data.set(shade, 80)
+  data[83] = Number(!(surface.albedo instanceof Uint8Array))
+  checkVector(data, 92, 'iris parameters')
   const uniform = own(
     device.createBuffer({
       size: data.byteLength,
@@ -109,7 +120,10 @@ export async function bindIris(
   new Float32Array(tangents.getMappedRange()).set(iris.tangents)
   tangents.unmap()
   const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
-  const base = await texture(surface.albedo, false)
+  const base =
+    surface.albedo instanceof Uint8Array
+      ? await texture(surface.albedo, false)
+      : own(uploadEyeTexture(device, surface.albedo)).view
   const upper = await texture(iris.upper.map, true)
   const lower = await texture(iris.lower.map, true)
   const groups = new Map<string | undefined, GPUBindGroup>()
@@ -135,7 +149,9 @@ export async function bindIris(
     position: Point | undefined,
     name: string | undefined,
     pupil?: PupilTransforms,
+    frame?: EyeLightFrame,
   ) => {
+    if (!!frame !== !!shade) throw new Error('Inconsistent Maker iris lighting')
     const group = groups.get(name)
     if (!group) throw new Error('Unbound Maker iris expression')
     if (name !== undefined && !position)
@@ -144,6 +160,11 @@ export async function bindIris(
     data.set(world, 16)
     if (position) data.set(position, 48)
     data[51] = Number(name !== undefined)
+    if (frame) {
+      data.set(frame.direction, 84)
+      data[87] = 1
+      data.set(frame.gain, 88)
+    }
     // The projected expression at 60 follows the camera independently.
     data.set(pupil?.base ?? surface.scaleOffset, 56)
     data.set(pupil?.upper ?? iris.upper.scaleOffset, 64)

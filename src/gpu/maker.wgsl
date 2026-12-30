@@ -12,9 +12,19 @@ struct Surface {
     usePalette: u32,
     specialEye: u32,
     archiveRows: u32,
+    shade: vec4f,
 }
 
-@group(0) @binding(0) var<uniform> clip: mat4x4f;
+struct View {
+    clip: mat4x4f,
+    direction: vec4f,
+    gain: vec4f,
+    rampST: vec4f,
+}
+
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(2) var rampSampler: sampler;
+@group(0) @binding(3) var ramp: texture_2d<f32>;
 @group(1) @binding(0) var<uniform> surface: Surface;
 @group(1) @binding(1) var filtering: sampler;
 @group(1) @binding(2) var albedo: texture_2d<f32>;
@@ -29,12 +39,13 @@ struct Vertex {
     @builtin(position) @invariant position: vec4f,
     @location(0) uv: vec2f,
     @location(1) shadowUV: vec2f,
+    @location(2) normal: vec3f,
 }
 
 @vertex
-fn project(@location(0) position: vec3f, @location(2) uv: vec2f,
+fn project(@location(0) position: vec3f, @location(1) normal: vec3f, @location(2) uv: vec2f,
            @location(3) shadowUV: vec2f) -> Vertex {
-    return Vertex(clip * vec4f(position, 1.0), uv, shadowUV);
+    return Vertex(view.clip * vec4f(position, 1.0), uv, shadowUV, normal);
 }
 
 @fragment
@@ -68,8 +79,15 @@ fn baseColor(input: Vertex) -> @location(0) vec4f {
         return vec4f(color.rgb * tint, alpha);
     }
     if eyeLayer {
+        var rgb = surface.tint.rgb * color.rgb;
+        if view.direction.w != 0.0 {
+            let cosine = dot(normalize(input.normal), view.direction.xyz);
+            let coord = cosine * view.rampST.xy + view.rampST.zw;
+            let weight = textureSample(ramp, rampSampler, coord).r;
+            rgb *= mix(surface.shade.rgb, vec3f(1.0), weight) * view.gain.rgb;
+        }
         if color.a < 0.5 { discard; }
-        return vec4f(surface.tint.rgb * color.rgb, color.a);
+        return vec4f(rgb, color.a);
     }
     if min(color.a, min(mask.r, mask.g)) < 0.5 { discard; }
     var result = surface.tint * color;
@@ -95,7 +113,8 @@ fn screen(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
 
 @fragment
 fn present(@builtin(position) p: vec4f) -> @location(0) vec4f {
-    let result = textureLoad(composite, vec2i(p.xy), 0);
+    let row = i32(textureDimensions(composite).y) - 1 - i32(p.y);
+    let result = textureLoad(composite, vec2i(i32(p.x), row), 0);
     if !encodeOutput { return result; }
     let encoded = select(1.055 * pow(max(result.rgb, vec3f(0.0)), vec3f(1.0/2.4)) - 0.055,
                          12.92 * result.rgb, result.rgb <= vec3f(0.0031308));
@@ -115,7 +134,7 @@ struct HighlightVertex {
 
 @vertex
 fn projectHighlight(@location(0) position: vec3f, @location(2) color: vec4f) -> HighlightVertex {
-    return HighlightVertex(clip * vec4f(position, 1.0), color.rgb);
+    return HighlightVertex(view.clip * vec4f(position, 1.0), color.rgb);
 }
 
 @fragment

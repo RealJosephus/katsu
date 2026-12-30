@@ -1,7 +1,7 @@
 import { makerMipLayout, type MakerTexture } from '../assets/makerTextures'
 
 /** Preserve source mip levels and bilinear sampling in Unity row order. */
-export function uploadMakerTexture(device: GPUDevice, image: MakerTexture) {
+export function uploadMakerTexture(device: GPUDevice, image: MakerTexture, maxAnisotropy = 1) {
   const { width, height, pixels, format, srgb, repeat, mipCount = 1 } = image
   const layout = makerMipLayout(width, height, mipCount)
   const compressed = format !== 'rgba8'
@@ -33,7 +33,8 @@ export function uploadMakerTexture(device: GPUDevice, image: MakerTexture) {
     addressModeV: mode,
     magFilter: 'linear',
     minFilter: 'linear',
-    mipmapFilter: 'nearest',
+    mipmapFilter: maxAnisotropy > 1 ? 'linear' : 'nearest',
+    maxAnisotropy,
   })
   const size: GPUExtent3D = [width, height]
   const texture = device.createTexture({

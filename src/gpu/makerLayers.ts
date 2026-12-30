@@ -8,7 +8,7 @@ export const eyeBlend = { color: component, alpha: component }
 
 type Pass = 'opaque' | 'eye' | 'special' | 'frontHair' | 'nose'
 
-function passFor(layer: MakerLayer | undefined): Pass {
+export function passFor(layer: MakerLayer | undefined): Pass {
   if (!layer) return 'opaque'
   return layer === 'frontHair' || layer === 'special' || layer === 'nose' ? layer : 'eye'
 }
@@ -41,7 +41,9 @@ export async function createMakerLayers(
   const uniform = (visibility: number) => ({ binding: 0, visibility, buffer: {} })
   const sampler = { binding: 1, visibility: fragment, sampler: {} }
   const texture = (binding: number) => ({ binding, visibility: fragment, texture: {} })
-  const camera = device.createBindGroupLayout({ entries: [uniform(vertex)] })
+  const camera = device.createBindGroupLayout({
+    entries: [uniform(vertex | fragment), { ...sampler, binding: 2 }, texture(3)],
+  })
   const surface = device.createBindGroupLayout({
     entries: [uniform(fragment), sampler, texture(2), texture(3), texture(4)],
   })
@@ -76,7 +78,7 @@ export async function createMakerLayers(
           targets: [{ format: 'rgba16float', ...(blend && { blend: eyeBlend }) }],
         },
         primitive: {
-          frontFace: 'cw',
+          frontFace: 'ccw',
           cullMode: pass === 'eye' || pass === 'special' || pass === 'nose' ? 'back' : 'none',
         },
         depthStencil: makerDepth(pass),

@@ -1,5 +1,10 @@
 import { bindIris, createIrisPipeline, type MakerIris } from './makerIris'
-import { createMakerLayers, eyeStencil, makerDepthFormat } from './makerLayers'
+import { createMakerLayers, eyeStencil, makerDepthFormat, passFor } from './makerLayers'
+import {
+  createEyeLighting,
+  type MakerDirectLight,
+  type MakerEyeEnvironment,
+} from '../scene/makerEyeLight'
 import { foregroundQueue, type MakerLayer, type MakerForeground } from '../scene/makerForeground'
 import type { Point } from '../scene/camera'
 import type { PupilTransforms } from '../scene/makerPupils'
@@ -23,6 +28,8 @@ export interface MakerSurface {
   /** Resolved from the material and its renderer, never from queue number alone. */
   readonly layer?: MakerLayer
   readonly tint: Color
+  /** Linear shadow color of a lit eye material, independent of face makeup. */
+  readonly shadowColor?: Point
   readonly scaleOffset: Color
   /** PNG in display row order or an archive texture starting at V=0. */
   readonly albedo?: Uint8Array | MakerTexture
@@ -107,11 +114,13 @@ export async function createMakerRenderer(
   meshes: readonly MakerMesh[],
   signal?: AbortSignal,
   eyeTextures?: ReadonlyMap<string, EyeTexture>,
+  environment?: MakerEyeEnvironment,
 ) {
   signal?.throwIfAborted()
   if (!meshes.length) throw new Error('Empty Maker model')
   const module = device.createShaderModule({ code: source, label: 'Maker base color' })
   const layers = new Set<MakerLayer>()
+  const lighting = environment && createEyeLighting(environment)
   for (const mesh of meshes) {
     if (mesh.surfaces.some((surface) => surface.layer === 'eyelineShadow')) {
       const [line, shadow] = mesh.surfaces
@@ -124,7 +133,12 @@ export async function createMakerRenderer(
       )
         throw new Error('Unmatched Maker eyeline shadow')
     }
-    for (const { layer } of mesh.surfaces) {
+    for (const { layer, shadowColor } of mesh.surfaces) {
+      if (
+        !!shadowColor !== (!!lighting && passFor(layer) === 'eye') ||
+        (lighting && mesh.iris && !layer)
+      )
+        throw new Error('Inconsistent Maker eye lighting')
       if (!layer) continue
       if ((layer === 'iris') !== !!mesh.iris || mesh.eyeShadow)
         throw new Error('Incompatible Maker foreground material')
@@ -261,13 +275,15 @@ export async function createMakerRenderer(
     commands: Command[] = []
   let version = 0
   try {
+    const cameraData = new Float32Array(28)
+    const renderClip = cameraData.subarray(0, 16)
+    if (environment) cameraData.set(environment.rampST, 24)
     const camera = own(
-      device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
+      device.createBuffer({
+        size: cameraData.byteLength,
+        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+      }),
     )
-    const view = device.createBindGroup({
-      layout: pipelines.camera,
-      entries: [{ binding: 0, resource: { buffer: camera } }],
-    })
     const overlayView =
       overlay &&
       device.createBindGroup({
@@ -293,16 +309,26 @@ export async function createMakerRenderer(
       })
     }
     const neutral = await texture(undefined, true)
+    const ramp =
+      environment && own(uploadMakerTexture(device, environment.ramp, environment.rampAnisotropy))
+    const view = device.createBindGroup({
+      layout: pipelines.camera,
+      entries: [
+        { binding: 0, resource: { buffer: camera } },
+        { binding: 2, resource: ramp?.sampler ?? sampler },
+        { binding: 3, resource: ramp?.view ?? neutral },
+      ],
+    })
     const noShadow = shadowGroup([0, 0, 0, 0], neutral, sampler)
     const marks = new Map<string, GPUTextureView>()
     const specials = new Map<string, GPUBindGroup>()
     const motion =
       eyeTextures &&
       own(
-        device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
+        device.createBuffer({ size: 96, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
       )
     if (motion && eyeTextures) {
-      const params = new Uint32Array(20)
+      const params = new Uint32Array(24)
       params[17] = 1
       queue.writeBuffer(motion, 0, params)
       for (const [name, image] of eyeTextures) {
@@ -369,6 +395,7 @@ export async function createMakerRenderer(
       for (const {
         queue,
         tint,
+        shadowColor,
         albedo,
         scaleOffset,
         palette,
@@ -382,8 +409,18 @@ export async function createMakerRenderer(
           throw new Error('Invalid Maker surface')
         if ((layer === 'nose' || layer === 'eyelineShadow') && (!albedo || mask || palette))
           throw new Error('Invalid Maker face layer')
+        const shade = shadowColor && lighting?.tint(shadowColor)
         if (mesh.iris && irisPipeline) {
-          const group = await bindIris(device, irisPipeline, mesh, mesh.iris, texture, marks, own)
+          const group = await bindIris(
+            device,
+            irisPipeline,
+            mesh,
+            mesh.iris,
+            texture,
+            marks,
+            own,
+            shade,
+          )
           commands.push({
             part,
             group,
@@ -403,8 +440,10 @@ export async function createMakerRenderer(
           0,
           0,
           0,
+          ...(shade ?? [0, 0, 0]),
+          0,
         ])
-        checkVector(params, 20, 'material parameters')
+        checkVector(params, 24, 'material parameters')
         const flags = new Uint32Array(params.buffer)
         flags[16] = palette ? 1 : 0
         let color: GPUTextureView
@@ -458,9 +497,13 @@ export async function createMakerRenderer(
         pupils?: ReadonlyMap<number, PupilTransforms>
       },
       foreground?: MakerForeground,
+      light?: MakerDirectLight | null,
     ) {
       signal?.throwIfAborted()
       if (disposed) throw new Error('Inactive Maker renderer')
+      if (!!lighting !== (light !== undefined))
+        throw new Error('Inconsistent Maker directional light')
+      const frame = lighting?.frame(light ?? null)
       const eye = eyes?.selection
       if (foreground && eye && foreground.pattern !== eye.pattern.id)
         throw new Error('Stale Maker foreground state')
@@ -482,7 +525,17 @@ export async function createMakerRenderer(
         queue.writeBuffer(motion, 48, Float32Array.from(eyeTransform(effect, eyes.seconds)))
       }
       checkVector(clip, 16, 'camera')
-      queue.writeBuffer(camera, 0, clip.slice())
+      // The HDR target starts at the bottom of the display. Flip before
+      // rasterization so adjacent fragments match the original sampling
+      // gradients, then restore display order during presentation.
+      renderClip.set(clip)
+      for (let i = 1; i < 16; i += 4) renderClip[i] = -clip[i]!
+      if (frame) {
+        cameraData.set(frame.direction, 16)
+        cameraData[19] = 1
+        cameraData.set(frame.gain, 20)
+      }
+      queue.writeBuffer(camera, 0, cameraData)
       const streams = new Map<Part, GPUBuffer>()
       for (const [slotIndex, part] of parts.entries()) {
         // The live channels replace the captured expression on this mesh.
@@ -555,11 +608,12 @@ export async function createMakerRenderer(
         if (typeof group === 'function') {
           group(
             pass,
-            clip,
+            renderClip,
             part.joints,
             eyes?.position,
             eye?.pattern.overlay?.name,
             eyes?.pupils?.get(part.slot),
+            frame,
           )
           active = undefined
         } else {

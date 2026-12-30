@@ -10,6 +10,9 @@ struct Iris {
     lowerST: vec4f,
     upperColor: vec4f,
     lowerColor: vec4f,
+    shade: vec4f,
+    direction: vec4f,
+    gain: vec4f,
 }
 @group(0) @binding(0) var<uniform> iris: Iris;
 @group(0) @binding(1) var filtering: sampler;
@@ -24,6 +27,7 @@ struct Vertex {
     @location(1) world: vec3f,
     @location(2) tangent: vec3f,
     @location(3) bitangent: vec3f,
+    @location(4) normal: vec3f,
 }
 
 @vertex
@@ -33,7 +37,7 @@ fn project(@location(0) position: vec3f, @location(1) normal: vec3f,
     let linear = mat3x3f(pose[0].xyz, pose[1].xyz, pose[2].xyz);
     let t = normalize(linear * tangent.xyz);
     let b = cross(normal, t) * (tangent.w * sign(determinant(linear)));
-    return Vertex(iris.clip * vec4f(position, 1.0), uv, position, t, b);
+    return Vertex(iris.clip * vec4f(position, 1.0), uv, position, t, b, normal);
 }
 
 fn map(uv: vec2f, st: vec4f) -> vec2f {
@@ -45,10 +49,12 @@ fn map(uv: vec2f, st: vec4f) -> vec2f {
 fn baseColor(input: Vertex) -> @location(0) vec4f {
     let r = iris.rotation.xy;
     let uv = mat2x2f(r.x, r.y, -r.y, r.x) * (input.uv - 0.5) + 0.5;
-    let color = textureSampleLevel(base, filtering, map(uv, iris.mainST), 0.0);
+    let mainUV = select(map(uv, iris.mainST), uv * iris.mainST.xy + iris.mainST.zw, iris.shade.w != 0.0);
+    let color = textureSampleLevel(base, filtering, mainUV, 0.0);
     let a = textureSampleLevel(upper, filtering, map(input.uv, iris.upperST), 0.0).a;
     let b = textureSampleLevel(lower, filtering, map(input.uv, iris.lowerST), 0.0).a;
-    let light = max(a * iris.upperColor, b * iris.lowerColor);
+    var light = max(a * iris.upperColor, b * iris.lowerColor);
+    light.a *= iris.rotation.w;
     var mark = vec4f(0.0);
     if iris.eye.w != 0.0 {
         let ray = normalize(input.world - iris.eye.xyz);
@@ -57,7 +63,14 @@ fn baseColor(input: Vertex) -> @location(0) vec4f {
         let st = iris.expressionST;
         // The archive stores rows starting at V=0, unlike the PNG layers.
         mark = textureSampleLevel(expression, filtering, p * st.xy + st.zw, 0.0);
+        mark.a *= iris.rotation.z;
     }
     let painted = mix(color.rgb, mark.rgb, mark.a);
-    return vec4f(mix(painted, light.rgb, light.a), max(light.a, max(color.a, mark.a)));
+    var rgb = mix(painted, light.rgb, light.a);
+    if iris.direction.w != 0.0 {
+        let cosine = dot(normalize(input.normal), iris.direction.xyz);
+        let weight = saturate(max(cosine, 0.0) + light.a + mark.a);
+        rgb = saturate(rgb * mix(iris.shade.rgb, vec3f(1.0), weight) * iris.gain.rgb);
+    }
+    return vec4f(rgb, max(light.a, max(color.a, mark.a)));
 }
