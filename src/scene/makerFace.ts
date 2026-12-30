@@ -173,7 +173,8 @@ export interface MakerFaceRig {
   readonly data: MakerFace
   /** Active mesh slot to local renderer PathID in this head archive. */
   readonly renderers: ReadonlyMap<number, bigint>
-  readonly gaze: MakerGaze
+  /** Required for a frozen face, supplied per frame for live tracking. */
+  readonly gaze?: MakerGaze
   readonly patterns: FaceAmounts
   /** Slots from the head and body assemblies can share the same mesh name. */
   readonly tongue?: { readonly head: number; readonly body: number }

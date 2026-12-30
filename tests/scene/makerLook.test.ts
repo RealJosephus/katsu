@@ -3,6 +3,12 @@ import type { Quaternion } from '../../src/assets/transforms'
 import { bindMakerLook, type MakerLookRig } from '../../src/scene/makerLook'
 import { makerMatrix, type MakerNode } from '../../src/scene/makerPose'
 import { forward } from '../../src/scene/lookMath'
+import { inspectFile } from '../../src/document/files'
+import { Workspace } from '../../src/document/workspace'
+import { lookLabels, lookSetting, type LookPart } from '../../src/formats/kk/tracking'
+import { snapshot } from '../../src/io/patch'
+import { bindPreviewLook } from '../../src/web/legacy/maker/look'
+import { trackingCard } from '../fixtures/kk'
 
 const nodes: MakerNode[] = []
 function add(name: string, parent: number, x = 0, z = 0) {
@@ -132,4 +138,36 @@ it('refuses ambiguous joints, detached eyes, mismatched paths and incompatible t
   expect(() => bindMakerLook(nodes, { ...rig, gaze: { ...rig.gaze, states: [] } })).toThrow(
     /patterns/,
   )
+})
+
+it('sleeps only after the delayed rates catch up and resumes from a fresh clock', async () => {
+  const asset = await inspectFile(snapshot(new Blob([trackingCard()])), 'Actor.png')
+  const workspace = new Workspace()
+  workspace.add([asset])
+  const menu = (part: LookPart) =>
+    lookLabels[part].map((label, id) => {
+      const { pattern, target } = lookSetting(part, id)
+      return { label, id, pattern, target, adjustable: target !== 0 }
+    })
+  const menus = { eyes: menu('eyes'), neck: menu('neck') }
+  const look = bindPreviewLook(workspace, asset, nodes, { ...rig, menus })
+  const pose = input()
+  const start = look.advance(pose, forward, 50)
+  expect(start.material.left).toBe(0)
+  const turning = look.advance(pose, forward, 300)
+  expect(look.active).toBe(true)
+  expect(turning.rates.left).toBeGreaterThan(0)
+  expect(turning.material).toEqual(start.rates)
+  const complete = look.advance(pose, forward, 550)
+  expect(complete.material).toEqual(turning.rates)
+  expect(complete.world).toBe(turning.world)
+  expect(look.active).toBe(false)
+  expect(look.advance(pose, forward, 1000)).toBe(complete)
+  workspace.commitFields([{ field: 'status.neckLook', value: 1 }])
+  look.changed(10000)
+  const turn = look.advance(pose, [1, 0, 1], 10020)
+  expect(turn.neck.elapsed).toBe(Math.fround(0.02))
+  expect(look.active).toBe(true)
+  look.suspend()
+  expect(look.advance(pose, [1, 0, 1], 30000).neck.elapsed).toBe(turn.neck.elapsed)
 })
