@@ -91,6 +91,10 @@ export function bindMakerCamera(
   window.addEventListener('pagehide', cancel, { signal })
   return {
     cancel,
+    restore(camera: MakerCamera) {
+      release()
+      update(camera)
+    },
     destroy() {
       control.abort()
       release()

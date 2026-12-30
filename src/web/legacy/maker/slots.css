@@ -1,0 +1,52 @@
+.kk-camera-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+.kk-camera-slots {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  gap: 2px;
+  transform-origin: 0 0;
+}
+.kk-camera-slots > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px;
+  border-image: var(--slot-box) 5 fill / 5px stretch;
+}
+.kk-camera-slots button {
+  display: grid;
+  place-content: center;
+  appearance: none;
+  width: 20px;
+  height: 21px;
+  box-sizing: border-box;
+  background: transparent;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-image: var(--slot-normal) 6 5 4 fill / 6px 5px 4px stretch;
+  font:
+    12px/15px Arial,
+    sans-serif;
+  color: #e6e6e6;
+  pointer-events: auto;
+  touch-action: none;
+}
+.kk-camera-slots button:enabled:hover {
+  border-image-source: var(--slot-hover);
+  color: white;
+}
+.kk-camera-slots button:enabled:active {
+  border-image-source: var(--slot-active);
+  color: #e6e6e6;
+}
+.kk-camera-slots button:disabled {
+  opacity: 0.5;
+}

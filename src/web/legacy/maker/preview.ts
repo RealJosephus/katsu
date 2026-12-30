@@ -1,3 +1,4 @@
+import { mountCameraSlots, type MakerCamOptions } from './slots'
 import { makerClip, type MakerCamera } from '../../../scene/makerCamera'
 import { bindMakerCamera } from './camera'
 import type { SliderHighlight } from '../../../formats/kk/sliderHighlight'
@@ -10,8 +11,8 @@ import { createMakerPose, type MakerNode, type BodyResponse } from '../../../sce
 /** One assembled character. Each binding belongs to the source it was
  * resolved from. A replacement must provide its own assembly and materials. */
 export type MakerModel = (
-  | { readonly camera: MakerCamera; readonly clip?: never }
-  | { readonly camera?: never; readonly clip: Float32Array }
+  | { readonly camera: MakerCamera; readonly clip?: never; readonly slots?: MakerCamOptions }
+  | { readonly camera?: never; readonly clip: Float32Array; readonly slots?: never }
 ) & {
   readonly asset: Asset
   readonly nodes: readonly MakerNode[]
@@ -57,6 +58,7 @@ export async function mountMakerPreview(
   let camera = model.camera
   let lastCamera: MakerCamera | undefined
   let navigation: ReturnType<typeof bindMakerCamera> | undefined
+  let slots: ReturnType<typeof mountCameraSlots> | undefined
   let hover: string | undefined
   let lastHover: string | undefined
   let world: readonly Float64Array[] | undefined
@@ -70,6 +72,7 @@ export async function mountMakerPreview(
     stopped = true
     cancelAnimationFrame(pending)
     unsubscribe?.()
+    slots?.destroy()
     navigation?.destroy()
     signal.removeEventListener('abort', destroy)
     renderer.destroy()
@@ -86,6 +89,7 @@ export async function mountMakerPreview(
     if (stopped) return
     if (workspace.selected?.asset !== model.asset) {
       previous = undefined
+      slots?.setBound(false)
       canvas.hidden = true
       return
     }
@@ -105,12 +109,14 @@ export async function mountMakerPreview(
     )
     lastCamera = camera
     lastHover = hover
+    slots?.setBound(true)
     canvas.hidden = false
     frames++
     previous = next
   }
   function changed() {
     if (workspace.selected?.asset !== model.asset) {
+      slots?.setBound(false)
       canvas.hidden = true
       navigation?.cancel()
       hover = undefined
@@ -129,18 +135,30 @@ export async function mountMakerPreview(
     signal.throwIfAborted()
     context.configure({ device, format, alphaMode: 'premultiplied' })
     host.append(canvas)
-    render()
-    if (camera)
+    if (camera) {
       navigation = bindMakerCamera(canvas, camera, (next) => {
         camera = next
         changed()
       })
+      if (model.slots)
+        slots = mountCameraSlots(host, model.slots, () => camera!, navigation.restore, onError)
+    }
+    render()
     unsubscribe = workspace.subscribe(changed)
     signal.addEventListener('abort', destroy, { once: true })
     void device.lost.then((info) => fail(new Error('Maker device lost: ' + info.message)))
     return {
       canvas,
       destroy,
+      setCameraPanel(enabled: boolean) {
+        slots?.setEnabled(enabled)
+      },
+      setCoverCapture(enabled: boolean) {
+        slots?.setCoverCapture(enabled)
+      },
+      async flushCameras() {
+        await slots?.flush()
+      },
       highlight(field?: string) {
         if (!settings?.enabled || stopped || workspace.selected?.asset !== model.asset) return
         const next = field && model.highlights?.bindings.has(field) ? field : undefined

@@ -6,7 +6,7 @@ import {
   readMakerCam,
   writeMakerShots,
 } from '../../src/formats/kk/makerCam'
-import { initialMakerCamera as camera } from '../../src/scene/makerCamera'
+import { initialMakerCamera as camera, makerClip } from '../../src/scene/makerCamera'
 
 it('separates camera window preferences from unrelated configuration', () => {
   const text = [
@@ -130,4 +130,10 @@ it('requires a working Maker load chain and ignores the Studio list', async () =
   expect(
     (await readKKProfile('CharaStudio', input(plugins, 'CharaStudio'))).makerCam,
   ).toBeUndefined()
+})
+
+it('reconstructs the same clip transform after a native float32 camera round trip', () => {
+  const view = { ...camera, pitch: 12, yaw: 204 }
+  const parsed = readMakerCam('', writeMakerShots([view]))
+  expect(makerClip(makerCamView(parsed, 0, camera))).toEqual(makerClip(view))
 })

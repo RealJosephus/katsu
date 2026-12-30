@@ -4,6 +4,14 @@ export interface MakerMessages {
   readonly language: string
   readonly menu: Record<MakerCategory | MakerPage, string>
   readonly shape: Record<MakerControl, string>
+  readonly slots: {
+    readonly title: string
+    readonly saveMark: string
+    readonly fewer: string
+    readonly more: string
+    readonly save: (slot: number) => string
+    readonly load: (slot: number) => string
+  }
   readonly display: Record<'title' | 'background' | 'previous' | 'next' | 'empty', string>
   readonly summary: string
   readonly presets: Record<'minimum' | 'defaults' | 'maximum', string>
@@ -25,6 +33,14 @@ export const englishMaker: MakerMessages = {
     lower: 'Lower body',
     arms: 'Arms',
     legs: 'Legs',
+  },
+  slots: {
+    title: 'MakerCam',
+    saveMark: 'S',
+    fewer: 'Remove camera slot',
+    more: 'Add camera slot',
+    save: (slot) => 'Save camera ' + slot,
+    load: (slot) => 'Load camera ' + slot,
   },
   display: {
     title: 'Preview controls',

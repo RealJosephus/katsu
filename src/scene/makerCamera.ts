@@ -40,8 +40,12 @@ function dot(a: Point, b: Point) {
 
 /** Convert the Maker's left-handed camera basis to WebGPU clip depth. */
 export function makerClip(camera: MakerCamera) {
-  const { target, distance, fov, near, far } = camera
-  if (distance < 0 || fov <= 0 || fov >= 180 || near <= 0 || far <= near)
+  // The host stores its camera in single precision. Use the same coordinates
+  // before projection, including the first frame and a recalled JSON slot.
+  const { fov, near, far } = camera
+  const distance = f(camera.distance)
+  const target: Point = [f(camera.target[0]), f(camera.target[1]), f(camera.target[2])]
+  if (camera.distance < 0 || fov <= 0 || fov >= 180 || near <= 0 || far <= near)
     throw new Error('Invalid Maker frustum')
   const { right, up, forward } = axes(camera)
   const y = 1 / Math.tan(radians(fov) / 2),
