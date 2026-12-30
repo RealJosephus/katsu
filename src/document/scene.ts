@@ -104,6 +104,7 @@ export async function readSceneAnimation(source: ByteSource, signal?: AbortSigna
     controlIndex: scene.controlIndex,
     itemIndex: scene.itemIndex,
     itemControlIndex: scene.itemControlIndex,
+    routeIndex: scene.routeIndex,
     references,
     constraints,
     sections,

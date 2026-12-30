@@ -1,4 +1,13 @@
-import { byteLength, span, type ByteSource } from '../../io/source'
+import {
+  assertOrigin,
+  byteLength,
+  byteSource,
+  span,
+  subspan,
+  type ByteSource,
+  type Span,
+} from '../../io/source'
+import type { StudioVector } from './index'
 
 const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 const windowSize = 16384
@@ -17,6 +26,16 @@ export class SceneReader {
     this.source = source
     this.signal = signal
     this.cursor = start
+  }
+
+  /** Bound all page reads, including read-ahead, to this record. Offsets start at zero. */
+  static within(source: ByteSource, record: Span, signal?: AbortSignal) {
+    assertOrigin(source, record)
+    const window = byteSource({ ...record, size: record.length }, async (range, signal) => {
+      const at = subspan(record, range.offset, range.length)
+      return { origin: range, bytes: await source.read(at.offset, at.length, signal) }
+    })
+    return new SceneReader(window, 0, signal)
   }
 
   get offset() {
@@ -75,6 +94,19 @@ export class SceneReader {
     this.skip(36)
   }
 
+  async coordinates(): Promise<StudioVector> {
+    return [await this.float(), await this.float(), await this.float()]
+  }
+
+  async savedTarget() {
+    return {
+      key: await this.key(),
+      position: await this.coordinates(),
+      rotation: await this.coordinates(),
+      scale: await this.coordinates(),
+    }
+  }
+
   async float() {
     const n = (await this.peek(4)).getFloat32(0, true)
     if (!Number.isFinite(n)) this.fail('Invalid floating point value')
@@ -120,12 +152,15 @@ export class SceneReader {
     return this.fail('Invalid string length')
   }
 
+  async vector(): Promise<object>
+  async vector(allowEmpty: boolean): Promise<object | undefined>
   async vector(allowEmpty = false) {
     const value = await this.string(4096)
     if (!value && allowEmpty) return
     const components: unknown = JSON.parse(value)
     if (!components || typeof components !== 'object' || Array.isArray(components))
       this.fail('Invalid vector')
+    return components
   }
 
   async hasExtension() {

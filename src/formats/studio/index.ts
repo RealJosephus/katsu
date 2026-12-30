@@ -3,6 +3,7 @@ import { readCardEnvelope } from '../kk'
 import { PackedReader } from '../kk/pack'
 import { pngEnd, studioVersions } from '../kk/png'
 import { SceneReader } from './reader'
+import { indexRoute, type StudioRouteIndex } from './routes'
 import type { ControlIndex, ItemControlIndex } from './controls'
 
 interface StudioField {
@@ -46,6 +47,7 @@ export interface StudioScene {
   readonly controlIndex: ReadonlyMap<number, ControlIndex>
   readonly itemIndex: ReadonlyMap<number, StudioItem>
   readonly itemControlIndex: ReadonlyMap<number, ItemControlIndex>
+  readonly routeIndex: ReadonlyMap<number, StudioRouteIndex>
   readonly sidecars: readonly Span[]
   readonly fields: readonly StudioField[]
   /** Preorder traversal with the native child order preserved. */
@@ -177,14 +179,11 @@ async function objects(r: SceneReader, version: string) {
   const controlIndex = new Map<number, ControlIndex>()
   const itemIndex = new Map<number, StudioItem>()
   const itemControlIndex = new Map<number, ItemControlIndex>()
+  const routeIndex = new Map<number, StudioRouteIndex>()
   const objects: StudioObject[] = []
 
   async function children(depth: number, parent: number, attachment: number | null = null) {
     for (let n = await r.count(49); n > 0; n--) await object(depth + 1, parent, attachment)
-  }
-
-  async function vector(): Promise<StudioVector> {
-    return [await r.float(), await r.float(), await r.float()]
   }
 
   async function object(
@@ -204,9 +203,9 @@ async function objects(r: SceneReader, version: string) {
       key,
       parent,
       attachment,
-      position: await vector(),
-      rotation: await vector(),
-      scale: await vector(),
+      position: await r.coordinates(),
+      rotation: await r.coordinates(),
+      scale: await r.coordinates(),
       treeState: await r.int(),
       visible: await r.flags(),
       name: kind === 3 || kind === 4 || kind === 5 ? await r.string() : null,
@@ -258,27 +257,10 @@ async function objects(r: SceneReader, version: string) {
       case 3: // Folder
         await children(depth, key)
         break
-      case 4: {
-        // Route
+      case 4: // Route
         await children(depth, key)
-        const point = targetBytes + 8
-        const options = version === '1.0.4.2' ? 4 + targetBytes + 2 : version === '1.0.3' ? 1 : 0
-        for (let n = await r.count(point + options); n > 0; n--) {
-          await r.target()
-          r.skip(8)
-          if (version === '1.0.4.2') {
-            r.skip(4)
-            await r.target()
-            await r.flags(2)
-          } else r.skip(options)
-        }
-        if (version !== '1.0.0') await r.flags(3)
-        if (version === '1.0.4.2') {
-          r.skip(4)
-          await r.vector()
-        }
+        routeIndex.set(key, await indexRoute(r, key, version))
         break
-      }
       case 5: // Camera object, independent of the working camera and slots
         await r.flags()
         break
@@ -305,6 +287,7 @@ async function objects(r: SceneReader, version: string) {
     controlIndex,
     itemIndex,
     itemControlIndex,
+    routeIndex,
     sidecars,
     characters,
     objects,

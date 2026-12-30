@@ -1,4 +1,4 @@
-import { assertOrigin, byteSource, subspan, type ByteSource, type Span } from '../../io/source'
+import { assertOrigin, type ByteSource, type Span } from '../../io/source'
 import { SceneReader } from './reader'
 import { PackedReader } from '../kk/pack'
 import type { StudioVector } from './index'
@@ -34,28 +34,14 @@ export async function readItemControls(
   index: ItemControlIndex,
   signal?: AbortSignal,
 ) {
-  const { bones } = index
-  assertOrigin(source, bones)
-  const window = byteSource({ ...bones, size: bones.length }, async (range, signal) => {
-    const at = subspan(bones, range.offset, range.length)
-    return { origin: range, bytes: await source.read(at.offset, at.length, signal) }
-  })
-  const r = new SceneReader(window, 0, signal)
+  const r = SceneReader.within(source, index.bones, signal)
   const count = await r.count(41)
   if (count !== index.count || count > 65536) r.fail('Invalid Studio item bone count')
   const targets = new Map<string, SavedTarget>()
-  async function vector(): Promise<StudioVector> {
-    return [await r.float(), await r.float(), await r.float()]
-  }
   for (let i = 0; i < count; i++) {
     const name = await r.string()
     if (!name || targets.has(name)) r.fail('Invalid or duplicate Studio item bone')
-    targets.set(name, {
-      key: await r.key(),
-      position: await vector(),
-      rotation: await vector(),
-      scale: await vector(),
-    })
+    targets.set(name, await r.savedTarget())
   }
   if (r.remaining) r.fail('Unexpected Studio item control data')
   return { ...index, targets }
