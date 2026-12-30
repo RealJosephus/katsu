@@ -2,6 +2,7 @@ import { span, subspan, type ByteSource, type Span } from '../../io/source'
 import { bodyLabels, faceLabels } from './labels'
 import { browPatterns, eyePatterns, mouthPatterns, tongueState } from './patterns'
 import { PackedReader } from './pack'
+import { trackingFields, type LookField } from './tracking'
 import { editions, pngEnd } from './png'
 
 interface CardBlock extends Span {
@@ -40,22 +41,24 @@ export interface CharacterCard {
   readonly foreground: readonly ChoiceField[]
   readonly expressions: readonly ExpressionField[]
   readonly patterns: readonly PatternField[]
+  readonly tracking: readonly LookField[]
 }
 
 /** Only expose the complete set of fixed-width controls. Preserve other
  * Status layouts and nonstandard numeric encodings as opaque card data. */
-const opaqueStatus = { expressions: [], patterns: [] } as const
+const opaqueStatus = { expressions: [], patterns: [], tracking: [] } as const
 
 async function statusFields(
   source: ByteSource,
   block: CardBlock,
   signal?: AbortSignal,
-): Promise<Pick<CharacterCard, 'expressions' | 'patterns'>> {
+): Promise<Pick<CharacterCard, 'expressions' | 'patterns' | 'tracking'>> {
   if (block.formatVersion !== '0.0.0' || block.length > 1024 * 1024) return opaqueStatus
   const bytes = await source.read(block.offset, block.length, signal)
   const reader = new PackedReader(bytes, block.offset)
   const fields: ExpressionField[] = []
   const patterns: PatternField[] = []
+  const tracking = trackingFields()
   let eye: PatternField | undefined
   let mouth: PatternField | undefined
   let tongue: { value: number; offset: number } | undefined
@@ -116,7 +119,7 @@ async function statusFields(
           encoding: 'f32be',
           unit: 'weight',
         })
-    } else reader.skip()
+    } else if (!tracking.read(key, reader)) reader.skip()
   })
   reader.finish()
   if (version !== block.formatVersion) return opaqueStatus
@@ -126,7 +129,7 @@ async function statusFields(
   // selection must update both bytes, even if they are far apart in the map.
   if (mouth && tongue && tongue.value === tongueState(mouth.value))
     patterns.push({ ...mouth, tongueOffset: tongue.offset })
-  return { expressions: fields.length === 3 ? fields : [], patterns }
+  return { expressions: fields.length === 3 ? fields : [], patterns, tracking: tracking.finish() }
 }
 
 /** Only the verified Parameter schema can choose a Maker default profile.

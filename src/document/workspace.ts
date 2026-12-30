@@ -1,4 +1,5 @@
 import type { Snapshot } from '../io/patch'
+import type { LookBinding } from '../formats/kk/tracking'
 import type { Span } from '../io/source'
 import type { ZipEntry } from '../assets/zip'
 import type { UnityDirectory } from '../assets/unity'
@@ -26,6 +27,7 @@ export interface Field {
   readonly offset: number
   readonly encoding?: 'f32le' | 'f32be' | 'bool' | 'u32le' | 'fixint'
   readonly tongueOffset?: number
+  readonly look?: LookBinding
   readonly unit?: 'degrees' | 'weight' | 'flag' | 'scale'
   readonly choices?: readonly string[]
   readonly allowEmpty?: boolean

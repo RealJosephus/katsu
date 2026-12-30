@@ -1,4 +1,5 @@
 import type { SliderLimits } from '../formats/kk/sliderUnlocker'
+import { lookControls } from '../formats/kk/tracking'
 import { currentValue, type Asset, type Field, type Workspace } from './workspace'
 import type { MakerExpression } from '../scene/makerFace'
 
@@ -111,6 +112,15 @@ export function replaceMakerCard(
   )
     throw new Error('Incompatible Maker replacement')
   const state = makerExpressionState(workspace)
+  const active = makerFields(workspace.selected!.asset)
+  const tracking = Object.values(lookControls).flatMap(({ option, rate }) => {
+    const selection = active.get(option)
+    if (!selection) return []
+    return [
+      { field: option, value: makerValue(workspace, selection) },
+      { field: rate, value: makerValue(workspace, active.get(rate)!) },
+    ]
+  })
   const eyes = { field: eyeKey, value: state.eyes }
   const blink = { field: blinkKey, value: Number(state.blink) }
   workspace.replace(asset, intent, [
@@ -123,6 +133,7 @@ export function replaceMakerCard(
     ...(state.mouthPattern === undefined
       ? []
       : [{ field: mouthPatternKey, value: state.mouthPattern }]),
+    ...tracking,
   ])
 }
 

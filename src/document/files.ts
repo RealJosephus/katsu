@@ -115,6 +115,7 @@ async function parse(
             ...card.foreground,
             ...card.expressions,
             ...card.patterns,
+            ...card.tracking,
           ],
           sections,
           ...(card.sex !== undefined && { makerSex: card.sex }),
