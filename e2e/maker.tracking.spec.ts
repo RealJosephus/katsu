@@ -53,7 +53,11 @@ test('loads tracking rows and saves their linked status values through the worke
         restored,
         exact: bytes.length === expected.length && bytes.every((x, i) => x === expected[i]),
         reopened: edits.map((e) => asset.fields.find((f) => f.id === e.field)?.value),
-        shared: await sharesMakerAssembly(a, asset, signal, true, true, true),
+        shared: await sharesMakerAssembly(a, asset, signal, {
+          face: true,
+          eyes: true,
+          foreground: true,
+        }),
       }
     },
     {

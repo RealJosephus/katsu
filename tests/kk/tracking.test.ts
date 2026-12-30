@@ -59,7 +59,11 @@ for (const edition of ['KK', 'KK SP'] as const) {
         await verifyCopy(asset, copy, edits)
         // The current eye and foreground bindings do not move the gaze target.
         expect(
-          await matchesMakerAssembly(source, snapshot(copy), undefined, true, true, true),
+          await matchesMakerAssembly(source, snapshot(copy), undefined, {
+            face: true,
+            eyes: true,
+            foreground: true,
+          }),
         ).toBe(false)
       }
     }

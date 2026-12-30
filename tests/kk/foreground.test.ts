@@ -52,12 +52,16 @@ for (const edition of ['KK', 'KK SP'] as const) {
           const { copy } = await prepareCopy(source, edits)
           expect(await copy.arrayBuffer()).toEqual(await expected.blob.arrayBuffer())
           await verifyCopy(asset, copy, edits)
-          expect(await matchesMakerAssembly(source, expected, undefined, true, true)).toBe(
-            e === 0 && b === 2,
-          )
-          expect(await matchesMakerAssembly(source, expected, undefined, true, true, true)).toBe(
-            true,
-          )
+          expect(
+            await matchesMakerAssembly(source, expected, undefined, { face: true, eyes: true }),
+          ).toBe(e === 0 && b === 2)
+          expect(
+            await matchesMakerAssembly(source, expected, undefined, {
+              face: true,
+              eyes: true,
+              foreground: true,
+            }),
+          ).toBe(true)
         }
       for (const value of [-1, 0.5, 3, 128, NaN]) {
         await expect(prepareCopy(source, [{ field: eyes, value }])).rejects.toThrow()
@@ -176,11 +180,27 @@ it('only reuses complete live assemblies with proven edits', async () => {
   const bytes = new Uint8Array(await other.blob.arrayBuffer())
   bytes[bytes.length - 1] = 0
   expect(
-    await matchesMakerAssembly(source, snapshot(new Blob([bytes])), undefined, true, true, true),
+    await matchesMakerAssembly(source, snapshot(new Blob([bytes])), undefined, {
+      face: true,
+      eyes: true,
+      foreground: true,
+    }),
   ).toBe(false)
-  expect(await matchesMakerAssembly(source, other, undefined, true, false, true)).toBe(false)
+  expect(
+    await matchesMakerAssembly(source, other, undefined, {
+      face: true,
+      eyes: false,
+      foreground: true,
+    }),
+  ).toBe(false)
   const missing = card('KK', { foregroundEyes: 1 })
-  expect(await matchesMakerAssembly(missing, missing, undefined, true, true, true)).toBe(false)
+  expect(
+    await matchesMakerAssembly(missing, missing, undefined, {
+      face: true,
+      eyes: true,
+      foreground: true,
+    }),
+  ).toBe(false)
   const asset = await inspectFile(missing, 'partial.png')
   expect(() => bindForegroundControls(asset, null)).toThrow('Missing')
 })

@@ -39,9 +39,11 @@ for (const edition of ['KK', 'KK SP'] as const) {
       const asset = await inspectFile(before, 'Model.png')
       await verifyCopy(asset, copy, edits)
       expect(await matchesMakerAssembly(before, expected)).toBe(false)
-      expect(await matchesMakerAssembly(before, expected, undefined, true)).toBe(true)
+      expect(await matchesMakerAssembly(before, expected, undefined, { face: true })).toBe(true)
       const changedPattern = card(edition, { eyesPtn: 1 })
-      expect(await matchesMakerAssembly(before, changedPattern, undefined, true)).toBe(false)
+      expect(await matchesMakerAssembly(before, changedPattern, undefined, { face: true })).toBe(
+        false,
+      )
       await expect(verifyCopy(asset, changedPattern.blob, [])).rejects.toThrow()
       for (const { field } of edits)
         for (const value of [-0.01, 1.01, NaN]) {
@@ -64,7 +66,7 @@ it('keeps unverified editions, version skew and partial control sets opaque', as
   ]) {
     const asset = await inspectFile(source, 'Model.png')
     expect(asset.fields.filter((f) => f.id.startsWith('status.'))).toEqual([])
-    expect(await matchesMakerAssembly(source, source, undefined, true)).toBe(false)
+    expect(await matchesMakerAssembly(source, source, undefined, { face: true })).toBe(false)
     await expect(prepareCopy(source, [{ field: 'status.eyesBlink', value: 1 }])).rejects.toThrow()
   }
 })
@@ -95,11 +97,11 @@ for (const edition of ['KK', 'KK SP'] as const) {
       expect(await copy.arrayBuffer()).toEqual(await to.blob.arrayBuffer())
       const asset = await inspectFile(from, 'card.png')
       await verifyCopy(asset, copy, requested)
-      expect(await matchesMakerAssembly(from, to, undefined, true)).toBe(true)
+      expect(await matchesMakerAssembly(from, to, undefined, { face: true })).toBe(true)
       expect(await matchesMakerAssembly(from, to)).toBe(false)
     }
     const torn = card(edition, { ...lick, tongueState: 0 })
-    expect(await matchesMakerAssembly(source, torn, undefined, true)).toBe(false)
+    expect(await matchesMakerAssembly(source, torn, undefined, { face: true })).toBe(false)
     await expect(
       verifyCopy(await inspectFile(source, 'card.png'), torn.blob, edits),
     ).rejects.toThrow()
@@ -183,9 +185,13 @@ for (const edition of ['KK', 'KK SP'] as const) {
         const { copy } = await prepareCopy(before, edits)
         expect(await copy.arrayBuffer()).toEqual(await expected.blob.arrayBuffer())
         await verifyCopy(asset, copy, edits)
-        expect(await matchesMakerAssembly(before, expected, undefined, false, true)).toBe(false)
-        expect(await matchesMakerAssembly(before, expected, undefined, true)).toBe(false)
-        expect(await matchesMakerAssembly(before, expected, undefined, true, true)).toBe(true)
+        expect(
+          await matchesMakerAssembly(before, expected, undefined, { face: false, eyes: true }),
+        ).toBe(false)
+        expect(await matchesMakerAssembly(before, expected, undefined, { face: true })).toBe(false)
+        expect(
+          await matchesMakerAssembly(before, expected, undefined, { face: true, eyes: true }),
+        ).toBe(true)
       }
       for (const value of [-1, 0.5, 33, 128, NaN])
         await expect(

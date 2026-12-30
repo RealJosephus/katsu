@@ -1,4 +1,4 @@
-import { matchesMakerAssembly } from '../document/makerAssembly'
+import { matchesMakerAssembly, type MakerLiveBindings } from '../document/makerAssembly'
 import { readForegroundSettings } from '../formats/kk/foreground'
 import { readMakerCurves } from '../assets/makerCurves'
 import type { EyePattern } from '../formats/kk/eyePatterns'
@@ -63,9 +63,7 @@ export type Request =
       kind: 'makerAssembly'
       source: Snapshot
       candidate: Snapshot
-      liveFace?: boolean
-      liveEyes?: boolean
-      liveForeground?: boolean
+      live?: MakerLiveBindings
     }
   | { kind: 'makerCurves'; source: Snapshot; base: Snapshot; head: Snapshot }
   | { kind: 'makerEyes'; source: Snapshot; eyes: readonly EyePattern[]; compressed: boolean }
@@ -132,14 +130,7 @@ export async function execute(request: Request) {
     case 'makerAssembly':
       return {
         kind: request.kind,
-        matches: await matchesMakerAssembly(
-          source,
-          request.candidate,
-          undefined,
-          request.liveFace,
-          request.liveEyes,
-          request.liveForeground,
-        ),
+        matches: await matchesMakerAssembly(source, request.candidate, undefined, request.live),
       }
     case 'makerTracking': {
       const menus = await readMakerTracking(

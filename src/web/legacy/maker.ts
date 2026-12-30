@@ -1,6 +1,7 @@
 import type { MakerPatternCatalog } from '../../assets/makerPatterns'
 import type { PackageInput } from '../../assets/catalog'
 import type { Asset } from '../../document/workspace'
+import type { MakerLiveBindings } from '../../document/makerAssembly'
 import { snapshot } from '../../io/patch'
 import { run } from '../client'
 export { replaceMakerCard } from '../../document/maker'
@@ -109,9 +110,7 @@ export async function sharesMakerAssembly(
   reference: Asset,
   reopened: Asset,
   signal: AbortSignal,
-  liveFace = false,
-  liveEyes = false,
-  liveForeground = false,
+  live: MakerLiveBindings = {},
 ) {
   signal.throwIfAborted()
   if (
@@ -128,9 +127,7 @@ export async function sharesMakerAssembly(
       kind: 'makerAssembly',
       source: reference.source,
       candidate: reopened.source,
-      liveFace,
-      liveEyes,
-      liveForeground,
+      live,
     },
     signal,
   )

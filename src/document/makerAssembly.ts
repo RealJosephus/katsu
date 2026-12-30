@@ -4,17 +4,22 @@ import { readCard } from '../formats/kk'
 import { PatchMismatch, verifyPatch, type Snapshot, type Replacement } from '../io/patch'
 import { blobSource, span } from '../io/source'
 
+export interface MakerLiveBindings {
+  readonly face?: boolean
+  readonly eyes?: boolean
+  readonly foreground?: boolean
+}
+
 /** Reread both snapshots. Only a live face binding can replace the baked
  * expression. Keep unknown plugin data and thumbnails in the identity. */
 export async function matchesMakerAssembly(
   reference: Snapshot,
   candidate: Snapshot,
   signal?: AbortSignal,
-  liveFace = false,
-  liveEyes = false,
-  liveForeground = false,
+  live: MakerLiveBindings = {},
 ) {
   signal?.throwIfAborted()
+  if ((live.eyes && !live.face) || (live.foreground && !live.eyes)) return false
   if (reference.size !== candidate.size) return false
   const read = (file: Snapshot) => readCard(blobSource(file.blob, file.token, file.version), signal)
   const [before, after] = await Promise.all([read(reference), read(candidate)])
@@ -29,9 +34,8 @@ export async function matchesMakerAssembly(
     return false
 
   const edits: Replacement[] = []
-  if (liveForeground) {
-    if (!liveFace || !liveEyes || before.foreground.length !== 2 || after.foreground.length !== 2)
-      return false
+  if (live.foreground) {
+    if (before.foreground.length !== 2 || after.foreground.length !== 2) return false
     for (const [index, field] of before.foreground.entries()) {
       const current = after.foreground[index]!
       if (field.id !== current.id || field.offset !== current.offset) return false
@@ -39,7 +43,7 @@ export async function matchesMakerAssembly(
         edits.push(...choicePatches(reference, field, current.value))
     }
   }
-  if (liveFace) {
+  if (live.face) {
     if (before.expressions.length !== 3 || after.expressions.length !== 3) return false
     if (before.patterns.length !== after.patterns.length) return false
     for (const [index, field] of before.patterns.entries()) {
@@ -51,7 +55,7 @@ export async function matchesMakerAssembly(
       )
         return false
       if (field.value !== current.value) {
-        if (field.id === 'status.eyesPtn' && !liveEyes) return false
+        if (field.id === 'status.eyesPtn' && !live.eyes) return false
         edits.push(...choicePatches(reference, field, current.value))
       }
     }

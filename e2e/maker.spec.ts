@@ -569,7 +569,7 @@ for (const mode of ['stock', 'sidebar'] as const) {
         const path = '/web/legacy/maker.js'
         const { sharesMakerAssembly }: typeof import('../src/web/legacy/maker') = await import(path)
         return {
-          live: await sharesMakerAssembly(item.asset, asset, signal, true),
+          live: await sharesMakerAssembly(item.asset, asset, signal, { face: true }),
           frozen: await sharesMakerAssembly(item.asset, asset, signal),
           values: asset.fields.filter((f) => f.id.startsWith('status.')).map((f) => f.value),
         }
@@ -810,8 +810,8 @@ test('matches eye pattern controls to menu IDs and reloads a live eye selection'
     const { sharesMakerAssembly }: typeof import('../src/web/legacy/maker') = await import(path)
     return {
       edits: changes(item),
-      enabled: await sharesMakerAssembly(item.asset, asset, signal, true, true),
-      disabled: await sharesMakerAssembly(item.asset, asset, signal, true),
+      enabled: await sharesMakerAssembly(item.asset, asset, signal, { face: true, eyes: true }),
+      disabled: await sharesMakerAssembly(item.asset, asset, signal, { face: true }),
       selected: asset.fields.find((f) => f.id === 'status.eyesPtn')?.value,
     }
   })
@@ -924,8 +924,12 @@ test('binds eye and eyebrow controls to independent foreground settings and shap
     )
     return {
       config: await loadMakerForeground(config, signal),
-      bound: await sharesMakerAssembly(item.asset, asset, signal, true, true, true),
-      frozen: await sharesMakerAssembly(item.asset, asset, signal, true, true),
+      bound: await sharesMakerAssembly(item.asset, asset, signal, {
+        face: true,
+        eyes: true,
+        foreground: true,
+      }),
+      frozen: await sharesMakerAssembly(item.asset, asset, signal, { face: true, eyes: true }),
       values: ['f23', 'f37', 'face.foregroundEyebrow', 'face.foregroundEyes'].map(
         (id) => asset.fields.find((f) => f.id === id)?.value,
       ),
