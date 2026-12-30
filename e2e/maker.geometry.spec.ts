@@ -1,4 +1,6 @@
 import { test, expect } from '@playwright/test'
+import { encode } from '@msgpack/msgpack'
+import { faceFixture } from '../tests/assets/faceFixture'
 import { openRuntime } from './browser'
 import { sampleCard } from '../tests/fixtures/kk'
 
@@ -7,7 +9,7 @@ for (const level of ['core', 'compatibility'] as const) {
     test.setTimeout(60_000)
     await openRuntime(page)
     const result = await page.evaluate(
-      async ({ level, card }) => {
+      async ({ level, card, head }) => {
         const adapter = await navigator.gpu?.requestAdapter({ featureLevel: level })
         if (!adapter) return null
         const device = await adapter.requestDevice()
@@ -20,6 +22,7 @@ for (const level of ['core', 'compatibility'] as const) {
           const entry = '/web/legacy/maker.js'
           const {
             mountMakerPreview,
+            loadMakerFace,
             initialMakerCamera,
           }: typeof import('../src/web/legacy/maker') = await import(entry)
           const canvas = document.createElement('canvas')
@@ -132,9 +135,40 @@ for (const level of ['core', 'compatibility'] as const) {
             samples[i * 10] = (i - 13) / 24
           }
           const table = { tracks: new Map(), bindings: [] }
+          const data = await loadMakerFace(
+            new File([Uint8Array.from(head)], 'bo_head_00.unity3d'),
+            control.signal,
+          )
+          const renderers = new Map(data.targets.map((t, i) => [i + 1, t.rendererId]))
+          const parts = data.targets.map((t) => {
+            const count = t.positions.length / 3
+            const weights = new Float32Array(count * 4)
+            const normals = new Float32Array(count * 3)
+            for (let i = 0; i < count; i++) {
+              weights[4 * i] = 1
+              normals[3 * i + 2] = 1
+            }
+            return {
+              name: t.name,
+              bones: [0],
+              positions: t.positions,
+              normals,
+              weights,
+              joints: new Int32Array(count * 4),
+              inverseBind: identity,
+              uv: new Float32Array(count * 2),
+              surfaces: [base],
+            }
+          })
           const model = {
             asset,
-            meshes: [mesh],
+            meshes: [mesh, ...parts],
+            face: {
+              data,
+              renderers,
+              gaze: { horizontal: 0, vertical: 0 },
+              patterns: { eyes: 0, mouth: 0, brows: 0 },
+            },
             nodes: [{ name: 'root', parent: -1, local }],
             camera: initialMakerCamera,
             curves: { body: table, head: table },
@@ -181,6 +215,24 @@ for (const level of ['core', 'compatibility'] as const) {
             frames: mounted.frames,
             unchanged: workspace.revision === revision,
           }
+          const expressionFrames = []
+          workspace.begin('status.mouthOpenMax')
+          // Sub-percent movement leaves the effective channel weights unchanged.
+          workspace.move(0.251)
+          await tick()
+          expressionFrames.push(mounted.frames)
+          workspace.move(0.65)
+          await tick()
+          expressionFrames.push(mounted.frames)
+          workspace.cancel()
+          await tick()
+          expressionFrames.push(mounted.frames)
+          workspace.commitFields([{ field: 'status.eyesOpenMax', value: 0.5 }])
+          await tick()
+          expressionFrames.push(mounted.frames)
+          workspace.undo()
+          await tick()
+          expressionFrames.push(mounted.frames)
           workspace.clear()
           const hidden = mounted.canvas.hidden
           control.abort()
@@ -190,6 +242,7 @@ for (const level of ['core', 'compatibility'] as const) {
           return {
             camera,
             counts,
+            expressionFrames,
             frames,
             hidden,
             connected,
@@ -201,7 +254,20 @@ for (const level of ['core', 'compatibility'] as const) {
           device.destroy()
         }
       },
-      { level, card: Array.from(sampleCard()) },
+      {
+        level,
+        head: Array.from(faceFixture()),
+        card: Array.from(
+          sampleCard(
+            'KK',
+            false,
+            encode(
+              { version: '0.0.0', eyesOpenMax: 0.75, eyesBlink: false, mouthOpenMax: 0.25 },
+              { forceFloat32: true },
+            ),
+          ),
+        ),
+      },
     )
     if (test.info().project.name === 'webgpu')
       expect(result, 'Required Maker WebGPU adapter').not.toBeNull()
@@ -226,6 +292,7 @@ for (const level of ['core', 'compatibility'] as const) {
       frames: 7,
       unchanged: true,
     })
+    expect(result.expressionFrames).toEqual([7, 8, 9, 10, 11])
     expect(result.hidden).toBe(true)
     expect(result.connected).toBe(false)
   })
