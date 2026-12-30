@@ -7,6 +7,7 @@ import { studioRotation } from '../../src/timeline/studioRig'
 import { studioRouteGeometry, studioRoutePlayback } from '../../src/timeline/studioRoutePlayback'
 import { studioRouteLook } from '../../src/timeline/studioRouteLook'
 import { studioRouteSpace } from '../../src/timeline/studioRouteSpace'
+import { studioRouteRotation, studioRouteScales } from '../../src/timeline/studioRouteScale'
 
 function guide(index: number, curve: boolean, linked: boolean): StudioRouteGuide {
   const point = {
@@ -277,4 +278,20 @@ it('rounds each native parent transform separately before reading the child posi
   expect(world).toEqual([4.002299785614014, -6.209377288818359, 6.38892936706543])
   expect(space.local(world)).toEqual([1.5, -1.9999998807907104, 4])
   expect(() => studioRouteSpace({ ...parent, scale: [1, 0, 1] })).toThrow('transform')
+})
+
+it('retains the native lane reductions when converting guide angles and projecting scale', () => {
+  expect(studioRouteRotation([10, 10, 30])).toEqual([
+    0.10633735358715057, 0.061393894255161285, 0.24951577186584473, 0.9605545401573181,
+  ])
+  expect(studioRouteRotation([0, 180, 0])[3]).toBe(-4.371138828673793e-8)
+  expect(() => studioRouteRotation([0, NaN, 0])).toThrow('rotation')
+  const step = studioRouteScales(studioRouteRotation([3, 5, 7]), studioRouteRotation([1, -3, 7]))
+  const above = 1 + 2 ** -23,
+    below = 1 - 2 ** -23
+  expect(step()).toEqual({ root: [1, 1, 1], first: [1, 1, 1], other: [1, 1, 1] })
+  const odd = step()
+  expect(odd).toEqual({ root: [1, above, below], first: [1, below, above], other: [1, below, 1] })
+  expect(step()).toEqual({ root: [1, 1, below], first: [1, 1, above], other: [1, above, 1] })
+  expect(step()).toEqual(odd)
 })

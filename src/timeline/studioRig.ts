@@ -4,6 +4,7 @@ import type { MotionTrack } from './motion'
 import type { Property } from './property'
 import type { studioMotion } from './studio'
 import { studioConstraints, studioGuideLinks } from './studioConstraints'
+import { studioRouteRotation } from './studioRouteScale'
 import type { StudioTarget } from './targets'
 import type { Rational } from './time'
 import type { TransformBinding } from './world'
@@ -77,7 +78,8 @@ function objectMount(
     id: 'object/' + object.key,
     parent,
     position: object.position,
-    rotation: studioRotation(object.rotation),
+    rotation:
+      object.kind === 4 ? studioRouteRotation(object.rotation) : studioRotation(object.rotation),
     scale: compensate ? [1, 1, 1] : requested,
     ...(compensate && { worldScale: requested }),
     address: { objectKey: object.key, generation, kind: 'root', path: '', slot: null },

@@ -2,10 +2,12 @@ import type { StudioRouteControls } from '../formats/studio/routes'
 import type { StudioMount } from './studioRig'
 import { studioStoppedRoute } from './studioRoute'
 import {
-  studioRouteGeometry,
+  bindRouteGuides,
   studioRoutePlayback,
+  studioRouteStart,
   type StudioRouteFrame,
 } from './studioRoutePlayback'
+import { studioRouteScales } from './studioRouteScale'
 import type { StudioRouteBasis } from './studioRouteSpace'
 import { compareTime, frameTime, rational, type Rate, type Rational } from './time'
 
@@ -50,7 +52,11 @@ export function studioRouteMotion(
   const branch = studioStoppedRoute(root, controls, 'reset')
   const { points, childRoot: rest } = branch
   const { loop, orient, active } = controls
-  const initial = studioRouteGeometry(root, points)
+  const geometryAt = bindRouteGuides(points)
+  const scales =
+    root.parent === null
+      ? studioRouteScales(root.rotation, studioRouteStart(points[0]!))
+      : undefined
   const samples: (Sample & { time: Rational })[] = []
   let frame: StudioRouteFrame | undefined
   for (const step of steps) {
@@ -62,8 +68,10 @@ export function studioRouteMotion(
       throw new RangeError('Invalid Studio route step')
     if (root.parent !== null && !parent)
       throw new Error('Missing world basis for nested Studio route')
-    const geometry =
-      parent || guides ? studioRouteGeometry(parent ?? root, points, guides) : initial
+    // Supplied world bases carry their own scale compensation. In a standalone
+    // sequence even a stopped or zero-delta tick runs the native guide pass.
+    const automatic = scales?.(guides?.get(points[0]!.point.id)?.rotation)
+    const geometry = geometryAt(parent ?? root, guides, parent ? undefined : automatic)
     if (!frame) {
       const launch = command === 'play' || (active && command !== 'stop' && command !== 'reset')
       frame = studioRoutePlayback(

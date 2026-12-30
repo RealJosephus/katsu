@@ -4,6 +4,7 @@ import type { StudioMount } from './studioRig'
 import type { StudioRouteGuide } from './studioRoute'
 import { studioRouteLook } from './studioRouteLook'
 import { studioRoutePath, studioRouteSegments } from './studioRoutePath'
+import { studioRouteRotation, type StudioRouteScales } from './studioRouteScale'
 import { studioRouteSpace, type StudioRouteBasis } from './studioRouteSpace'
 
 type Path = ReturnType<typeof studioRoutePath>
@@ -16,6 +17,10 @@ export interface StudioRouteGeometry {
   readonly position: (mount: StudioMount) => Vector
 }
 
+export function studioRouteStart(guide: StudioRouteGuide) {
+  return guide.source ? studioRouteRotation(guide.source.rotation) : guide.point.rotation
+}
+
 /** Use evaluated local guides when available. The auxiliary target belongs
  * to its own point, so both transform operations affect its world position. */
 export function studioRouteGeometry(
@@ -23,24 +28,42 @@ export function studioRouteGeometry(
   points: readonly StudioRouteGuide[],
   solved?: ReadonlyMap<string, StudioRouteBasis>,
 ): StudioRouteGeometry {
-  const space = studioRouteSpace(parent)
+  return bindRouteGuides(points)(parent, solved)
+}
+
+/** Reuse the point hierarchy across every tick of a compiled sequence. */
+export function bindRouteGuides(points: readonly StudioRouteGuide[]) {
   const first = points[0]?.point
   if (!first) throw new Error('Missing Studio route start')
-  let byId: Map<string, StudioMount> | undefined
-  return {
-    parent,
-    rotation: unit(...multiplyRotation(parent.rotation, (solved?.get(first.id) ?? first).rotation)),
-    position(mount) {
-      if (!byId) {
-        byId = new Map(points.map(({ point }) => [point.id, point]))
-        if (byId.size !== points.length) throw new Error('Duplicate Studio route point')
-      }
-      const local = (solved?.get(mount.id) ?? mount).position
-      if (byId.has(mount.id)) return space.world(local)
-      const owner = mount.parent === null ? undefined : byId.get(mount.parent)
-      if (!owner) throw new Error('Missing Studio route point for ' + mount.id)
-      return space.world(studioRouteSpace(solved?.get(owner.id) ?? owner).world(local))
-    },
+  const start = studioRouteStart(points[0]!)
+  const byId = new Map(points.map(({ point }) => [point.id, point]))
+  if (byId.size !== points.length) throw new Error('Duplicate Studio route point')
+  return (
+    root: StudioRouteBasis,
+    solved?: ReadonlyMap<string, StudioRouteBasis>,
+    scales?: StudioRouteScales,
+  ): StudioRouteGeometry => {
+    const parent = scales ? { ...root, scale: scales.root } : root
+    const space = studioRouteSpace(parent)
+    return {
+      parent,
+      rotation: unit(
+        ...multiplyRotation(parent.rotation, (solved?.get(first.id) ?? first).rotation),
+      ),
+      position(mount) {
+        const local = (solved?.get(mount.id) ?? mount).position
+        if (byId.has(mount.id)) return space.world(local)
+        const owner = mount.parent === null ? undefined : byId.get(mount.parent)
+        if (!owner) throw new Error('Missing Studio route point for ' + mount.id)
+        const evaluated = solved?.get(owner.id)
+        const basis =
+          evaluated ??
+          (owner === first
+            ? { ...owner, rotation: start, scale: scales?.first ?? owner.scale }
+            : { ...owner, scale: scales?.other ?? owner.scale })
+        return space.world(studioRouteSpace(basis).world(local))
+      },
+    }
   }
 }
 
