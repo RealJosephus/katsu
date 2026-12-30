@@ -9,9 +9,10 @@ import {
 } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { ExpandMaleMaker } from '../../../formats/kk/expandMaleMaker'
+import { DisplayPanel, type MakerBackgrounds } from './display'
 import { MakerScroll } from './scroll'
 import type { MakerSkin } from '../../../assets/makerSkin'
-import { makerDefaults, makerFields } from '../../../document/maker'
+import { makerDefaults, makerFields, supportsMakerVersion } from '../../../document/maker'
 import type { Asset, Workspace } from '../../../document/workspace'
 import type { SliderLimits } from '../../../formats/kk/sliderUnlocker'
 import { englishMaker, type MakerMessages } from '../../i18n/maker'
@@ -30,6 +31,7 @@ import styles from './maker.css?inline'
 
 export interface MakerOptions {
   readonly skin: MakerSkin
+  readonly backgrounds?: MakerBackgrounds
   readonly highlight?: (field?: string) => void
   /** Initial characters supplied by the library, one per available profile. */
   readonly defaults: readonly Asset[]
@@ -88,7 +90,7 @@ function Maker({
   const item = workspace.selected
   const asset = item?.asset
   const profile =
-    asset?.makerSex === undefined || !['KK 0.0.0', 'KK SP 0.0.0'].includes(asset.version)
+    asset?.makerSex === undefined || !supportsMakerVersion(asset.version)
       ? undefined
       : profiles.get(asset.makerSex)
   const fields = useMemo(() => profile && asset && makerFields(asset), [asset, profile])
@@ -126,14 +128,20 @@ function Maker({
   useLayoutEffect(() => {
     const container = host.current!
     const canvas = container.firstElementChild as HTMLElement
+    const backdrop = options.backgrounds?.layer
     function layout() {
-      canvas.style.transform = 'scale(' + container.getBoundingClientRect().width / 1920 + ')'
+      const scale = String(container.getBoundingClientRect().width / 1920)
+      canvas.style.transform = 'scale(' + scale + ')'
+      backdrop?.style.setProperty('--kk-maker-scale', scale)
     }
     const observer = new ResizeObserver(layout)
     observer.observe(container)
     layout()
-    return () => observer.disconnect()
-  }, [])
+    return () => {
+      observer.disconnect()
+      backdrop?.style.removeProperty('--kk-maker-scale')
+    }
+  }, [options.backgrounds])
   return (
     <>
       <style>{styles}</style>
@@ -147,6 +155,9 @@ function Maker({
         <div className="kk-canvas">
           {fields && item && profile && (
             <>
+              {options.backgrounds && (
+                <DisplayPanel library={options.backgrounds} messages={messages.display} />
+              )}
               <div className="kk-categories">
                 {(['face', 'body'] as const).map((id) => (
                   <button

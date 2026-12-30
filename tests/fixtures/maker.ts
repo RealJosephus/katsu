@@ -15,6 +15,11 @@ export function makerSkinFiles() {
     'scl_back',
     'scl_handle',
     'separate',
+    'menu_top',
+    'up',
+    'down',
+    'prev',
+    'next',
   ]
   const output = Buffer.alloc(4096)
   let pos = 20

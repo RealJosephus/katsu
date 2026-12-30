@@ -4,6 +4,7 @@ export interface MakerMessages {
   readonly language: string
   readonly menu: Record<MakerCategory | MakerPage, string>
   readonly shape: Record<MakerControl, string>
+  readonly display: Record<'title' | 'background' | 'previous' | 'next' | 'empty', string>
   readonly summary: string
   readonly presets: Record<'minimum' | 'defaults' | 'maximum', string>
   readonly reset: string
@@ -24,6 +25,13 @@ export const englishMaker: MakerMessages = {
     lower: 'Lower body',
     arms: 'Arms',
     legs: 'Legs',
+  },
+  display: {
+    title: 'Preview controls',
+    background: 'Background type',
+    previous: 'Previous background',
+    next: 'Next background',
+    empty: 'No files',
   },
   summary: '※ All shape adjustments are collected here.',
   presets: { minimum: 'Minimum', defaults: 'Default', maximum: 'Maximum' },

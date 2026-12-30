@@ -16,6 +16,11 @@ const widths = {
   scl_back: 32,
   scl_handle: 32,
   separate: 20,
+  menu_top: 32,
+  up: 32,
+  down: 32,
+  prev: 32,
+  next: 32,
 } as const
 
 export type MakerSprite = keyof typeof widths

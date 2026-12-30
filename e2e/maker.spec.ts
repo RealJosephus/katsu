@@ -7,15 +7,22 @@ import { openRuntime } from './browser'
 declare global {
   interface Window {
     makerDocument: Workspace
+    failedBackgrounds: string[]
+    stopMaker: () => void
   }
 }
 
-async function openMaker(page: Page, unlock = false, overview = false) {
+async function openMaker(
+  page: Page,
+  unlock = false,
+  overview = false,
+  images?: 'empty' | 'gallery',
+) {
   await page.setViewportSize({ width: 1920, height: 1080 })
   await openRuntime(page)
   const { assets, resource } = makerSkinFiles()
   await page.evaluate(
-    async ({ index, stream, card, unlock }) => {
+    async ({ index, stream, card, unlock, images }) => {
       const path = '/web/legacy/maker.js'
       const {
         loadMakerProfile,
@@ -59,15 +66,46 @@ async function openMaker(page: Page, unlock = false, overview = false) {
           ],
           signal,
         ))
-      mountMakerShapes(document.body.appendChild(document.createElement('main')), w, {
-        defaults: [asset],
-        skin,
-        ...(profile && profile.sliderUnlocker && { sliderUnlocker: profile.sliderUnlocker }),
-      })
+      const layer = document.body.appendChild(document.createElement('div'))
+      layer.style.cssText = 'position:absolute;inset:0;overflow:hidden'
+      const png = async (width: number, name: string) => {
+        const canvas = document.createElement('canvas')
+        canvas.width = width
+        canvas.height = 4
+        const blob = await new Promise<Blob>((resolve) => canvas.toBlob((b) => resolve(b!)))
+        return new File([blob], name)
+      }
+      window.failedBackgrounds = []
+      const files =
+        images === 'gallery'
+          ? [
+              await png(7, 'Z.png'),
+              await png(6, 'X.jpg'),
+              await png(3, 'a.PNG'),
+              new File(['bad'], 'bad.png'),
+            ]
+          : []
+      window.stopMaker = mountMakerShapes(
+        document.body.appendChild(document.createElement('main')),
+        w,
+        {
+          defaults: [asset],
+          ...(images && {
+            backgrounds: {
+              layer,
+              files,
+              onError: (file: File) => window.failedBackgrounds.push(file.name),
+            },
+          }),
+          skin,
+          ...(profile && profile.sliderUnlocker && { sliderUnlocker: profile.sliderUnlocker }),
+        },
+      )
     },
     {
       index: Array.from(assets),
       stream: Array.from(resource),
+      images,
       card: Array.from(sampleCard('KK', overview)),
       unlock,
     },
@@ -332,4 +370,70 @@ test('links cheek dimensions to the overview while preserving the independent gl
   expect(reread).toBe(Math.fround(0.66))
   await button('Reset').last().click()
   await expect(gloss).toHaveValue('31')
+})
+
+test('cycles the selected PNGs in directory order and collapses the display panel', async ({
+  page,
+}) => {
+  await openMaker(page, false, false, 'gallery')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const next = button('Next background'),
+    prev = button('Previous background'),
+    toggle = button('Preview controls')
+  const image = page.locator('img.kk-backdrop')
+  const number = page.locator('output')
+  const width = () => image.evaluate((node) => (node as HTMLImageElement).naturalWidth)
+  await expect(image).toHaveCount(1)
+  expect(await width()).toBe(7)
+  expect(await image.boundingBox()).toEqual({ x: -1, y: 0, width: 1922, height: 1080 })
+  expect(await next.boundingBox()).toEqual({ x: 1888, y: 868, width: 24, height: 24 })
+  expect(await prev.boundingBox()).toEqual({ x: 1736, y: 868, width: 24, height: 24 })
+  expect(await number.boundingBox()).toEqual({ x: 1764, y: 868, width: 120, height: 24 })
+  expect(await toggle.boundingBox()).toEqual({ x: 1728, y: 0, width: 192, height: 24 })
+  await expect(number).toHaveText('001 / 003')
+  await next.click()
+  await expect(number).toHaveText('002 / 003')
+  await expect.poll(width).toBe(3)
+  await toggle.click()
+  await expect(next).toBeHidden()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  expect(await width()).toBe(3)
+  await toggle.click()
+  await next.click()
+  await expect(number).toHaveText('003 / 003')
+  await expect.poll(() => page.evaluate(() => window.failedBackgrounds)).toEqual(['bad.png'])
+  expect(await width()).toBe(3)
+  await next.click()
+  await expect.poll(width).toBe(7)
+  await prev.click()
+  await expect(number).toHaveText('003 / 003')
+  await prev.click()
+  await expect.poll(width).toBe(3)
+  await prev.click()
+  await expect.poll(width).toBe(7)
+  const rapid = await page.evaluate(async () => {
+    const arrow = document.querySelector<HTMLButtonElement>('.kk-next')!
+    for (let i = 0; i < 19; i++) {
+      arrow.click()
+      await Promise.resolve()
+    }
+    return window.makerDocument.revision
+  })
+  expect(rapid).toBe(1)
+  await expect(number).toHaveText('002 / 003')
+  await expect.poll(width).toBe(3)
+  await page.evaluate(() => window.stopMaker())
+  await expect(image).toHaveCount(0)
+})
+
+test('prevents a zero-length background cycle without blocking other controls', async ({
+  page,
+}) => {
+  await openMaker(page, false, false, 'empty')
+  for (const name of ['Next background', 'Previous background'])
+    await expect(page.getByRole('button', { name })).toBeDisabled()
+  await expect(page.locator('output')).toHaveText('No files')
+  await expect(page.locator('img.kk-backdrop')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Chin', exact: true }).click()
+  await expect(page.getByRole('slider')).toHaveCount(8)
 })

@@ -6,7 +6,9 @@ import { makerSkinFiles } from '../fixtures/maker'
 it('resolves the full menu set from the selected sibling and flips texture rows once', async () => {
   const { assets, resource } = makerSkinFiles()
   const skin = await readMakerSkin(memorySource(assets), memorySource(resource))
-  expect(skin.size).toBe(14)
+  expect(skin.size).toBe(19)
+  for (const name of ['menu_top', 'up', 'down', 'prev', 'next'] as const)
+    expect(skin.get(name)).toMatchObject({ width: 32, height: 32 })
   const rule = skin.get('separate')!
   expect([rule.width, rule.height, rule.rgba.length]).toEqual([20, 8, 640])
   expect([...rule.rgba.slice(1, 4)]).toEqual([0, 7, 255])

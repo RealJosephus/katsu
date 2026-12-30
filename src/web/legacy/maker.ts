@@ -5,6 +5,7 @@ import { run } from '../client'
 export { initialMakerCamera, type MakerCamera } from '../../scene/makerCamera'
 export { mountMakerPreview, type MakerModel } from './maker/preview'
 export { mountMakerShapes } from './maker/view'
+export type { MakerBackgrounds } from './maker/display'
 export type { MakerOptions } from './maker/view'
 export type { MakerMessages } from '../i18n/maker'
 
