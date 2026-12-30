@@ -170,6 +170,12 @@ function animate(
     throw new Error('Mismatched Studio item Animator')
   const sample = animatorSampler(state, clip, normalizedTime)
   const rate = binary32(branch.speed)
+  const animator = {
+    normalizedTime,
+    speed: branch.speed,
+    stateSpeed: state.speed,
+    duration: Math.fround(clip.end - clip.start),
+  }
   const nodes = new Map(rig.nodes.map(({ node }, i) => [node.id, i]))
   for (const [index, binding] of clip.bindings.entries()) {
     const { path, channel, offset } = binding
@@ -190,8 +196,13 @@ function animate(
     if (i === undefined) throw new Error('Missing or ambiguous Studio animation target ' + path)
     const mount = branch.mounts[i]!
     const axes = { ...mount.animation?.axes }
+    const native = { ...mount.animation?.native }
     axes[channel] = (time) => sample(time)[index]!
-    branch.mounts[i] = { ...mount, animation: { axes, rate } }
+    native[channel] = {
+      animator,
+      sample: (phase) => (phase === null ? mount[channel] : sample.normalized(phase)[index]!),
+    }
+    branch.mounts[i] = { ...mount, animation: { axes, rate, native } }
   }
 }
 

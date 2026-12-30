@@ -80,17 +80,18 @@ export function animatorSampler(state: AnimatorState, clip: TransformClip, norma
   if (duration.numerator <= 0n) throw new Error('Invalid animation duration')
   // Unity converts a saved state phase to clip seconds and back in binary32
   // before wrapping. A large loop count can change the fractional part here.
-  // Apply this only on import. Later seeks use absolute project time.
-  checkBinary32(normalizedTime)
+  // Project seeks apply this once on import. Native replay samples a new
+  // phase each frame without feeding the rounded value back into its clock.
   const length = Math.fround(clip.end - clip.start)
-  const phase = Math.fround(Math.fround(normalizedTime * length) / length)
-  const initial = scaleTime(duration, binary32(phase))
+  function phaseTime(phase: number) {
+    checkBinary32(phase)
+    const rounded = Math.fround(Math.fround(phase * length) / length)
+    return scaleTime(duration, binary32(rounded))
+  }
+  const initial = phaseTime(normalizedTime)
   const rate = binary32(state.speed)
   const zero = rational(0n)
-  let previous: { elapsed: Rational; values: Readonly<ReturnType<typeof pose>> } | undefined
-  return function sample(elapsed: Rational) {
-    if (previous?.elapsed === elapsed) return previous.values
-    const local = addTime(initial, scaleTime(elapsed, rate))
+  function at(local: Rational) {
     const offset = clip.loop
       ? loopTime(local, zero, duration)
       : local.numerator < 0n
@@ -99,8 +100,21 @@ export function animatorSampler(state: AnimatorState, clip: TransformClip, norma
           ? duration
           : local
     const seconds = clip.start + progress(offset, duration) * (clip.end - clip.start)
-    const values = Object.freeze(pose(clip, seconds))
+    return Object.freeze(pose(clip, seconds))
+  }
+  let previous: { elapsed: Rational; values: ReturnType<typeof at> } | undefined
+  function sample(elapsed: Rational) {
+    if (previous?.elapsed === elapsed) return previous.values
+    const values = at(addTime(initial, scaleTime(elapsed, rate)))
     previous = { elapsed, values }
     return values
   }
+  let last: { phase: number; values: ReturnType<typeof at> } | undefined
+  function normalized(phase: number) {
+    if (last?.phase === phase) return last.values
+    const values = at(phaseTime(phase))
+    last = { phase, values }
+    return values
+  }
+  return Object.assign(sample, { normalized })
 }

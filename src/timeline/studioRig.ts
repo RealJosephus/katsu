@@ -3,6 +3,7 @@ import type { StudioObject } from '../formats/studio'
 import type { MotionPhase, MotionTrack } from './motion'
 import type { Property } from './property'
 import type { studioMotion } from './studio'
+import type { StudioAnimatorBinding } from './studioAnimator'
 import { studioConstraints, studioGuideLinks } from './studioConstraints'
 import { studioRouteRotation } from './studioRouteScale'
 import type { StudioTarget } from './targets'
@@ -34,6 +35,7 @@ export interface StudioMount {
   readonly animation?: {
     readonly rate: Rational
     readonly axes: Partial<Record<Channel, MotionTrack['sample']>>
+    readonly native?: Partial<Record<Channel, StudioAnimatorBinding>>
   }
 }
 
@@ -279,6 +281,7 @@ export function mountStudioMotion(
     })
   }
   const clocks = new Map<number, NonNullable<MotionTrack['clock']>>()
+  const animators = new Map<string, StudioAnimatorBinding>()
   for (const mount of mounts) {
     const route = mount.route
     if (route) {
@@ -308,8 +311,11 @@ export function mountStudioMotion(
     for (const axis of ['position', 'rotation', 'scale'] as const) {
       const sample = mount.animation.axes[axis]
       if (!sample || (axis === 'rotation' && mount.activeFK)) continue
+      const id = 'Animator/' + mount.id + '/' + axis
+      const native = mount.animation.native?.[axis]
+      if (native) animators.set(id, native)
       tracks.push({
-        id: 'Animator/' + mount.id + '/' + axis,
+        id,
         owner: 'Animator',
         group: 'item',
         target: channels.get(mount.id)![axis],
@@ -340,6 +346,7 @@ export function mountStudioMotion(
   const selected = pass === 'guides' ? studioGuideLinks(links, guides) : { links, suppressed: [] }
   return {
     tracks,
+    animators,
     base,
     world: { nodes, links: selected.links, reflectRotations: true },
     // Commands act on the original records even if this pass suppresses an axis.

@@ -7,6 +7,8 @@ import { memorySource, span } from '../../src/io/source'
 import { readSceneAnimation } from '../../src/document/scene'
 import { readItemControls } from '../../src/formats/studio/controls'
 import { animatorSampler, binary32 } from '../../src/timeline/animator'
+import { advanceStudioAnimator } from '../../src/timeline/studioAnimator'
+import { studioScenePlayback, type StudioSceneTick } from '../../src/timeline/studioScenePlayback'
 import { studioItemFKBranch, studioItemRig } from '../../src/timeline/studioItem'
 import { studioMotion } from '../../src/timeline/studio'
 import { studioRoot, mountStudioMotion } from '../../src/timeline/studioRig'
@@ -60,17 +62,20 @@ it('rounds saved phase through clip seconds once and retains sub-frame project a
   expect(at(1n)).toBe(9 / 8192 + 1 / 131072)
   expect(at(-1n)).toBe(9 / 8192 - 1 / 131072)
   expect(at(0n)).toBe(9 / 8192)
+  expect(sample.normalized(saved)).toEqual(sample(r(0n)))
+  expect(sample.normalized(0)[0]).toEqual([0, 2, 4])
+  expect(sample.normalized(saved)[0]![0]).toBe(9 / 8192)
   expect(() => animatorSampler(state, short, saved + 1 / 65536)).toThrow('finite binary32')
 })
 
-it('projects animated attachments into world constraints and falls back to saved speed on mute', async () => {
+async function liftAnimation(normalizedTime = 0) {
   const { state, clip, source } = await animation()
   const item = { group: 6, category: 3, number: 8, speed: 0.25 }
   const input = memorySource(sampleStudioWithFolders([], item))
   const scene = await readSceneAnimation(input)
   const controls = {
     ...(await readItemControls(input, scene.itemControlIndex.get(12)!)),
-    normalizedTime: 0,
+    normalizedTime,
   }
   const definition = {
     ...item,
@@ -123,7 +128,8 @@ it('projects animated attachments into world constraints and falls back to saved
   expect(branch.attachments.get(null)).toBe('object/12/item/22')
   const xml =
     '<root><interpolable owner="Timeline" id="objectAnimationSpeed" objectIndex="0"><keyframe time="0" value="0"/><keyframe time="1" value="2"/></interpolable></root>'
-  const bound = studioMotion(readTimeline(new TextEncoder().encode(xml)).tracks, {
+  const { tracks } = readTimeline(new TextEncoder().encode(xml))
+  const bound = studioMotion(tracks, {
     sceneId: 'lift',
     objects: [
       { key: 12, kind: 1 },
@@ -150,6 +156,11 @@ it('projects animated attachments into world constraints and falls back to saved
   const mounts = [root, ...branch.mounts, other]
   const p = mountStudioMotion(bound, 'lift', mounts)
   expect(p.constraintIssues).toEqual([])
+  return { p, state, clip, root, rig, scene, controls, other, mounts, bound, tracks }
+}
+
+it('projects animated attachments into world constraints and falls back to saved speed on mute', async () => {
+  const { p, state, clip, root, rig, scene, controls, other, mounts, bound } = await liftAnimation()
   const t = createPlayback().seek(r(1n))
   const target = p.channels.get(other.id)!.position
   const result = createMotion(p).sample(t)
@@ -176,4 +187,62 @@ it('projects animated attachments into world constraints and falls back to saved
       clip: { ...clip, bindings: [{ ...clip.bindings[0]!, hash: 0, path: '' }] },
     }),
   ).toThrow('root animation')
+})
+
+it('advances native animators once after the last speed command and holds the rate across pause', async () => {
+  const { p, other, tracks, bound } = await liftAnimation()
+  const commands: Record<number, StudioSceneTick['timeline']> = {
+    21: 'play',
+    22: 'pause',
+    23: { seek: 0.5 },
+    25: { seek: 0 },
+  }
+  const ticks = Array.from({ length: 26 }, (_, j) => {
+    const timeline = commands[j]
+    return { time: r(BigInt(j), 8n), unscaledSeconds: 0.125, ...(timeline && { timeline }) }
+  })
+  const source = { root: { duration: '2' }, tracks }
+  const sequence = studioScenePlayback(source, ticks)
+  const frames = [...sequence.replay(p)]
+  const position = p.channels.get('object/12/item/22')!.position
+  const target = p.channels.get(other.id)!.position
+  function pose(step: number) {
+    return [step / 64, 2 + step / 32, 4 + (3 * step) / 64]
+  }
+  expect(frames[0]!.update.value(position)).toEqual([0, 0, 0])
+  expect(frames[0]!.frame.value(position)).toEqual(pose(1))
+  expect(frames[21]!.frame.value(position)).toEqual(pose(22))
+  expect(frames[22]!.frame.value(position)).toEqual(pose(23))
+  expect(frames[23]!.update.value(position)).toEqual(pose(23))
+  expect(frames[23]!.command.value(position)).toEqual(pose(23))
+  expect(frames[23]!.frame.value(position)).toEqual(pose(27))
+  expect(frames[23]!.frame.value(target)).toEqual([5 + 23 / 64, 6 + 23 / 32, 4 + 69 / 64])
+  expect(frames[24]!.frame.value(position)).toEqual(pose(31))
+  expect(frames[25]!.frame.value(position)).toEqual(pose(31))
+  const muted = studioScenePlayback(source, ticks, { muted: [bound.tracks[0]!.id] })
+  expect([...muted.replay(p)][25]!.frame.value(position)).toEqual(pose(26))
+  expect([...sequence.replay(p)][25]!.frame.value(position)).toEqual(pose(31))
+})
+
+it('primes a saved nonzero animator for one second before restoring its pending phase', async () => {
+  const { p, tracks } = await liftAnimation(3.25)
+  const sequence = studioScenePlayback({ root: {}, tracks }, [
+    { time: r(0n), unscaledSeconds: 0.125 },
+    { time: r(1n, 8n), unscaledSeconds: 0.125 },
+  ])
+  const frames = [...sequence.replay(p)]
+  const position = p.channels.get('object/12/item/22')!.position
+  expect(frames[0]!.update.value(position)).toEqual([0.125, 2.25, 4.375])
+  expect(frames[0]!.frame.value(position)).toEqual([0.25, 2.5, 4.75])
+  expect(frames[1]!.update.value(position)).toEqual([0.25, 2.5, 4.75])
+  expect(frames[1]!.frame.value(position)).toEqual([17 / 64, 2 + 17 / 32, 4 + 51 / 64])
+})
+
+it('rounds combined state rates before scaling the step and retains whole loops', () => {
+  const state = { stateSpeed: 0.3, duration: 0.9 }
+  expect(advanceStudioAnimator(state, 0, 1.7, 1 / 60)).toBe(0.009444446302950382)
+  expect(advanceStudioAnimator(state, 2 ** 20, 1.7, 1 / 60)).toBe(2 ** 20)
+  expect(advanceStudioAnimator(state, 0.5, 0, 1 / 60)).toBe(0.5)
+  expect(() => advanceStudioAnimator({ ...state, duration: 0 }, 0, 1, 1)).toThrow('interval')
+  expect(() => advanceStudioAnimator(state, 0, NaN, 1)).toThrow('phase')
 })

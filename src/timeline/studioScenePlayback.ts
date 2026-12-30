@@ -1,5 +1,6 @@
 import { createMotion, type MotionFrame } from './motion'
 import type { Mix, PlaybackFrame } from './playback'
+import { studioAnimatorTracks } from './studioAnimator'
 import {
   beginStudioConstraints,
   studioSwitchPlayback,
@@ -110,7 +111,13 @@ export function studioScenePlayback(
   }
   if (!steps.length) throw new Error('Missing Studio scene steps')
 
-  function* replay(program: ReturnType<typeof mountStudioMotion>): Generator<StudioSceneFrame> {
+  function* replay(mounted: ReturnType<typeof mountStudioMotion>): Generator<StudioSceneFrame> {
+    const program = mounted.animators.size
+      ? {
+          ...mounted,
+          tracks: studioAnimatorTracks(mounted.tracks, mounted.animators, steps, mix),
+        }
+      : mounted
     if (program.constraintPass !== pass) throw new Error('Mismatched Studio expression pass')
     const initial = createMotion(program, mix, { ...program.world, links: [] })
     let constraints: StudioSwitchStep | null = null
