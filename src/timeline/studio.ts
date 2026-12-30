@@ -1,5 +1,5 @@
 import type { MotionTrack } from './motion'
-import { binary32 } from './animator'
+import { studioPropertySampler } from './studioCurve'
 import { speedIntegral } from './integral'
 import { enabled } from './playback'
 import { propertySampler, type Property } from './property'
@@ -102,13 +102,7 @@ function bind(track: TimelineTrack, target: StudioTarget): MotionTrack {
     mode: step ? 'step' : 'replace',
     sample: propertySampler(keys, step),
     timelineSample(time) {
-      native ??= propertySampler(
-        keys.map((key) => ({
-          ...key,
-          time: binary32(Math.fround(Number(key.sourceTime))),
-        })),
-        step,
-      )
+      native ??= studioPropertySampler(keys, step)
       return native(time)
     },
     ...(track.channel === 'objectAnimationSpeed' && { integral: speedIntegral(track.keys) }),

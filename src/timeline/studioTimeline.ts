@@ -1,11 +1,19 @@
 import { binary32 } from './animator'
-import type { PlaybackFrame } from './playback'
+import {
+  playbackClock,
+  type ClockSource,
+  type Mix,
+  type Playback,
+  type PlaybackFrame,
+} from './playback'
+import { studioTimeScaleSampler } from './studioCurve'
 import type { Rational } from './time'
 
 export interface StudioTimelineClock {
   readonly playing: boolean
   readonly startTime: number
   readonly playbackTime: number
+  readonly tracks: Playback['tracks']
   /** Unity's scaled absolute time, supplied at Update. */
   update(now: number): StudioTimelineClock
   /** Play is a toggle. Resuming establishes a new time origin. */
@@ -21,11 +29,26 @@ function stamp(value: number) {
   return time
 }
 
+/** Time.deltaTime consumes the scale left by the preceding frame. */
+export function studioDeltaTime(unscaled: number, previous: Pick<PlaybackFrame, 'scale'>) {
+  if (unscaled < 0 || previous.scale < 0) throw new RangeError('Negative Studio time step')
+  return stamp(stamp(unscaled) * stamp(previous.scale))
+}
+
 /** Preserve the plugin clock independently of the project cursor and native
  * route deltas. A paused or freshly loaded scene may have no interpolation yet. */
-export function studioTimelineClock(seconds: number, origin = 0): StudioTimelineClock {
-  const duration = stamp(seconds)
+export function studioTimelineClock(
+  source: number | ClockSource,
+  origin = 0,
+  mix: Mix = {},
+): StudioTimelineClock {
+  const duration = stamp(
+    typeof source === 'number' ? source : Number(source.timelineRoot?.duration),
+  )
   if (duration <= 0) throw new RangeError('Invalid Studio Timeline duration')
+  const clock =
+    typeof source === 'number' ? undefined : playbackClock(source, studioTimeScaleSampler)
+  const selected = clock?.select(mix)
   function state(
     now: number,
     playing: boolean,
@@ -33,6 +56,7 @@ export function studioTimelineClock(seconds: number, origin = 0): StudioTimeline
     playbackTime: number,
     sampled: Rational | null,
   ): StudioTimelineClock {
+    const speed = selected && sampled ? selected.sample(sampled, 0) : undefined
     function pause() {
       return playing ? state(now, false, startTime, playbackTime, sampled) : current
     }
@@ -40,6 +64,7 @@ export function studioTimelineClock(seconds: number, origin = 0): StudioTimeline
       playing,
       startTime,
       playbackTime,
+      tracks: selected?.tracks ?? [],
       pause,
       play() {
         return playing
@@ -59,7 +84,14 @@ export function studioTimelineClock(seconds: number, origin = 0): StudioTimeline
         return state(next, true, startTime, time, Object.freeze(binary32(time)))
       },
       frame(project) {
-        return Object.freeze({ ...project, timelineTime: sampled })
+        return Object.freeze({
+          ...project,
+          timelineTime: sampled,
+          ...(clock && {
+            scale: stamp(speed?.scale ?? clock.fallback),
+            writer: speed?.writer ?? null,
+          }),
+        })
       },
     }
     return Object.freeze(current)

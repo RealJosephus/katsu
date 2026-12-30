@@ -52,7 +52,7 @@ export interface PlaybackFrame {
 
 const zero = rational(0n)
 
-function clock(source: ClockSource) {
+export function playbackClock(source: ClockSource, sampler = timeScaleSampler) {
   const { duration, timeScale } = source.timelineRoot ?? {}
   const end = duration === undefined ? undefined : decimalTime(duration)
   if (end && end.numerator <= 0n) throw new RangeError('Invalid playback duration')
@@ -66,7 +66,7 @@ function clock(source: ClockSource) {
     try {
       if (!enabled(track.attributes)) return { id, status: 'disabled' as const }
       if (!track.keys.length) return { id, status: 'empty' as const }
-      return { id, sample: timeScaleSampler(track) }
+      return { id, sample: sampler(track) }
     } catch (error) {
       return { id, status: 'invalid' as const, reason: String(error) }
     }
@@ -97,7 +97,7 @@ function clock(source: ClockSource) {
       },
     }
   }
-  return { end, select }
+  return { end, fallback, select }
 }
 
 /**
@@ -106,7 +106,7 @@ function clock(source: ClockSource) {
  * seeks and frame sampling use project seconds, independent of the playback speed.
  */
 export function createPlayback(source: ClockSource = {}) {
-  let input = clock(source)
+  let input = playbackClock(source)
   let mix: Mix = {}
   let selected = input.select(mix)
   let revision = 0
@@ -144,7 +144,7 @@ export function createPlayback(source: ClockSource = {}) {
       return last !== undefined
     },
     revise(next: ClockSource) {
-      return configure(clock(next), mix)
+      return configure(playbackClock(next), mix)
     },
     mix(next: Mix) {
       return configure(input, { muted: [...(next.muted ?? [])], solo: [...(next.solo ?? [])] })
