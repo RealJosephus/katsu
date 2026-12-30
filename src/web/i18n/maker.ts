@@ -19,6 +19,7 @@ export const englishMaker: MakerMessages = {
     bodyShapes: 'All shapes',
     ears: 'Ears',
     chin: 'Chin',
+    cheeks: 'Cheeks',
     upper: 'Upper body',
     lower: 'Lower body',
     arms: 'Arms',
@@ -27,6 +28,7 @@ export const englishMaker: MakerMessages = {
   summary: '※ All shape adjustments are collected here.',
   presets: { minimum: 'Minimum', defaults: 'Default', maximum: 'Maximum' },
   shape: {
+    'face.cheekGlossPower': 'Cheek gloss',
     'body.bustSoftness': 'Bust softness',
     'body.bustWeight': 'Bust weight',
     'body.areolaSize': 'Areola size',

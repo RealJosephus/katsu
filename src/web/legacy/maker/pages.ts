@@ -1,7 +1,7 @@
 import { bodyScalars, type MakerShape } from '../../../document/maker'
 
 export const categories = {
-  face: ['ears', 'chin', 'faceShapes'],
+  face: ['ears', 'chin', 'cheeks', 'faceShapes'],
   body: ['upper', 'lower', 'arms', 'legs', 'bodyShapes'],
 } as const
 
@@ -9,6 +9,7 @@ export const categories = {
 const sections = {
   ears: { slot: 1, fields: ['f47', 'f48', 'f49', 'f50', 'f51'] },
   chin: { slot: 2, fields: ['f6', 'f7', 'f8', 'f9', 'f10', 'f11', 'f12', 'f13'] },
+  cheeks: { slot: 3, fields: ['f14', 'f15', 'f16', 'f17', 'f18', 'face.cheekGlossPower'] },
   upper: { slot: 2, fields: ['b2', 'b3', 'b14', 'b15', 'b16', 'b17', 'b18', 'b19'] },
   lower: { slot: 3, fields: ['b20', 'b21', 'b22', 'b23', 'b24', 'b25', 'b26', 'b27'] },
   arms: { slot: 4, fields: ['b37', 'b38', 'b39', 'b40', 'b41', 'b42', 'b43'] },

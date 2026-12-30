@@ -111,7 +111,8 @@ it('commits ordered changes once and preserves every other byte of the character
   const workspace = new Workspace()
   workspace.add([asset])
   const fields = makerFields(asset)
-  expect(fields.size).toBe(102)
+  expect(fields.size).toBe(103)
+  expect(fields.get('face.cheekGlossPower')?.value).toBe(Math.fround(0.31))
   const ids = [
     'body.bustWeight',
     'face.detailPower',

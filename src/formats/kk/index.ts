@@ -108,6 +108,7 @@ const scalarLabels = new Map([
   ['body.bustSoftness', 'Bust softness'],
   ['body.bustWeight', 'Bust weight'],
   ['body.areolaSize', 'Areola size'],
+  ['face.cheekGlossPower', 'Cheek gloss'],
   ['face.detailPower', 'Face detail'],
   ['body.detailPower', 'Body detail'],
   ['body.skinGlossPower', 'Skin gloss'],

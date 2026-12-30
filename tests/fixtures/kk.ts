@@ -55,7 +55,11 @@ export function sampleCard(edition: 'KK' | 'KK SP' | 'KKS' = 'KK', withScalars =
         {
           version: sun ? '0.0.3' : '0.0.2',
           shapeValueFace: Array(52).fill(0.5),
-          ...(withScalars && { detailPower: 0.25, nested: { detailPower: 0.8 } }),
+          ...(withScalars && {
+            detailPower: 0.25,
+            cheekGlossPower: 0.31,
+            nested: { detailPower: 0.8 },
+          }),
         },
         { forceFloat32: true },
       ),

@@ -293,3 +293,40 @@ test('keeps overview scroll positions and applies ordered presets as one edit', 
   await page.evaluate(() => window.makerDocument.undo())
   expect(await writes()).toHaveLength(52)
 })
+
+test('links cheek dimensions to the overview while preserving the independent gloss on copy', async ({
+  page,
+}) => {
+  await openMaker(page, false, true)
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  expect(await button('Cheeks').boundingBox()).toEqual({ x: 4, y: 216, width: 120, height: 32 })
+  await button('Cheeks').click()
+  const sliders = page.getByRole('slider')
+  await expect(sliders).toHaveCount(6)
+  expect(await sliders.last().boundingBox()).toEqual({ x: 324, y: 284, width: 144, height: 20 })
+  const gloss = page.getByRole('textbox').last()
+  await gloss.fill('66')
+  await gloss.press('Enter')
+  await button('All shapes').click()
+  await button('Maximum').click()
+  await button('Cheeks').click()
+  await expect(sliders.first()).toHaveAttribute('aria-valuenow', '100')
+  await expect(gloss).toHaveValue('66')
+  const reread = await page.evaluate(async () => {
+    const item = window.makerDocument.selected!
+    const { snapshot, changes, run } = window.runtime
+    const signal = new AbortController().signal
+    const { copy } = await run(
+      { kind: 'copy', source: item.asset.source, edits: changes(item) },
+      signal,
+    )
+    const { asset } = await run(
+      { kind: 'open', source: snapshot(copy), name: 'Edited.png' },
+      signal,
+    )
+    return asset.fields.find((f) => f.id === 'face.cheekGlossPower')?.value
+  })
+  expect(reread).toBe(Math.fround(0.66))
+  await button('Reset').last().click()
+  await expect(gloss).toHaveValue('31')
+})
