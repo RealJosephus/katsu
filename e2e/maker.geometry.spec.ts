@@ -29,6 +29,7 @@ for (const level of ['core', 'compatibility'] as const) {
           canvas.width = canvas.height = 2
           const ctx = canvas.getContext('2d')!
           async function png(top: string, bottom: string) {
+            ctx.clearRect(0, 0, canvas.width, canvas.height)
             ctx.fillStyle = top
             ctx.fillRect(0, 0, 2, 1)
             ctx.fillStyle = bottom
@@ -161,7 +162,14 @@ for (const level of ['core', 'compatibility'] as const) {
               tiles: [1, 6, 1],
             },
           }
-          const rig = bindMakerEyes(units, [replacement, tiles])
+          const natural = { id: 0, morph: 0, showBase: true, showIris: true }
+          const mark = {
+            ...natural,
+            id: 24,
+            morph: 2,
+            overlay: { name: 'mark', archive: 'chara/mt_eye_00.unity3d' },
+          }
+          const rig = bindMakerEyes(units, [replacement, tiles, natural, mark])
           const pixels = Uint8Array.of(
             255,
             0,
@@ -191,21 +199,49 @@ for (const level of ['core', 'compatibility'] as const) {
           const strip = new Uint8Array(2 * 12 * 4)
           for (let i = 0; i < 6; i++) strip.set(pixels, i * 16)
           strip.fill(0, 16, 32)
+          const overlayPixels = Uint8Array.of(0, 255, 0, 255)
+          const accent = {
+            map: await png('transparent', 'transparent'),
+            color: base.tint,
+            scaleOffset: base.scaleOffset,
+          }
+          const iris = {
+            ...units[4]!,
+            bones: [0],
+            surfaces: [{ ...base, albedo: await png('#ff0000', '#0000ff') }],
+            iris: {
+              tangents: Float32Array.of(1, 0, 0, -1, 1, 0, 0, -1, 1, 0, 0, -1),
+              rotation: 0.5,
+              expressionST: [3, 3, -1, -0.8],
+              upper: accent,
+              lower: accent,
+            },
+          } as const
           const eyeRenderer = await createMakerRenderer(
             device,
             'rgba8unorm',
-            units,
+            units.map((m, i) => (i === 4 ? iris : m)),
             control.signal,
-            new Map([
+            new Map<string, import('../src/assets/makerEyes').EyeTexture>([
+              ['mark', { ...image, width: 1, height: 1, repeat: false, pixels: overlayPixels }],
               ['wheel', image],
               ['tiles', { ...image, height: 12, pixels: strip }],
             ]),
           )
           async function eyePixel(id: number, seconds: number) {
-            eyeRenderer.draw(target, identity, rest, undefined, undefined, undefined, {
-              selection: rig.select(id),
-              seconds,
-            })
+            eyeRenderer.draw(
+              target,
+              identity,
+              rest,
+              undefined,
+              undefined,
+              new Set([0, 1, 2, 3, 5]),
+              {
+                position: [0, 0, -1],
+                selection: rig.select(id),
+                seconds,
+              },
+            )
             const encoder = device.createCommandEncoder()
             encoder.copyTextureToBuffer(
               { texture: target, origin: [16, 32] },
@@ -224,6 +260,9 @@ for (const level of ['core', 'compatibility'] as const) {
             await eyePixel(21, 1),
             await eyePixel(32, 0.1),
             await eyePixel(32, 0.34),
+            await eyePixel(0, 0),
+            await eyePixel(24, 0),
+            await eyePixel(0, 0),
           ]
           eyeRenderer.destroy()
           target.destroy()
@@ -412,6 +451,9 @@ for (const level of ['core', 'compatibility'] as const) {
       [0, 0, 0, 0],
       [0, 255, 0, 255],
       [0, 0, 0, 0],
+      [0, 0, 255, 255],
+      [0, 0, 255, 255],
+      [0, 255, 0, 255],
       [0, 0, 255, 255],
     ])
     expect(result.frames[3]).toEqual([255, 0, 255, 255, 0, 0, 0, 0, -0.875])

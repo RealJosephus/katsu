@@ -1,0 +1,149 @@
+import type { Point } from '../scene/camera'
+import { skinVertexLayout } from './skin'
+import { checkVector } from './skinInput'
+import type { MakerMesh } from './maker'
+import source from './makerIris.wgsl?raw'
+
+type Vector = readonly [number, number, number, number]
+interface IrisHighlight {
+  readonly map: Uint8Array
+  /** RGB in linear space. Alpha controls highlight strength. */
+  readonly color: Vector
+  readonly scaleOffset: Vector
+}
+export interface MakerIris {
+  readonly tangents: Float32Array
+  readonly rotation: number
+  readonly expressionST: Vector
+  readonly upper: IrisHighlight
+  readonly lower: IrisHighlight
+}
+
+export async function createIrisPipeline(device: GPUDevice) {
+  const module = device.createShaderModule({ code: source, label: 'Maker iris layers' })
+  const blend: GPUBlendComponent = { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' }
+  return device.createRenderPipelineAsync({
+    label: 'Maker iris base color',
+    layout: 'auto',
+    vertex: {
+      module,
+      entryPoint: 'project',
+      buffers: [
+        skinVertexLayout,
+        { arrayStride: 8, attributes: [{ shaderLocation: 2, offset: 0, format: 'float32x2' }] },
+        { arrayStride: 16, attributes: [{ shaderLocation: 3, offset: 0, format: 'float32x4' }] },
+      ],
+    },
+    fragment: {
+      module,
+      entryPoint: 'baseColor',
+      targets: [{ format: 'rgba16float', blend: { color: blend, alpha: blend } }],
+    },
+    primitive: { topology: 'triangle-list' },
+    depthStencil: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'less-equal' },
+  })
+}
+
+/** These iris renderers are rigidly attached to a single bone. Use the same
+ * pose as the skin pass to transform their signed tangent frames. */
+export async function bindIris(
+  device: GPUDevice,
+  pipeline: GPURenderPipeline,
+  mesh: MakerMesh,
+  iris: MakerIris,
+  texture: (bytes: Uint8Array, linear: boolean) => Promise<GPUTextureView>,
+  marks: ReadonlyMap<string, GPUTextureView>,
+  own: <T extends { destroy(): void }>(resource: T) => T,
+) {
+  const surface = mesh.surfaces[0]
+  if (
+    !surface?.albedo ||
+    surface.mask ||
+    surface.palette ||
+    mesh.surfaces.length !== 1 ||
+    mesh.bones.length !== 1 ||
+    mesh.bones[0] === -1
+  )
+    throw new Error('Unsupported Maker iris assembly')
+  const count = mesh.positions.length / 3
+  checkVector(iris.tangents, count * 4, 'iris tangents')
+  for (let i = 0; i < iris.tangents.length; i += 4) {
+    const t = iris.tangents
+    if (Math.abs(t[i + 3]!) !== 1 || !Math.hypot(t[i]!, t[i + 1]!, t[i + 2]!))
+      throw new Error('Invalid iris tangent frame')
+  }
+  const angle = -2 * Math.PI * iris.rotation
+  const data = new Float32Array(80)
+  data.set(mesh.inverseBind, 32)
+  data.set(
+    [
+      Math.cos(angle),
+      Math.sin(angle),
+      0,
+      0,
+      ...surface.scaleOffset,
+      ...iris.expressionST,
+      ...iris.upper.scaleOffset,
+      ...iris.lower.scaleOffset,
+      ...iris.upper.color,
+      ...iris.lower.color,
+    ],
+    52,
+  )
+  checkVector(data, 80, 'iris parameters')
+  const uniform = own(
+    device.createBuffer({
+      size: data.byteLength,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    }),
+  )
+  const tangents = own(
+    device.createBuffer({
+      size: iris.tangents.byteLength,
+      usage: GPUBufferUsage.VERTEX,
+      mappedAtCreation: true,
+    }),
+  )
+  new Float32Array(tangents.getMappedRange()).set(iris.tangents)
+  tangents.unmap()
+  const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
+  const base = await texture(surface.albedo, false)
+  const upper = await texture(iris.upper.map, true)
+  const lower = await texture(iris.lower.map, true)
+  const groups = new Map<string | undefined, GPUBindGroup>()
+  function bind(mark: GPUTextureView) {
+    return device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: uniform } },
+        { binding: 1, resource: sampler },
+        { binding: 2, resource: base },
+        { binding: 3, resource: upper },
+        { binding: 4, resource: lower },
+        { binding: 5, resource: mark },
+      ],
+    })
+  }
+  groups.set(undefined, bind(base))
+  for (const [name, view] of marks) groups.set(name, bind(view))
+  return (
+    pass: GPURenderPassEncoder,
+    clip: Float32Array,
+    world: Float32Array,
+    position: Point | undefined,
+    name: string | undefined,
+  ) => {
+    const group = groups.get(name)
+    if (!group) throw new Error('Unbound Maker iris expression')
+    if (name !== undefined && !position)
+      throw new Error('Missing Maker camera position for iris expression')
+    data.set(clip)
+    data.set(world, 16)
+    if (position) data.set(position, 48)
+    data[51] = Number(name !== undefined)
+    device.queue.writeBuffer(uniform, 0, data)
+    pass.setPipeline(pipeline)
+    pass.setBindGroup(0, group)
+    pass.setVertexBuffer(2, tangents)
+  }
+}

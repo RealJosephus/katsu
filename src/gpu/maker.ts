@@ -1,3 +1,5 @@
+import { bindIris, createIrisPipeline, type MakerIris } from './makerIris'
+import type { Point } from '../scene/camera'
 import type { EyeTexture } from '../assets/makerEyes'
 import { eyeTransform, type EyeSelection } from '../scene/makerEyes'
 import { uploadEyeTexture } from './texture'
@@ -23,6 +25,7 @@ export interface MakerSurface {
 
 export interface MakerMesh extends SkinSource {
   readonly name: string
+  readonly iris?: MakerIris
   readonly highlight?: boolean
   readonly bones: readonly number[]
   readonly uv: Float32Array
@@ -43,7 +46,7 @@ interface Part {
 
 interface Command {
   part: Part
-  group: GPUBindGroup
+  group: GPUBindGroup | Awaited<ReturnType<typeof bindIris>>
   indices: GPUBuffer
   count: number
   queue: number
@@ -61,7 +64,7 @@ export async function createMakerRenderer(
   signal?.throwIfAborted()
   if (!meshes.length) throw new Error('Empty Maker model')
   const module = device.createShaderModule({ code: source, label: 'Maker base color' })
-  const [skin, pipeline, overlay, display] = await Promise.all([
+  const [skin, pipeline, overlay, display, irisPipeline] = await Promise.all([
     createSkinPipeline(device),
     device.createRenderPipelineAsync({
       label: 'Maker base color',
@@ -125,6 +128,7 @@ export async function createMakerRenderer(
         targets: [{ format }],
       },
     }),
+    meshes.some((m) => m.iris) ? createIrisPipeline(device) : undefined,
   ])
   const resources = new Set<{ destroy(): void }>()
   function own<T extends { destroy(): void }>(item: T) {
@@ -220,6 +224,7 @@ export async function createMakerRenderer(
       magFilter: 'linear',
       minFilter: 'linear',
     })
+    const marks = new Map<string, GPUTextureView>()
     const specials = new Map<string, GPUBindGroup>()
     const motion =
       eyeTextures &&
@@ -232,6 +237,7 @@ export async function createMakerRenderer(
       queue.writeBuffer(motion, 0, params)
       for (const [name, image] of eyeTextures) {
         const loaded = own(uploadEyeTexture(device, image))
+        if (!image.repeat) marks.set(name, loaded.view)
         specials.set(
           name,
           device.createBindGroup({
@@ -278,6 +284,17 @@ export async function createMakerRenderer(
         if (!indices.length || indices.length % 3 || indices.some((index) => index >= count))
           throw new Error('Invalid Maker triangles')
         if (!Number.isFinite(queue) || (palette && albedo)) throw new Error('Invalid Maker surface')
+        if (mesh.iris && irisPipeline) {
+          const group = await bindIris(device, irisPipeline, mesh, mesh.iris, texture, marks, own)
+          commands.push({
+            part,
+            group,
+            indices: buffer(indices, GPUBufferUsage.INDEX),
+            count: indices.length,
+            queue,
+          })
+          continue
+        }
         const params = new Float32Array([
           ...tint,
           ...(palette?.second ?? tint),
@@ -319,7 +336,7 @@ export async function createMakerRenderer(
       selection?: HighlightSelection,
       face?: ReadonlyMap<number, FaceDelta>,
       hidden?: ReadonlySet<number>,
-      eyes?: { selection: EyeSelection; seconds: number },
+      eyes?: { selection: EyeSelection; seconds: number; position?: Point },
     ) {
       signal?.throwIfAborted()
       if (disposed) throw new Error('Inactive Maker renderer')
@@ -405,13 +422,22 @@ export async function createMakerRenderer(
           depthStoreOp: 'discard',
         },
       })
-      pass.setPipeline(pipeline)
-      pass.setBindGroup(0, view)
+      let baseActive = false
       for (const { part, group, indices, count } of commands) {
         if (isHidden(part.slot)) continue
         pass.setVertexBuffer(0, streams.get(part)!)
         pass.setVertexBuffer(1, part.uv)
-        pass.setBindGroup(1, special && eye?.specialSlot === part.slot ? special : group)
+        if (typeof group === 'function') {
+          group(pass, clip, part.joints, eyes?.position, eye?.pattern.overlay?.name)
+          baseActive = false
+        } else {
+          if (!baseActive) {
+            pass.setPipeline(pipeline)
+            pass.setBindGroup(0, view)
+            baseActive = true
+          }
+          pass.setBindGroup(1, special && eye?.specialSlot === part.slot ? special : group)
+        }
         pass.setIndexBuffer(indices, 'uint32')
         pass.drawIndexed(count)
       }
