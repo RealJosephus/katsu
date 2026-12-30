@@ -2,7 +2,7 @@ import { sampleCard, samplePreview } from './kk'
 import { sampleStudio } from './studio'
 
 /** One saved actor with independent FK and IK switches, scrambled targets and no Timeline. */
-export function sampleControls() {
+export function sampleControls(savedSex = 1) {
   const body = sampleStudio()
   const start = samplePreview().length
   const tree = start + 8 + 4
@@ -11,7 +11,7 @@ export function sampleControls() {
   header.writeInt32LE(42, 8)
   for (const i of [36, 40, 44]) header.writeFloatLE(1, i)
   header[52] = 1
-  header.writeInt32LE(1, 53)
+  header.writeInt32LE(savedSex, 53)
   const card = sampleCard().subarray(start)
   function table(ids: number[], key: number) {
     const b = Buffer.alloc(4 + ids.length * 44)

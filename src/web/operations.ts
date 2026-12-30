@@ -1,6 +1,10 @@
 import { inspectFile, inspectMember, prepareCopy } from '../document/files'
 import { readSceneAnimation } from '../document/scene'
-import { readActorControls, type ControlIndex } from '../formats/studio/controls'
+import {
+  readActorControls,
+  readActorRigControls,
+  type ControlIndex,
+} from '../formats/studio/controls'
 import { readStudioSkeleton } from '../formats/studio/skeleton'
 import { readStudioTable } from '../formats/studio/table'
 import type { Asset, Edit } from '../document/workspace'
@@ -40,6 +44,7 @@ export type Request =
   | ({ kind: 'modelGeometry' } & FileInput)
   | ({ kind: 'sceneAnimation' } & FileInput)
   | ({ kind: 'actorControls'; index: ControlIndex } & FileInput)
+  | ({ kind: 'actorRigControls'; index: ControlIndex } & FileInput)
   | ({ kind: 'links'; pathId: bigint; offset: number; length: number } & BundleInput)
   | ({ kind: 'logical'; range: Span } & BundleInput)
   | {
@@ -61,8 +66,11 @@ export async function execute(request: Request) {
   }
   const { source } = request
   switch (request.kind) {
+    case 'actorRigControls':
     case 'actorControls': {
       const input = await inspectionReader(source, request.inspection)
+      if (request.kind === 'actorRigControls')
+        return { kind: request.kind, controls: await readActorRigControls(input, request.index) }
       return { kind: request.kind, controls: await readActorControls(input, request.index) }
     }
     case 'sceneAnimation': {

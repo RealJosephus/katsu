@@ -195,7 +195,7 @@ async function objects(r: SceneReader, version: string) {
     objects.push(node)
     switch (kind) {
       case 0: {
-        r.skip(4)
+        const savedSex = await r.int()
         const { data, edition, blocks } = await readCardEnvelope(r.source, r.offset, r.signal)
         if (edition === 'KKS') r.fail('Unexpected character edition')
         const fields = await expressionFields(
@@ -220,7 +220,8 @@ async function objects(r: SceneReader, version: string) {
         const controls = span(r.source, controlStart, r.offset - controlStart)
         for (let n = await r.count(8); n > 0; n--) await children(depth, key, await r.int())
         const settings = await pose(r, key, fields)
-        controlIndex.set(key, { key, controls, settings })
+        const parameter = blocks.find((b) => b.name === 'Parameter')!
+        controlIndex.set(key, { key, controls, settings, savedSex, parameter })
         break
       }
       case 1:

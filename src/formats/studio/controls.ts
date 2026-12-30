@@ -1,8 +1,11 @@
 import { assertOrigin, type ByteSource, type Span } from '../../io/source'
+import { PackedReader } from '../kk/pack'
 import type { StudioVector } from './index'
 
 export interface ControlIndex {
   readonly key: number
+  readonly savedSex: number
+  readonly parameter: Span & { readonly formatVersion: string }
   readonly controls: Span
   readonly settings: Span
 }
@@ -102,3 +105,37 @@ export async function readActorControls(
 }
 
 export type ActorControls = Awaited<ReturnType<typeof readActorControls>>
+
+/** Studio filters FK levels using the loaded card, even if the scene header differs. */
+export async function readActorRigControls(
+  source: ByteSource,
+  index: ControlIndex,
+  signal?: AbortSignal,
+) {
+  const { parameter, savedSex } = index
+  assertOrigin(source, parameter)
+  if (
+    parameter.formatVersion !== '0.0.5' ||
+    parameter.length > 4 * 1024 * 1024 ||
+    parameter.offset + parameter.length > index.controls.offset
+  )
+    throw new Error('Unsupported Studio actor parameter block')
+  const reader = new PackedReader(
+    await source.read(parameter.offset, parameter.length, signal),
+    parameter.offset,
+  )
+  let version: string | undefined
+  let sex: number | undefined
+  reader.map((key) => {
+    if (key === 'version') version = reader.string()
+    else if (key === 'sex') sex = reader.natural()
+    else reader.skip()
+  })
+  reader.finish()
+  if (version !== parameter.formatVersion || (sex !== 0 && sex !== 1))
+    throw new Error('Invalid Studio actor parameters')
+  const controls = await readActorControls(source, index, signal)
+  return { ...controls, sex, savedSex }
+}
+
+export type ActorRigControls = Awaited<ReturnType<typeof readActorRigControls>>

@@ -19,6 +19,8 @@ export interface StudioMount {
   readonly address?: Pick<StudioTarget, 'objectKey' | 'kind' | 'path' | 'slot' | 'generation'>
   /** Only axes known to drive this local transform. Detached guides use their own mount. */
   readonly localGuide?: readonly Channel[]
+  /** Stored guide fields that do not drive a Transform axis. */
+  readonly guideOnly?: Partial<Pick<StudioMount, Channel>>
   readonly activeFK?: boolean
 }
 
@@ -142,6 +144,7 @@ export function mountStudioMotion(
   })
   const resolve = (target: StudioTarget) => byAddress.get(address(target))
   const tracks: MotionTrack[] = []
+  const guideOnly: { id: string; target: string; mount: string; axis: Channel }[] = []
   const unbound: { id: string; reason: string }[] = bound.issues.map(({ track, reason }) => ({
     id: track.id,
     reason,
@@ -162,6 +165,13 @@ export function mountStudioMotion(
     const guide =
       target.owner === 'Timeline' || (target.channel === 'boneRot' && mount.activeFK === true)
     if (guide && !mount.localGuide?.includes(axis)) {
+      const saved = mount.guideOnly?.[axis]
+      if (target.owner === 'Timeline' && saved) {
+        base.set(track.target, saved)
+        tracks.push(track)
+        guideOnly.push({ id: track.id, target: track.target, mount: mount.id, axis })
+        continue
+      }
       unbound.push({ id: track.id, reason: 'Missing local guide for ' + axis })
       continue
     }
@@ -172,5 +182,13 @@ export function mountStudioMotion(
     })
   }
   const { links, issues } = studioConstraints(bound, (t) => resolve(t)?.id)
-  return { tracks, base, world: { nodes, links }, channels, unbound, constraintIssues: issues }
+  return {
+    tracks,
+    base,
+    world: { nodes, links },
+    channels,
+    unbound,
+    guideOnly,
+    constraintIssues: issues,
+  }
 }

@@ -19,7 +19,9 @@ test('reads actor controls on demand across the worker boundary without a Timeli
       const { animation } = await run({ kind: 'sceneAnimation', ...input }, signal)
       const index = animation.controlIndex.get(42)!
       const { controls } = await run({ kind: 'actorControls', ...input, index }, signal)
+      const { controls: rig } = await run({ kind: 'actorRigControls', ...input, index }, signal)
       return {
+        profile: [rig.key, rig.savedSex, rig.sex, rig.bones.size],
         tracks: animation.tracks.length,
         keys: [controls.bones.get(3)!.key, controls.targets.get(3)!.key, controls.gaze.key],
         hand: controls.targets.get(3)!.position,
@@ -27,9 +29,10 @@ test('reads actor controls on demand across the worker boundary without a Timeli
         fk: controls.fk.active,
       }
     },
-    [...sampleControls()],
+    [...sampleControls(0)],
   )
   expect(state).toEqual({
+    profile: [42, 0, 1, 2],
     tracks: 0,
     keys: [103, 203, 555],
     hand: [3, -0.25, 2],
