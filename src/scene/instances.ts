@@ -4,6 +4,10 @@ import type { SkinFrame } from '../gpu/skinInput'
 import { packPlacement } from '../gpu/placement'
 import type { GeometryScene } from './geometry'
 import { createPose, type PoseFrame } from './pose'
+import { bindAnimation, type SceneAnimation } from './animation'
+
+type LocalPose = Omit<PoseFrame, 'revision'>
+type Animator = ReturnType<typeof bindAnimation>
 
 /** Document identity survives a source replacement. The binding object does not. */
 export interface Instance {
@@ -57,25 +61,32 @@ function bind(id: string, origin: Origin, scene: GeometryScene, firstId: number)
     placement = matrix?.slice()
     version++
   }
-  const cache = new Map<number, { version: number; local: PoseFrame; frame: SkinFrame }>()
-  function frame(index: number, local: PoseFrame): SkinFrame {
+  const cache = new Map<
+    number,
+    { transform: Float32Array | undefined; local: LocalPose; frame: SkinFrame }
+  >()
+  function frame(index: number, local: LocalPose, transform: Float32Array | undefined): SkinFrame {
     const last = cache.get(index)
-    if (last && last.version === version && last.local === local) return last.frame
+    if (last && last.transform === transform && last.local === local) return last.frame
     const frame = {
       ...local,
       revision: (last?.frame.revision ?? 0) + 1,
-      ...(placement && { placement }),
+      ...(transform && { placement: transform }),
     }
-    cache.set(index, { version, local, frame })
+    cache.set(index, { transform, local, frame })
     return frame
   }
   return {
     instance,
     nextId,
     pose,
+    scene,
     parts,
     place,
     frame,
+    get placement() {
+      return placement
+    },
     get version() {
       return version
     },
@@ -90,6 +101,8 @@ function bind(id: string, origin: Origin, scene: GeometryScene, firstId: number)
 export function createInstances() {
   type Binding = ReturnType<typeof bind>
   const active = new Map<string, Binding>()
+  let animation:
+    (Pick<SceneAnimation, 'current' | 'motion'> & { bindings: Map<Instance, Animator> }) | undefined
   let nextId = 1
 
   function current(instance: Instance) {
@@ -100,9 +113,25 @@ export function createInstances() {
 
   function attach(id: string, origin: Origin, scene: GeometryScene) {
     const entry = bind(id, origin, scene, nextId)
+    const previous = active.get(id)
+    if (previous) animation?.bindings.delete(previous.instance)
     nextId = entry.nextId
     active.set(id, entry)
     return entry.instance
+  }
+
+  function setAnimation(input?: SceneAnimation) {
+    if (!input) {
+      animation = undefined
+      return
+    }
+    const bindings = new Map<Instance, Animator>()
+    for (const { instance, routes } of input.bindings) {
+      const { scene, pose } = current(instance)
+      if (bindings.has(instance)) throw new Error('Duplicate animation binding')
+      bindings.set(instance, bindAnimation(scene, pose, routes))
+    }
+    animation = { current: input.current, motion: input.motion, bindings }
   }
 
   function layout(visible: readonly VisiblePart[]) {
@@ -131,17 +160,31 @@ export function createInstances() {
     })
 
     function sample() {
-      const poses = new Map<Binding, readonly PoseFrame[]>()
+      const source = animation
+      const motion = source?.motion.sample(source.current())
+      const poses = new Map<Binding, ReturnType<Animator>>()
       const revisions: { entry: Binding; pose: number; placement: number }[] = []
       for (const entry of bindings) {
         current(entry.instance)
-        poses.set(entry, entry.pose.frames())
+        const animate = source?.bindings.get(entry.instance)
+        poses.set(
+          entry,
+          animate && motion
+            ? animate(motion, entry.placement)
+            : { locals: entry.pose.frames(), placement: entry.placement },
+        )
         revisions.push({ entry, pose: entry.pose.revision, placement: entry.version })
       }
-      const frames = rows.map(({ entry, part }) => entry.frame(part, poses.get(entry)![part]!))
+      const frames = rows.map(({ entry, part }) => {
+        const { locals, placement } = poses.get(entry)!
+        return entry.frame(part, locals[part]!, placement)
+      })
       return {
         frames,
+        motion,
         resolve(objectId: number) {
+          if (source !== animation || source?.current() !== motion?.frame)
+            throw new Error('Stale animation sample')
           // A moved occluder can also invalidate an otherwise unchanged hit.
           for (const { entry, pose, placement } of revisions) {
             if (current(entry.instance).version !== placement || entry.pose.revision !== pose)
@@ -158,6 +201,7 @@ export function createInstances() {
     return { sources: Object.freeze(sources), surfaceIds: Object.freeze(surfaceIds), sample }
   }
   return {
+    setAnimation,
     add(id: string, origin: Origin, scene: GeometryScene) {
       if (active.has(id)) throw new Error('Duplicate geometry instance')
       return attach(id, origin, scene)
@@ -168,6 +212,7 @@ export function createInstances() {
     },
     remove(instance: Instance) {
       current(instance)
+      animation?.bindings.delete(instance)
       active.delete(instance.id)
     },
     pose(instance: Instance) {

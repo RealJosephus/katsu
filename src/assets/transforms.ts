@@ -63,7 +63,7 @@ export function jointPalette(
   nodes: ReadonlyMap<bigint, TransformNode>,
   bones: readonly (bigint | null)[],
   matrices: Map<bigint, Float64Array>,
-  rotation?: (node: TransformNode) => Quaternion,
+  transform?: (node: TransformNode) => TransformNode,
 ) {
   function get(id: bigint) {
     const world = matrices.get(id)
@@ -72,7 +72,7 @@ export function jointPalette(
   }
   for (const node of nodes.values()) {
     if (matrices.has(node.id)) continue
-    const local = rotation ? { ...node, rotation: rotation(node) } : node
+    const local = transform ? transform(node) : node
     matrices.set(node.id, matrix(local, node.parent === null ? undefined : get(node.parent)))
   }
   const world = new Float32Array(bones.length * 16)

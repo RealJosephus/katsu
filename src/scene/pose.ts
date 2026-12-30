@@ -1,4 +1,9 @@
-import { jointPalette, multiplyRotation, type TransformNode } from '../assets/transforms'
+import {
+  jointPalette,
+  multiplyRotation,
+  type TransformNode,
+  type Quaternion,
+} from '../assets/transforms'
 import { shapeEvaluator } from './shapes'
 import type { GeometryScene } from './geometry'
 import type { Point } from './camera'
@@ -27,6 +32,18 @@ export interface PoseFrame {
   readonly world: Float32Array
   readonly delta?: Float32Array
   readonly normalDelta?: Float32Array
+}
+
+export interface JointPose {
+  position?: Point
+  scale?: Point
+  rotation?: Quaternion
+  rotationOffset?: Quaternion
+}
+
+export interface PoseLayer {
+  readonly joints: ReadonlyMap<bigint, JointPose>
+  readonly weights: ReadonlyMap<bigint, ReadonlyMap<number, number>>
 }
 
 /** Session-local pose, independent of GPU lifetime. The source remains immutable. */
@@ -86,20 +103,29 @@ export function createPose({ parts }: GeometryScene) {
         weight(part, i, row.rig.blendShapeWeights[i] ?? 0)
     }
   }
+  function local(node: TransformNode, layer?: PoseLayer) {
+    const override = layer?.joints.get(node.id)
+    const angles = rotations.get(node.id)
+    if (!override && !angles) return node
+    let rotation = override?.rotation ?? (angles ? relative(node.rotation, angles) : node.rotation)
+    if (override?.rotationOffset) rotation = multiplyRotation(rotation, override.rotationOffset)
+    return {
+      ...node,
+      rotation,
+      position: override?.position ?? node.position,
+      scale: override?.scale ?? node.scale,
+    }
+  }
   function frames(): readonly PoseFrame[] {
     const matrices = new Map<bigint, Float64Array>()
     const changed = [...rotations.keys()]
-    function rotation(node: TransformNode) {
-      const angles = rotations.get(node.id)
-      return angles ? relative(node.rotation, angles) : node.rotation
-    }
     return rows.map((row) => {
       if (!row.jointsDirty && !row.shapesDirty) return row.frame
       let world = row.frame.world
       if (row.jointsDirty) {
         const { nodes, bones } = row.rig
         world = changed.some((id) => nodes.has(id))
-          ? jointPalette(nodes, bones, matrices, rotation)
+          ? jointPalette(nodes, bones, matrices, local)
           : row.rig.world
       }
       const offsets = row.shapesDirty ? row.evaluate(row.weights) : row.frame
@@ -108,8 +134,28 @@ export function createPose({ parts }: GeometryScene) {
       return row.frame
     })
   }
+  // Sample onto the authored pose. The next frame can drop any subset of animated channels.
+  function layered(layer: PoseLayer): readonly Omit<PoseFrame, 'revision'>[] {
+    const base = frames()
+    const matrices = new Map<bigint, Float64Array>()
+    const changed = [...layer.joints.keys()]
+    return rows.map(({ rig, weights, evaluate }, index) => {
+      const joints = changed.some((id) => rig.nodes.has(id))
+      const values = layer.weights.get(rig.rendererId)
+      const frame = base[index]!
+      if (!joints && !values) return frame
+      const world = joints
+        ? jointPalette(rig.nodes, rig.bones, matrices, (node) => local(node, layer))
+        : frame.world
+      if (!values) return { ...frame, world }
+      const sample = weights.slice()
+      for (const [channel, value] of values) sample[channel] = value
+      return { world, ...evaluate(sample) }
+    })
+  }
   return {
     frames,
+    layered,
     rotate,
     weight,
     getRotation,

@@ -19,7 +19,7 @@ test('resolves shared ancestors once per pose and gathers the palette in each pa
   const visited: bigint[] = []
   function apply(node: TransformNode) {
     visited.push(node.id)
-    return node.rotation
+    return node
   }
   const first = jointPalette(nodes, [0n, 2n], cache, apply)
   const second = jointPalette(nodes, [2n, null, 2n, 0n], cache, apply)
