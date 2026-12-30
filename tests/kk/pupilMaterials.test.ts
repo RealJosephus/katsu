@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { makerPupils } from '../../src/scene/makerPupils'
+import { advancePupilShake, initialShake, makerPupils } from '../../src/scene/makerPupils'
 
 const standard = {
   'face.hlUpY': 0.25,
@@ -57,6 +57,44 @@ it('saturates extended parameters at both interpolation stages', () => {
 it('rejects invalid controller inputs', () => {
   expect(() => makerPupils({ ...standard, 'face.hlUpY': NaN }, rates)).toThrow()
   expect(() => makerPupils(standard, { ...rates, right: Infinity })).toThrow()
+  expect(() =>
+    makerPupils(standard, rates, [
+      [1, Infinity],
+      [1, 1],
+    ]),
+  ).toThrow(/scale/)
+  expect(() => advancePupilShake(initialShake, true, -0.1)).toThrow(/interval/)
+})
+
+it('draws both highlights from the previous scale and updates the timer once per affected layer', () => {
+  const sequence = [0.125, 0.75, 0.875, 0.5]
+  const draw = () => sequence.shift()!
+  const at = advancePupilShake(initialShake, true, 0.1, draw)
+  expect(at.timer).toBe(Math.fround(0.3))
+  const passed = advancePupilShake(at, true, 0.125, draw)
+  expect(sequence).toHaveLength(4)
+  expect(passed.scale).toBe(initialShake.scale)
+  const next = advancePupilShake(passed, true, 0.0625, draw)
+  expect(sequence).toHaveLength(0)
+  expect(next).toEqual({ timer: 0.1875, scale: [1.875, 1.25] })
+  const off = advancePupilShake(next, false, 0.25)
+  expect(off).toEqual({ timer: 0.4375, scale: next.scale })
+  expect(advancePupilShake(off, false, 0.0625)).toEqual({ timer: 0.0625, scale: next.scale })
+})
+
+it('scales and recenters each pair of highlights independently without changing the base iris', () => {
+  const values = { ...standard, 'face.pupilWidth': 0.65, 'face.pupilHeight': 0.65 }
+  const idle = makerPupils(values, rates)
+  const eyes = makerPupils(values, rates, [
+    [2, 1.5],
+    [1, 1],
+  ])
+  expect(eyes.map((x) => x.base)).toEqual(idle.map((x) => x.base))
+  expect(eyes[0].upper[0]).toBeCloseTo(2, 6)
+  expect(eyes[0].upper[1]).toBeCloseTo(1.75, 6)
+  expect(eyes[0].lower[3]).toBeCloseTo(-0.375 - 0.075 - 0.05, 6)
+  expect(eyes[1].lower[2]).toBeCloseTo(-0.25 - 0.12, 6)
+  expect(eyes[1].upper[3]).toBeCloseTo(-0.25 - 0.075 + 0.05, 6)
 })
 
 it('rounds the interpolated scale before centering each texture', () => {
