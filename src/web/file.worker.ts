@@ -10,6 +10,13 @@ const worker = self as unknown as {
 worker.onmessage = async ({ data }) => {
   try {
     const response = await execute(data)
+    if (response.kind === 'makerEyes') {
+      worker.postMessage(
+        response,
+        Array.from(response.textures.values(), (image) => image.pixels.buffer),
+      )
+      return
+    }
     if (response.kind === 'makerFace') {
       worker.postMessage(response, faceTransfers(response.face))
       return

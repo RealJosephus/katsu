@@ -1,5 +1,7 @@
 import { matchesMakerAssembly } from '../document/makerAssembly'
 import { readMakerCurves } from '../assets/makerCurves'
+import type { EyePattern } from '../formats/kk/eyePatterns'
+import { readMakerEyes } from '../assets/makerEyes'
 import { readMakerPatterns } from '../assets/makerPatterns'
 import { readMakerFace } from '../assets/makerFace'
 import { readKKProfile, type PluginHost } from '../assets/kkProfile'
@@ -38,7 +40,7 @@ import { createRigReader } from '../assets/rig'
 import { readObjectLinks } from '../assets/objectLinks'
 import { readAnimatorState } from '../assets/animator'
 import { readTransformClip } from '../assets/animationClip'
-import { decodeUnityBlock } from '../assets/decoder'
+import { decodeTexture, decodeUnityBlock } from '../assets/decoder'
 import { readRiggedScene } from '../scene/unity'
 import { readVrmScene } from '../scene/vrm'
 import { readPmxScene } from '../scene/pmx'
@@ -57,6 +59,7 @@ export type Request =
   | { kind: 'digest'; file: Blob }
   | { kind: 'makerAssembly'; source: Snapshot; candidate: Snapshot; liveFace?: boolean }
   | { kind: 'makerCurves'; source: Snapshot; base: Snapshot; head: Snapshot }
+  | { kind: 'makerEyes'; source: Snapshot; eyes: readonly EyePattern[]; compressed: boolean }
   | { kind: 'makerFace'; source: Snapshot }
   | { kind: 'makerPatterns'; source: Snapshot; characters: Snapshot }
   | { kind: 'makerSkin'; source: Snapshot; resource: Snapshot }
@@ -122,6 +125,15 @@ export async function execute(request: Request) {
         decodeUnityBlock,
       )
       return { kind: request.kind, catalog }
+    }
+    case 'makerEyes': {
+      const textures = await readMakerEyes(
+        blobSource(source.blob, source.token, source.version),
+        request.eyes,
+        decodeUnityBlock,
+        request.compressed ? undefined : decodeTexture,
+      )
+      return { kind: request.kind, textures }
     }
     case 'makerFace': {
       const face = await readMakerFace(

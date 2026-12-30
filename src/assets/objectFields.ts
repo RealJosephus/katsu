@@ -39,6 +39,12 @@ export async function readObjectFields(
   }
   return {
     links,
+    bytes(field: string) {
+      const { bytes } = get(field, 'TypelessData')
+      const length = bytes.getInt32(0, little)
+      if (length < 0 || length !== bytes.byteLength - 4) fail(field, 'Invalid binary data')
+      return new Uint8Array(bytes.buffer, bytes.byteOffset + 4, length).slice()
+    },
     binaryString(field: string) {
       const { bytes } = get(field, 'string')
       const length = bytes.getInt32(0, little)

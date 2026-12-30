@@ -23,7 +23,7 @@ export function treeBuilder() {
     const node = Buffer.alloc(24)
     node.writeInt16LE(1)
     node[2] = level
-    node[3] = Number(type === 'Array')
+    node[3] = Number(type === 'Array' || type === 'TypelessData')
     node.writeUInt32LE(symbol(type), 4)
     node.writeUInt32LE(symbol(name), 8)
     node.writeInt32LE(size, 12)

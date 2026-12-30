@@ -1,3 +1,4 @@
+import type { MakerPatternCatalog } from '../../assets/makerPatterns'
 import type { PackageInput } from '../../assets/catalog'
 import type { Asset } from '../../document/workspace'
 import { snapshot } from '../../io/patch'
@@ -46,6 +47,21 @@ export async function loadMakerPatterns(menus: File, characters: File, signal: A
   )
   signal.throwIfAborted()
   return catalog
+}
+
+export async function loadMakerEyes(
+  archive: File,
+  catalog: MakerPatternCatalog,
+  compressed: boolean,
+  signal: AbortSignal,
+) {
+  if (archive.name !== 'mt_eye_00.unity3d') throw new Error('Select the base Maker eye archive')
+  const { textures } = await run(
+    { kind: 'makerEyes', source: snapshot(archive), eyes: catalog.eyes, compressed },
+    signal,
+  )
+  signal.throwIfAborted()
+  return textures
 }
 
 export async function loadMakerFace(head: File, signal: AbortSignal) {
