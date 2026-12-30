@@ -10,6 +10,7 @@ import { readZipDirectory } from '../assets/zip'
 import { copyZipEntry, readZipEntry, storedZipRange } from '../assets/zipContent'
 import { cachedUnityFile, unityFile, type UnityDirectory } from '../assets/unity'
 import { readSerializedFile } from '../assets/serialized'
+import { createRigReader } from '../assets/rig'
 import { readObjectLinks } from '../assets/objectLinks'
 import { decodeUnityBlock } from '../assets/decoder'
 import { readRiggedScene } from '../scene/unity'
@@ -29,6 +30,7 @@ export type Request =
   | { kind: 'digest'; file: Blob }
   | { kind: 'open'; source: Snapshot; name: string }
   | ({ kind: 'objects' } & BundleInput)
+  | ({ kind: 'hierarchy' } & BundleInput)
   | ({ kind: 'geometry' } & BundleInput)
   | ({ kind: 'avatarGeometry' } & FileInput)
   | ({ kind: 'modelGeometry' } & FileInput)
@@ -75,13 +77,19 @@ export async function execute(request: Request) {
     }
     case 'links':
     case 'objects':
+    case 'hierarchy':
     case 'geometry':
     case 'logical': {
       const input = await inspectionReader(source, request.inspection)
-      if (request.kind === 'geometry') {
+      if (request.kind === 'geometry' || request.kind === 'hierarchy') {
         const file = cachedUnityFile(input, request.directory, request.ordinal, decodeUnityBlock)
         try {
-          const scene = await readRiggedScene(file, await readSerializedFile(file))
+          const data = await readSerializedFile(file)
+          if (request.kind === 'hierarchy') {
+            const hierarchy = await createRigReader(file, data).hierarchy()
+            return { kind: request.kind, hierarchy }
+          }
+          const scene = await readRiggedScene(file, data)
           return { kind: request.kind, scene }
         } finally {
           file.clearCache()

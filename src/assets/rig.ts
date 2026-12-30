@@ -9,6 +9,13 @@ export interface RigNode extends TransformNode {
   readonly children: readonly bigint[]
 }
 
+export interface UnityHierarchy {
+  readonly origin: Origin
+  readonly roots: readonly bigint[]
+  /** Preorder with the original child order, including nodes with no skin weights. */
+  readonly nodes: ReadonlyMap<bigint, RigNode>
+}
+
 export interface UnityRig {
   readonly origin: Origin
   readonly rendererId: bigint
@@ -211,7 +218,46 @@ export function createRigReader(source: ByteSource, file: SerializedFile) {
       matrices,
     )
   }
-  return { read }
+
+  /** Read every Transform in a prefab file, including control objects outside renderer chains. */
+  async function hierarchy(signal?: AbortSignal): Promise<UnityHierarchy> {
+    signal?.throwIfAborted()
+    check()
+    const roots: bigint[] = []
+    let count = 0
+    for (const { classId, pathId } of file.objects.values()) {
+      if (classId !== 4) continue
+      if (signal && ++count % 256 === 0) await new Promise<void>((resume) => setTimeout(resume, 0))
+      signal?.throwIfAborted()
+      const node = await transform(pathId, signal)
+      if (node.parent === null) roots.push(pathId)
+    }
+    const nodes = new Map<bigint, RigNode>()
+    const stack = roots.toReversed()
+    while (stack.length) {
+      const id = stack.pop()!
+      const node = transforms.get(id)!
+      if (nodes.has(id)) throw new Error('Repeated Transform in hierarchy ' + id)
+      nodes.set(id, node)
+      for (let i = node.children.length - 1; i >= 0; i--) {
+        const child = node.children[i]!
+        if (transforms.get(child)?.parent !== id)
+          throw new Error('Mismatched parent at Transform ' + child)
+        stack.push(child)
+      }
+    }
+    if (nodes.size !== transforms.size) {
+      for (const { id, parent } of transforms.values()) {
+        if (parent !== null && !children.get(parent)?.has(id))
+          throw new Error('Parent does not list Transform ' + id + ' as a child')
+      }
+      throw new Error('Transform parent cycle in hierarchy')
+    }
+    check()
+    signal?.throwIfAborted()
+    return { origin, roots: Object.freeze(roots), nodes }
+  }
+  return { read, hierarchy }
 }
 
 export async function readRig(

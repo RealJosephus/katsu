@@ -1,6 +1,45 @@
 import { expect, test } from '@playwright/test'
-import { linkedBundle } from '../tests/assets/linkedBundle'
+import { linkedBundle, serializedBundle } from '../tests/assets/linkedBundle'
+import { child, parent, rigFixture } from '../tests/assets/rigFixture'
 import { openRuntime } from './browser'
+
+test('loads a complete Transform tree in the worker without opening a renderer', async ({
+  page,
+}) => {
+  await openRuntime(page)
+  const result = await page.evaluate(
+    async (data) => {
+      const { run, snapshot } = window.runtime
+      const signal = new AbortController().signal
+      const file = new File([Uint8Array.from(data)], 'bones.bundle')
+      const { asset } = await run({ kind: 'open', source: snapshot(file), name: file.name }, signal)
+      const input = {
+        source: asset.source,
+        inspection: asset.inspection,
+        directory: asset.bundle!,
+        ordinal: 0,
+      }
+      const { hierarchy } = await run({ kind: 'hierarchy', ...input }, signal)
+      const root = hierarchy.nodes.get(hierarchy.roots[0]!)!
+      const joint = hierarchy.nodes.get(root.children[0]!)!
+      return {
+        count: hierarchy.nodes.size,
+        ids: [root.id, joint.id, joint.parent].map(String),
+        position: joint.position,
+        rotation: joint.rotation,
+        scale: root.scale,
+      }
+    },
+    [...serializedBundle(rigFixture().bytes)],
+  )
+  expect(result).toEqual({
+    count: 2,
+    ids: [parent, child, parent].map(String),
+    position: [1, 2, -1],
+    rotation: [0, 0, 1, 0],
+    scale: [2, 3, -4],
+  })
+})
 
 test('follows local references, identifies missing targets and rejects another resource owner', async ({
   page,

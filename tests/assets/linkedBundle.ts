@@ -100,6 +100,10 @@ export function linkedBundle() {
   metadata.copy(file, 20)
   main.copy(file, start)
   other.copy(file, start + secondOffset)
+  return serializedBundle(file)
+}
+
+export function serializedBundle(file: Uint8Array) {
   const resource = Buffer.from('abcLIMExyz')
   const payload = Buffer.concat([file, resource])
   const directory = Buffer.alloc(34)

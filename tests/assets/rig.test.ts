@@ -51,6 +51,65 @@ test.each([true, false])(
   },
 )
 
+test.each([true, false])(
+  'whole hierarchy includes unweighted controls, little endian = %s',
+  async (little) => {
+    const { bytes, skin } = rigFixture(little)
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length)
+    view.setBigInt64(skin + 36, parent, little)
+    view.setBigInt64(skin + 72, parent, little)
+    const { source, reader } = await open(bytes)
+    const mounted = await reader.read(renderer)
+    expect([...mounted.nodes.keys()]).toEqual([parent])
+    const hierarchy = await reader.hierarchy()
+    assertOrigin(source, hierarchy.origin)
+    expect(hierarchy.roots).toEqual([parent])
+    expect([...hierarchy.nodes.keys()]).toEqual([parent, child])
+    expect(hierarchy.nodes.get(parent)).toBe(mounted.nodes.get(parent))
+    expect(hierarchy.nodes.get(child)?.parent).toBe(parent)
+    expect(hierarchy.nodes.get(child)?.name).toBe(hierarchy.nodes.get(parent)?.name)
+    expect((await reader.read(second)).nodes.get(child)).toBe(hierarchy.nodes.get(child))
+  },
+)
+
+test('whole hierarchy rejects contradictory parents, missing reverse links and detached cycles', async () => {
+  const { root, joint } = rigFixture()
+  const cases: readonly [(bytes: Buffer) => void, RegExp][] = [
+    [(b) => b.writeBigInt64LE(0n, joint + 60), /Mismatched parent/],
+    [(b) => b.writeBigInt64LE(child, root + 72), /does not list/],
+    [
+      (b) => {
+        b.writeBigInt64LE(parent, root + 60)
+        b.writeBigInt64LE(parent, root + 72)
+        b.writeBigInt64LE(0n, joint + 60)
+      },
+      /parent cycle/,
+    ],
+  ]
+  for (const [mutate, reason] of cases) {
+    const { bytes } = rigFixture()
+    mutate(bytes)
+    await expect((await open(bytes)).reader.hierarchy()).rejects.toThrow(reason)
+  }
+})
+
+test('abort a hierarchy after its first node, then reopen and recheck the cached source', async () => {
+  const { source, file } = await open(rigFixture().bytes)
+  const controller = new AbortController()
+  let reads = 0
+  const stream = byteSource(source, async (range) => {
+    if (++reads === 3) controller.abort(new Error('Cancelled'))
+    return { origin: range, bytes: await source.read(range.offset, range.length) }
+  })
+  const current = { ...stream }
+  const reader = createRigReader(current, file)
+  await expect(reader.hierarchy(controller.signal)).rejects.toThrow('Cancelled')
+  expect(reads).toBe(3)
+  expect((await reader.hierarchy()).nodes.size).toBe(2)
+  current.version = 'new'
+  await expect(reader.hierarchy()).rejects.toThrow(/Source version/)
+})
+
 test('reuse the same Transform but keep per-renderer order, material, mesh and output buffers', async () => {
   const { reader } = await open(rigFixture().bytes)
   const a = await reader.read(renderer)
