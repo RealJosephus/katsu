@@ -1,4 +1,6 @@
 import type { RigNode, UnityHierarchy } from '../assets/rig'
+import type { AnimatorState } from '../assets/animator'
+import type { TransformClip } from '../assets/animationClip'
 import type { StudioItem } from '../formats/studio'
 import type { ItemControls } from '../formats/studio/controls'
 import type { studioItemBoneCatalog } from '../formats/studio/itemBones'
@@ -6,6 +8,7 @@ import type { StudioReference } from '../formats/studio/resolver'
 import type { StudioItemDefinition } from '../formats/studio/items'
 import type { StudioPackageItem } from '../formats/studio/itemPackages'
 import { assertOrigin } from '../io/source'
+import { animatorSampler, binary32 } from './animator'
 import { studioRotation, type StudioMount } from './studioRig'
 
 /** Select a single prefab in an already resolved bundle. PathIDs are local to this file. */
@@ -145,6 +148,53 @@ export function studioItemBaseBranch(
   return { mounts, attachments, issue: rig.issue, animated: definition.animated, speed: item.speed }
 }
 
+interface ItemAnimation {
+  readonly state: AnimatorState
+  readonly clip: TransformClip
+}
+
+/** Studio assigns the saved object transform. A neutral clip root must never
+ * erase that placement, and an animated root requires explicit root motion. */
+function animate(
+  rig: ReturnType<typeof studioItemRig>,
+  branch: ReturnType<typeof studioItemBaseBranch>,
+  normalizedTime: number,
+  { state, clip }: ItemAnimation,
+) {
+  assertOrigin(rig.origin, state.range)
+  if (
+    !branch.animated ||
+    state.transformId !== rig.root.id ||
+    state.gameObjectId !== rig.root.gameObjectId
+  )
+    throw new Error('Mismatched Studio item Animator')
+  const sample = animatorSampler(state, clip, normalizedTime)
+  const rate = binary32(branch.speed)
+  const nodes = new Map(rig.nodes.map(({ node }, i) => [node.id, i]))
+  for (const [index, binding] of clip.bindings.entries()) {
+    const { path, channel, offset } = binding
+    if (state.paths.get(binding.hash) !== path) throw new Error('Stale Studio Avatar binding')
+    if (!path) {
+      const base = offset - clip.stream.length - clip.dense.count
+      const identity = channel === 'scale' ? [1, 1, 1] : [0, 0, 0]
+      if (
+        base < 0 ||
+        identity.some((v, i) => v !== clip.constant[base + i]) ||
+        (channel === 'rotation' && Math.abs(clip.constant[base + 3]!) !== 1)
+      )
+        throw new Error('Unsupported Studio item root animation')
+      continue
+    }
+    const id = rig.itemPaths.get(path)
+    const i = id == null ? undefined : nodes.get(id)
+    if (i === undefined) throw new Error('Missing or ambiguous Studio animation target ' + path)
+    const mount = branch.mounts[i]!
+    const axes = { ...mount.animation?.axes }
+    axes[channel] = (time) => sample(time)[index]!
+    branch.mounts[i] = { ...mount, animation: { axes, rate } }
+  }
+}
+
 /** ItemFKCtrl registers only named bones in ItemBoneList. The stored dynamic
  * bone request survives FK activation and resumes when the controller stops. */
 export function studioItemFKBranch(
@@ -156,9 +206,11 @@ export function studioItemFKBranch(
   },
   controls: ItemControls,
   resolve: ReturnType<typeof studioItemBoneCatalog>,
+  animation?: ItemAnimation,
 ) {
   if (controls.key !== root.address?.objectKey) throw new Error('Stale Studio item controls')
   const base = studioItemBaseBranch(root, rig, scene.itemIndex, scene.references)
+  if (animation) animate(rig, base, controls.normalizedTime, animation)
   const registration = resolve(rig.definition)
   const names = new Set(registration?.names)
   const active = names.size > 0 && controls.enabled
@@ -194,6 +246,7 @@ export function studioItemFKBranch(
     bindings,
     issues,
     normalizedTime: controls.normalizedTime,
+    animationBound: animation !== undefined,
     dynamic: active ? false : controls.dynamic,
   }
 }

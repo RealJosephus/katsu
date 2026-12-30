@@ -5,6 +5,7 @@ import type { Property } from './property'
 import type { studioMotion } from './studio'
 import { studioConstraints } from './studioConstraints'
 import type { StudioTarget } from './targets'
+import type { Rational } from './time'
 import type { TransformBinding } from './world'
 
 type Channel = 'position' | 'rotation' | 'scale'
@@ -22,6 +23,10 @@ export interface StudioMount {
   /** Stored guide fields that do not drive a Transform axis. */
   readonly guideOnly?: Partial<Pick<StudioMount, Channel>>
   readonly activeFK?: boolean
+  readonly animation?: {
+    readonly rate: Rational
+    readonly axes: Partial<Record<Channel, MotionTrack['sample']>>
+  }
 }
 
 /** Native changeAmount Euler angles apply Z, then X, then Y in degrees. */
@@ -189,6 +194,7 @@ export function mountStudioMotion(
   })
   const resolve = (target: StudioTarget) => byAddress.get(address(target))
   const tracks: MotionTrack[] = []
+  const speeds = new Map<number, StudioTarget>()
   const guideOnly: { id: string; target: string; mount: string; axis: Channel }[] = []
   const unbound: { id: string; reason: string }[] = bound.issues.map(({ track, reason }) => ({
     id: track.id,
@@ -198,6 +204,7 @@ export function mountStudioMotion(
     const target = bound.targets.get(track.id)!
     const axis = channel(target)
     if (!axis) {
+      if (target.kind === 'clock' && target.objectKey !== null) speeds.set(target.objectKey, target)
       tracks.push(track)
       continue
     }
@@ -225,6 +232,34 @@ export function mountStudioMotion(
       target: channels.get(mount.id)![axis],
       stage: guide ? 'target' : 'override',
     })
+  }
+  const clocks = new Map<number, NonNullable<MotionTrack['clock']>>()
+  for (const mount of mounts) {
+    if (!mount.animation) continue
+    const key = mount.address?.objectKey
+    if (key == null) throw new Error('Missing animation owner at ' + mount.id)
+    let clock = clocks.get(key)
+    if (!clock) {
+      const speed = speeds.get(key)
+      if (speed && speed.generation !== mount.address!.generation)
+        throw new Error('Stale animation speed target at ' + mount.id)
+      clock = { target: speed?.id ?? null, fallback: mount.animation.rate }
+      clocks.set(key, clock)
+    }
+    for (const axis of ['position', 'rotation', 'scale'] as const) {
+      const sample = mount.animation.axes[axis]
+      if (!sample || (axis === 'rotation' && mount.activeFK)) continue
+      tracks.push({
+        id: 'Animator/' + mount.id + '/' + axis,
+        owner: 'Animator',
+        group: 'item',
+        target: channels.get(mount.id)![axis],
+        stage: 'motion',
+        priority: 0,
+        clock,
+        sample,
+      })
+    }
   }
   const { links, issues } = studioConstraints(bound, (t) => resolve(t)?.id)
   return {
