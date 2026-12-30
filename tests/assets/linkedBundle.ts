@@ -11,8 +11,7 @@ function pointer(id: bigint, file = 0) {
   return bytes
 }
 
-// A self-describing script type with local, missing, null and external references.
-function typeTree() {
+export function treeBuilder() {
   const nodes: Buffer[] = []
   let strings = ''
   function symbol(value: string) {
@@ -20,7 +19,7 @@ function typeTree() {
     strings += value + '\0'
     return offset
   }
-  function field(level: number, type: string, name: string, size = -1) {
+  function field(level: number, type: string, name: string, size = -1, aligned = type === 'Array') {
     const node = Buffer.alloc(24)
     node.writeInt16LE(1)
     node[2] = level
@@ -29,7 +28,7 @@ function typeTree() {
     node.writeUInt32LE(symbol(name), 8)
     node.writeInt32LE(size, 12)
     node.writeInt32LE(nodes.length, 16)
-    if (type === 'Array') node.writeInt32LE(0x4000, 20)
+    if (aligned) node.writeInt32LE(0x4000, 20)
     nodes.push(node)
   }
   function string(level: number, name: string) {
@@ -38,6 +37,15 @@ function typeTree() {
     field(level + 2, 'int', 'size', 4)
     field(level + 2, 'char', 'data', 1)
   }
+  function build() {
+    return Buffer.concat([words(nodes.length, strings.length), ...nodes, Buffer.from(strings)])
+  }
+  return { field, string, build }
+}
+
+// A self-describing script type with local, missing, null and external references.
+function typeTree() {
+  const { field, string, build } = treeBuilder()
   field(0, 'MonoBehaviour', 'Base')
   string(1, 'm_Name')
   for (const name of ['peer', 'absent', 'empty', 'shared']) {
@@ -49,7 +57,7 @@ function typeTree() {
   field(2, 'unsigned int', 'offset', 4)
   field(2, 'unsigned int', 'size', 4)
   string(2, 'path')
-  return Buffer.concat([words(nodes.length, strings.length), ...nodes, Buffer.from(strings)])
+  return build()
 }
 
 export function linkedBundle() {

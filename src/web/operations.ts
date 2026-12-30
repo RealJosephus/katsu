@@ -2,6 +2,7 @@ import { inspectFile, inspectMember, prepareCopy } from '../document/files'
 import { readSceneAnimation } from '../document/scene'
 import { readActorControls, type ControlIndex } from '../formats/studio/controls'
 import { readStudioSkeleton } from '../formats/studio/skeleton'
+import { readStudioTable } from '../formats/studio/table'
 import type { Asset, Edit } from '../document/workspace'
 import { inspectionReader } from '../document/inspection'
 import { sha256 } from '../io/digest'
@@ -33,6 +34,7 @@ export type Request =
   | ({ kind: 'objects' } & BundleInput)
   | ({ kind: 'hierarchy' } & BundleInput)
   | ({ kind: 'studioSkeleton' } & BundleInput)
+  | ({ kind: 'studioTable'; name: string } & BundleInput)
   | ({ kind: 'geometry' } & BundleInput)
   | ({ kind: 'avatarGeometry' } & FileInput)
   | ({ kind: 'modelGeometry' } & FileInput)
@@ -81,17 +83,18 @@ export async function execute(request: Request) {
     case 'objects':
     case 'hierarchy':
     case 'studioSkeleton':
+    case 'studioTable':
     case 'geometry':
     case 'logical': {
       const input = await inspectionReader(source, request.inspection)
-      if (
-        request.kind === 'geometry' ||
-        request.kind === 'hierarchy' ||
-        request.kind === 'studioSkeleton'
-      ) {
+      if (request.kind !== 'objects' && request.kind !== 'links' && request.kind !== 'logical') {
         const file = cachedUnityFile(input, request.directory, request.ordinal, decodeUnityBlock)
         try {
           const data = await readSerializedFile(file)
+          if (request.kind === 'studioTable') {
+            const table = await readStudioTable(file, data, request.name)
+            return { kind: request.kind, table }
+          }
           if (request.kind === 'studioSkeleton') {
             const skeleton = await readStudioSkeleton(file, data)
             return { kind: request.kind, skeleton }

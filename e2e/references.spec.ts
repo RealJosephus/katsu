@@ -1,7 +1,40 @@
 import { expect, test } from '@playwright/test'
 import { linkedBundle, serializedBundle } from '../tests/assets/linkedBundle'
 import { child, parent, rigFixture } from '../tests/assets/rigFixture'
+import { studioTables, tableId } from '../tests/fixtures/studioTable'
 import { openRuntime } from './browser'
+
+test('reads one named Studio table through a bundle worker', async ({ page }) => {
+  await openRuntime(page)
+  const rows = [
+    ['Number', 'Joint'],
+    ['7', 'arm'],
+    ['8', ''],
+  ]
+  const data = serializedBundle(studioTables([{ name: 'Bone_00', rows }]))
+  const result = await page.evaluate(
+    async (bytes) => {
+      const { run, snapshot } = window.runtime
+      const signal = new AbortController().signal
+      const file = new File([Uint8Array.from(bytes)], 'tables.unity3d')
+      const { asset } = await run({ kind: 'open', source: snapshot(file), name: file.name }, signal)
+      const { table } = await run(
+        {
+          kind: 'studioTable',
+          source: asset.source,
+          inspection: asset.inspection,
+          directory: asset.bundle!,
+          ordinal: 0,
+          name: 'Bone_00',
+        },
+        signal,
+      )
+      return { pathId: String(table.pathId), rows: table.rows }
+    },
+    [...data],
+  )
+  expect(result).toEqual({ pathId: String(tableId), rows })
+})
 
 test('loads a complete Transform tree in the worker without opening a renderer', async ({
   page,
