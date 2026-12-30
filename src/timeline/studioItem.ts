@@ -56,13 +56,14 @@ export function studioItemRig(
     }
   }
   // FindLoop checks the root before descending in serialized child order.
-  // Only a successfully loaded instance can supply the native fallback.
-  const attachment = anchors[0] ?? root.id
+  // Keep the host fallback for comparison. An unresolved named child must
+  // remain available for repair instead of changing its parent in the editor.
+  const attachment = definition.childRoot ? (anchors[0] ?? null) : root.id
   const issue =
     anchors.length > 1
       ? 'Multiple child roots, using first in hierarchy'
-      : definition.childRoot && !anchors.length
-        ? 'Missing child root, using loaded root'
+      : attachment === null
+        ? 'Missing child root ' + definition.childRoot
         : null
   return {
     generation,
@@ -72,6 +73,7 @@ export function studioItemRig(
     nodes,
     itemPaths,
     attachment,
+    nativeAttachment: attachment ?? root.id,
     issue,
   }
 }
@@ -110,6 +112,7 @@ export function studioItemBaseBranch(
         address: { ...address, kind: 'item' as const, path },
       }),
   }))
-  const attachments = new Map([[null, id(rig.attachment)]])
+  const attachments = new Map<null, string>()
+  if (rig.attachment !== null) attachments.set(null, id(rig.attachment))
   return { mounts, attachments, issue: rig.issue, animated: definition.animated, speed: item.speed }
 }

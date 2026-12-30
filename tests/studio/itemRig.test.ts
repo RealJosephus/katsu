@@ -108,15 +108,25 @@ it('mounts saved children and constraint endpoints on the selected prefab before
   ])
 })
 
-it('uses the loaded root for an empty or absent declaration, never for a missing asset', async () => {
+it('distinguishes a root attachment from an unresolved declaration or missing asset', async () => {
   const file = await prefab()
   const rig = studioItemRig({ ...definition, childRoot: '' }, file, 1)
   expect(rig.attachment).toBe(parent)
   expect(rig.issue).toBeNull()
-  expect(studioItemRig({ ...definition, childRoot: 'Absent' }, file, 1)).toMatchObject({
-    attachment: parent,
-    issue: expect.stringContaining('Missing'),
+  const absent = studioItemRig({ ...definition, childRoot: 'Absent' }, file, 1)
+  expect(absent).toMatchObject({
+    nativeAttachment: parent,
+    attachment: null,
+    issue: 'Missing child root Absent',
   })
+  const tree = studioHierarchy(
+    objects,
+    () => [],
+    new Map([[10, absent]]),
+    (root, o) => (o.kind === 1 ? studioItemBaseBranch(root, absent, index) : undefined),
+  )
+  expect(tree.unmounted).toEqual([nested])
+  expect(tree.unavailable).toEqual([{ key: nested.key, parent: object.key, attachment: null }])
   expect(() => studioItemRig({ ...definition, asset: 'Absent' }, file, 1)).toThrow('Missing')
   expect(() => studioItemRig(definition, { ...file, manifest: 'other' }, 1)).toThrow('bundle')
   const root = studioRoot(object, [], 1)
