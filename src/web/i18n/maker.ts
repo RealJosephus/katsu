@@ -1,4 +1,5 @@
 import { browPatterns, eyePatterns, mouthPatterns } from '../../formats/kk/patterns'
+import { lookLabels } from '../../formats/kk/tracking'
 import { pupilLabels } from '../../formats/kk/labels'
 import type { MakerCategory, MakerControl, MakerPage } from '../legacy/maker/pages'
 
@@ -16,7 +17,7 @@ export interface MakerMessages {
   }
   readonly display: Record<'title' | 'background' | 'previous' | 'next' | 'empty', string>
   readonly patterns: Record<
-    'browPattern' | 'eyePattern' | 'mouthPattern',
+    'browPattern' | 'eyePattern' | 'mouthPattern' | 'eyesLook' | 'neckLook',
     {
       readonly title: string
       readonly choices: readonly string[]
@@ -24,7 +25,7 @@ export interface MakerMessages {
       readonly next: string
     }
   >
-  readonly expression: Record<'eyes' | 'mouth' | 'noBlink', string>
+  readonly expression: Record<'eyes' | 'mouth' | 'noBlink' | 'eyesRate' | 'neckRate', string>
   readonly foreground: {
     readonly eyes: string
     readonly brows: string
@@ -81,8 +82,26 @@ export const englishMaker: MakerMessages = {
       previous: 'Previous mouth pattern',
       next: 'Next mouth pattern',
     },
+    eyesLook: {
+      title: 'Gaze',
+      choices: lookLabels.eyes,
+      previous: 'Previous gaze',
+      next: 'Next gaze',
+    },
+    neckLook: {
+      title: 'Head direction',
+      choices: lookLabels.neck,
+      previous: 'Previous head direction',
+      next: 'Next head direction',
+    },
   },
-  expression: { eyes: 'Eye openness', mouth: 'Mouth openness', noBlink: 'No blinking' },
+  expression: {
+    eyes: 'Eye openness',
+    mouth: 'Mouth openness',
+    noBlink: 'No blinking',
+    eyesRate: 'Gaze amount',
+    neckRate: 'Head turn amount',
+  },
   foreground: {
     eyes: 'Eyes in front of hair',
     brows: 'Brows in front of hair',

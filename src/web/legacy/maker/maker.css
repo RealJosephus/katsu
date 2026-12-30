@@ -501,6 +501,15 @@
 .kk-maker .kk-mouth {
   top: 385px;
 }
+.kk-maker .kk-look {
+  position: absolute;
+  top: 445px;
+  width: 192px;
+}
+.kk-maker .kk-look :is(.kk-pattern, .kk-expression) {
+  position: relative;
+  height: 44px;
+}
 .kk-maker .kk-expression .kk-slider {
   top: 21px;
   left: 8px;

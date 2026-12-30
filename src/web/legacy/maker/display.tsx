@@ -128,10 +128,12 @@ function Backgrounds({
 export function DisplayPanel({
   library,
   messages,
+  extraRows,
   children,
 }: {
   library: MakerBackgrounds | undefined
   messages: MakerMessages['display']
+  extraRows: number
   children?: ReactNode
 }) {
   const [expanded, expand] = useState(true)
@@ -147,7 +149,11 @@ export function DisplayPanel({
       </button>
       <div hidden={!expanded} className="kk-display-body">
         {expanded && children}
-        {library && <Backgrounds library={library} messages={messages} />}
+        {library && (
+          <div style={{ position: 'relative', top: 44 * extraRows }}>
+            <Backgrounds library={library} messages={messages} />
+          </div>
+        )}
       </div>
     </aside>
   )

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { encode } from '@msgpack/msgpack'
 import type { Workspace } from '../src/document/workspace'
-import { sampleCard } from '../tests/fixtures/kk'
+import { sampleCard, trackingCard } from '../tests/fixtures/kk'
 import { patternMenus, characterList } from '../tests/assets/patternFixture'
 import { makerSkinFiles } from '../tests/fixtures/maker'
 import { openRuntime } from './browser'
@@ -19,7 +19,7 @@ async function openMaker(
   unlock = false,
   overview = false,
   images?: 'empty' | 'gallery',
-  expression?: 'stock' | 'sidebar' | 'patterns' | 'foreground',
+  expression?: 'stock' | 'sidebar' | 'patterns' | 'foreground' | 'tracking',
   pupils = false,
 ) {
   await page.setViewportSize({ width: 1920, height: 1080 })
@@ -29,6 +29,7 @@ async function openMaker(
     async ({ index, stream, card, unlock, images, expression, patterns, pupils }) => {
       const path = '/web/legacy/maker.js'
       const {
+        loadMakerTracking,
         loadMakerProfile,
         loadMakerPatterns,
         loadMakerSkin,
@@ -53,6 +54,18 @@ async function openMaker(
       const source = new File([Uint8Array.from(card)], 'Character.png')
       const { loaded } = await window.runtime.openFiles(w, [source], signal)
       const original = loaded[0]!
+      async function trackingFields() {
+        const path = '/document/makerTracking.js'
+        const { bindLookControls }: typeof import('../src/document/makerTracking') = await import(
+          path
+        )
+        const menus = await loadMakerTracking(
+          new File([Uint8Array.from(patterns!.menus)], 'customscenelist.unity3d'),
+          signal,
+        )
+        return bindLookControls(original, menus).fields
+      }
+      const tracking = expression === 'tracking' ? await trackingFields() : undefined
       const copy = Uint8Array.from(card)
       const chin = original.fields.find((f) => f.id === 'f6')!
       new DataView(copy.buffer).setFloat32(chin.offset, 0.125)
@@ -119,7 +132,8 @@ async function openMaker(
                   (name) => original.fields.find((f) => f.id === 'face.' + name)!,
                 ),
               }),
-              sidebarScroll: expression === 'sidebar',
+              ...(tracking && { tracking }),
+              sidebarScroll: expression === 'sidebar' || expression === 'tracking',
             },
           }),
           ...(images && {
@@ -136,7 +150,7 @@ async function openMaker(
     },
     {
       patterns:
-        expression === 'patterns' || expression === 'foreground'
+        expression === 'patterns' || expression === 'foreground' || expression === 'tracking'
           ? { menus: Array.from(patternMenus()), characters: Array.from(characterList()) }
           : undefined,
       index: Array.from(assets),
@@ -145,42 +159,51 @@ async function openMaker(
       expression,
       pupils,
       card: Array.from(
-        sampleCard(
-          'KK',
-          overview,
-          expression
-            ? encode(
-                {
-                  version: '0.0.0',
-                  eyesOpenMax: 0.75,
-                  eyesBlink: true,
-                  mouthOpenMax: 0.25,
-                  ...(pupils && { eyesYure: false }),
-                  ...((expression === 'patterns' || expression === 'foreground') && {
-                    eyebrowPtn: 0,
-                    eyesPtn: 0,
-                    mouthPtn: 0,
-                    tongueState: 0,
-                  }),
-                },
-                { forceFloat32: true },
-              )
-            : undefined,
-          expression === 'patterns' || expression === 'foreground'
-            ? {
-                foregroundEyes: 0,
-                foregroundEyebrow: 2,
-                ...(pupils && {
-                  hlUpY: 0.5,
-                  hlDownY: 0.5,
-                  pupilX: 0.5,
-                  pupilY: 0.5,
-                  pupilHeight: 0.625,
-                  pupilWidth: 0.75,
-                }),
-              }
-            : undefined,
-        ),
+        expression === 'tracking'
+          ? trackingCard({ eyesYure: false }, 'KK', {
+              hlUpY: 0.5,
+              hlDownY: 0.5,
+              pupilX: 0.5,
+              pupilY: 0.5,
+              pupilWidth: 0.75,
+              pupilHeight: 0.625,
+            })
+          : sampleCard(
+              'KK',
+              overview,
+              expression
+                ? encode(
+                    {
+                      version: '0.0.0',
+                      eyesOpenMax: 0.75,
+                      eyesBlink: true,
+                      mouthOpenMax: 0.25,
+                      ...(pupils && { eyesYure: false }),
+                      ...((expression === 'patterns' || expression === 'foreground') && {
+                        eyebrowPtn: 0,
+                        eyesPtn: 0,
+                        mouthPtn: 0,
+                        tongueState: 0,
+                      }),
+                    },
+                    { forceFloat32: true },
+                  )
+                : undefined,
+              expression === 'patterns' || expression === 'foreground'
+                ? {
+                    foregroundEyes: 0,
+                    foregroundEyebrow: 2,
+                    ...(pupils && {
+                      hlUpY: 0.5,
+                      hlDownY: 0.5,
+                      pupilX: 0.5,
+                      pupilY: 0.5,
+                      pupilHeight: 0.625,
+                      pupilWidth: 0.75,
+                    }),
+                  }
+                : undefined,
+            ),
       ),
       unlock,
     },
@@ -1042,3 +1065,77 @@ for (const unlock of [false, true]) {
     },
   )
 }
+test('expands gaze and head controls with the native menu order and independent amounts', async ({
+  page,
+}) => {
+  await openMaker(page, true, false, 'gallery', 'tracking', true)
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const eyes = button('Gaze'),
+    neck = button('Head direction')
+  const gaze = page.getByRole('slider', { name: 'Gaze amount' })
+  const turn = page.getByRole('slider', { name: 'Head turn amount' })
+  const popup = page.getByRole('listbox')
+  const options = popup.getByRole('option')
+  const layout = async (a: number, b: number) => {
+    expect(await eyes.boundingBox()).toEqual({ x: 1764, y: 488, width: 120, height: 24 })
+    expect(await neck.boundingBox()).toEqual({ x: 1764, y: 532 + 44 * a, width: 120, height: 24 })
+    await expect(gaze).toHaveCount(a)
+    await expect(turn).toHaveCount(b)
+    if (a) expect(await gaze.boundingBox()).toEqual({ x: 1744, y: 534, width: 160, height: 16 })
+    if (b)
+      expect(await turn.boundingBox()).toEqual({ x: 1744, y: 578 + 44 * a, width: 160, height: 16 })
+    expect(await button('Next background').boundingBox()).toEqual({
+      x: 1888,
+      y: 868 + 44 * (a + b),
+      width: 24,
+      height: 24,
+    })
+  }
+  await layout(0, 0)
+  await expect(eyes).toHaveText('Camera')
+  await expect(neck).toHaveText('Animation')
+  // Only the eye list has its display rows reversed in this archive.
+  await button('Next gaze').click()
+  await expect(eyes).toHaveText('Look away')
+  await eyes.click()
+  await expect(options).toHaveCount(10)
+  expect(await popup.boundingBox()).toEqual({ x: 1764, y: 510, width: 120, height: 280 })
+  await expect(options.first()).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await expect(eyes).toHaveText('Up left')
+  await layout(1, 0)
+  await neck.click()
+  await expect(options).toHaveCount(11)
+  expect(await popup.boundingBox()).toEqual({ x: 1764, y: 598, width: 120, height: 308 })
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('Escape')
+  await expect(neck).toBeFocused()
+  await expect(neck).toHaveText('Animation')
+  await neck.click()
+  await popup.getByRole('option', { name: 'Down', exact: true }).click()
+  await layout(1, 1)
+  await turn.press('ArrowLeft')
+  await expect(turn).toHaveAttribute('aria-valuenow', '90')
+  await gaze.dispatchEvent('wheel', { deltaY: -100, cancelable: true })
+  await expect(gaze).toHaveAttribute('aria-valuenow', '99')
+  await page.mouse.move(1770, 542)
+  await page.mouse.down()
+  await page.mouse.move(1809, 542, { steps: 3 })
+  await expect(gaze).toHaveAttribute('aria-valuenow', '40')
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await expect(gaze).toHaveAttribute('aria-valuenow', '99')
+  await button('Previous gaze').click()
+  await layout(0, 1)
+  await page.evaluate(() => window.makerDocument.undo())
+  await layout(1, 1)
+  await expect(gaze).toHaveAttribute('aria-valuenow', '99')
+  await expect(turn).toHaveAttribute('aria-valuenow', '90')
+  await page.evaluate(() => window.makerDocument.redo())
+  await layout(0, 1)
+  await button('Preview controls').click()
+  await expect(eyes).toHaveCount(0)
+  await button('Preview controls').click()
+  await layout(0, 1)
+})

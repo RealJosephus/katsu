@@ -1,4 +1,3 @@
-import type { MakerPatternCatalog } from '../../../assets/makerPatterns'
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { makerValue } from '../../../document/maker'
 import type { Field, Workspace } from '../../../document/workspace'
@@ -72,7 +71,7 @@ export function PatternDropdown({
 }: {
   workspace: Workspace
   field: Field
-  menu: MakerPatternCatalog['brows' | 'mouth']
+  menu: readonly { readonly id: number }[]
   kind: Pattern
   messages: MakerMessages['patterns'][Pattern]
 }) {

@@ -12,6 +12,8 @@ import {
 import { createRoot } from 'react-dom/client'
 import type { ExpandMaleMaker } from '../../../formats/kk/expandMaleMaker'
 import { pupilKeys } from '../../../formats/kk/labels'
+import { lookControls } from '../../../formats/kk/tracking'
+import type { MakerLookFields } from '../../../document/makerTracking'
 import { DisplayPanel, type MakerBackgrounds } from './display'
 import { MakerScroll } from './scroll'
 import type { MakerSkin } from '../../../assets/makerSkin'
@@ -50,6 +52,7 @@ export interface MakerOptions {
     readonly eyeMenu?: MakerPatternCatalog['eyes']
     readonly foreground?: Readonly<Record<'eyes' | 'brows', Field>>
     readonly pupils?: readonly Field[]
+    readonly tracking?: MakerLookFields
     readonly sidebarScroll?: boolean
   }
   readonly highlight?: (field?: string) => void
@@ -172,6 +175,31 @@ function Maker({
     asset?.eyesShaking === false &&
     pupilFields?.length === pupilKeys.length &&
     pupilKeys.every((key, index) => profile?.has(key) && fields?.get(key) === pupilFields[index])
+  const tracking = options.expressions?.tracking
+  const look =
+    pupils &&
+    tracking &&
+    (['eyes', 'neck'] as const).every(
+      (part) =>
+        fields?.get(lookControls[part].option) === tracking[part].option &&
+        fields.get(lookControls[part].rate) === tracking[part].rate,
+    )
+      ? (['eyes', 'neck'] as const).map((part) => {
+          const { option, rate, menu } = tracking[part]
+          const id = makerValue(workspace, option)
+          const kind = part === 'eyes' ? 'eyesLook' : 'neckLook'
+          const label =
+            part === 'eyes' ? messages.expression.eyesRate : messages.expression.neckRate
+          return {
+            option,
+            rate,
+            menu,
+            kind,
+            label,
+            adjustable: menu.find((row) => row.id === id)!.adjustable,
+          } as const
+        })
+      : []
   const memory = useMemo(() => new Map<string, number>(), [asset, item?.id])
   const male = profile?.sex === 0
   const overview = current === 'faceShapes' || current === 'bodyShapes' ? current : undefined
@@ -324,7 +352,11 @@ function Maker({
                 </section>
               )}
               {(options.backgrounds || expression) && (
-                <DisplayPanel library={options.backgrounds} messages={messages.display}>
+                <DisplayPanel
+                  library={options.backgrounds}
+                  messages={messages.display}
+                  extraRows={look.filter((row) => row.adjustable).length}
+                >
                   {expression && options.expressions && (
                     <div key={item.id + '/' + item.asset.source.version}>
                       {catalog &&
@@ -376,6 +408,31 @@ function Maker({
                         />
                         {messages.expression.noBlink}
                       </label>
+                      {look.length > 0 && (
+                        <div className="kk-look">
+                          {look.map(({ option, rate, menu, kind, label, adjustable }) => (
+                            <Fragment key={kind}>
+                              <PatternDropdown
+                                workspace={workspace}
+                                field={option}
+                                menu={menu}
+                                kind={kind}
+                                messages={messages.patterns[kind]}
+                              />
+                              {adjustable && (
+                                <div className="kk-expression">
+                                  <ExpressionSlider
+                                    workspace={workspace}
+                                    field={rate}
+                                    label={label}
+                                    wheel
+                                  />
+                                </div>
+                              )}
+                            </Fragment>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   )}
                 </DisplayPanel>
