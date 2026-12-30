@@ -17,6 +17,31 @@ for (const level of ['core', 'compatibility'] as const) {
         try {
           const path = '/gpu/texture.js'
           const { uploadEyeTexture }: typeof import('../src/gpu/texture') = await import(path)
+          // The first consumer in Maker is a fragment shader. SwiftShader can
+          // expose stale BC samples to compute before the first draw. Verify
+          // both the first draw and the full-precision compute readback.
+          const shader = device.createShaderModule({
+            code: `
+            @group(0) @binding(0) var t:texture_2d<f32>;
+            @group(0) @binding(1) var s:sampler;
+            @vertex fn vs(@builtin(vertex_index) n:u32) -> @builtin(position) vec4f {
+              return vec4f(array<vec2f,3>(vec2f(-1,-1),vec2f(3,-1),vec2f(-1,3))[n],0,1);
+            }
+            @fragment fn fs(@builtin(position) p:vec4f) -> @location(0) vec4f {
+              return textureSample(t,s,vec2f(0.5,p.x*0.5));
+            }`,
+          })
+          const draw = await device.createRenderPipelineAsync({
+            layout: 'auto',
+            vertex: { module: shader },
+            fragment: { module: shader, targets: [{ format: 'rgba8unorm' }] },
+          })
+          const first = device.createTexture({
+            size: [3, 1],
+            format: 'rgba8unorm',
+            usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+          })
+          const rows: number[][] = []
           const pipeline = await device.createComputePipelineAsync({
             layout: 'auto',
             compute: {
@@ -39,7 +64,7 @@ for (const level of ['core', 'compatibility'] as const) {
             usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
           })
           const staging = device.createBuffer({
-            size: 48,
+            size: 60,
             usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
           })
           async function sample(
@@ -58,17 +83,28 @@ for (const level of ['core', 'compatibility'] as const) {
             })
             try {
               const enc = device.createCommandEncoder()
+              const inputs = [
+                { binding: 0, resource: image.view },
+                { binding: 1, resource: image.sampler },
+              ]
+              const render = enc.beginRenderPass({
+                colorAttachments: [{ view: first.createView(), loadOp: 'clear', storeOp: 'store' }],
+              })
+              render.setPipeline(draw)
+              render.setBindGroup(
+                0,
+                device.createBindGroup({ layout: draw.getBindGroupLayout(0), entries: inputs }),
+              )
+              render.draw(3)
+              render.end()
+              enc.copyTextureToBuffer({ texture: first }, { buffer: staging, offset: 48 }, [3, 1])
               const pass = enc.beginComputePass()
               pass.setPipeline(pipeline)
               pass.setBindGroup(
                 0,
                 device.createBindGroup({
                   layout: pipeline.getBindGroupLayout(0),
-                  entries: [
-                    { binding: 0, resource: image.view },
-                    { binding: 1, resource: image.sampler },
-                    { binding: 2, resource: { buffer } },
-                  ],
+                  entries: [...inputs, { binding: 2, resource: { buffer } }],
                 }),
               )
               pass.dispatchWorkgroups(3)
@@ -76,7 +112,9 @@ for (const level of ['core', 'compatibility'] as const) {
               enc.copyBufferToBuffer(buffer, 0, staging, 0, 48)
               device.queue.submit([enc.finish()])
               await staging.mapAsync(GPUMapMode.READ)
-              const values = [...new Float32Array(staging.getMappedRange())]
+              const mapped = staging.getMappedRange()
+              const values = [...new Float32Array(mapped, 0, 12)]
+              rows.push([...new Uint8Array(mapped, 48, 12)])
               staging.unmap()
               return values
             } finally {
@@ -100,7 +138,7 @@ for (const level of ['core', 'compatibility'] as const) {
           const bc7 = bc ? await sample('bc7', packed, false, false) : null
           const error = await device.popErrorScope()
           if (error) throw new Error(error.message)
-          return { clamped, repeated, dxt, bc7, bc }
+          return { clamped, repeated, dxt, bc7, bc, rows }
         } finally {
           device.destroy()
         }
@@ -108,6 +146,8 @@ for (const level of ['core', 'compatibility'] as const) {
       if (test.info().project.name === 'webgpu') expect(result).toBeTruthy()
       test.skip(!result, 'No WebGPU adapter on this host')
       if (!result) return
+      expect(result.rows[0]).toEqual([55, 0, 0, 255, 0, 255, 0, 0, 0, 255, 0, 0])
+      expect(result.rows[1]).toEqual([128, 0, 0, 255, 0, 255, 0, 0, 128, 0, 0, 255])
       expect(result.clamped).toEqual([expect.closeTo(0.21586, 2), 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 0])
       expect(result.repeated).toEqual([
         expect.closeTo(128 / 255, 3),
@@ -124,6 +164,8 @@ for (const level of ['core', 'compatibility'] as const) {
         1,
       ])
       if (result.bc) {
+        expect(result.rows[2]).toEqual([255, 0, 0, 255, 0, 255, 0, 0, 255, 0, 0, 255])
+        expect(result.rows[3]).toEqual([254, 0, 0, 254, 0, 254, 0, 254, 0, 254, 0, 254])
         expect(result.dxt).toEqual([1, 0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 1])
         const full = expect.closeTo(254 / 255, 3)
         expect(result.bc7).toEqual([full, 0, 0, full, 0, full, 0, full, 0, full, 0, full])
