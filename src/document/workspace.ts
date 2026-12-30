@@ -66,6 +66,8 @@ export interface Instance {
   readonly id: string
   readonly name: string
   readonly asset: Asset
+  /** Original scene before the first structural route revision. */
+  readonly routeBase?: Snapshot
   /** Ordered by last write, including explicit writes back to the original value. */
   readonly writes: readonly Edit[]
 }
@@ -220,7 +222,32 @@ export class Workspace {
     const item = this.selected
     if (!item || item.asset.format !== asset.format)
       throw new Error('Choose a source of the same format.')
-    this.update({ ...item, asset, writes: [] })
+    this.update({ id: item.id, name: item.name, asset, writes: [] })
+  }
+
+  /** A verified route revision can move field offsets but cannot replace
+   * the document, change its field values, or discard pending scalar edits. */
+  commitStudioRoutes(asset: Asset, intent: Intent) {
+    this.assertCurrent(intent)
+    const item = this.selected
+    const prior = item?.asset
+    if (
+      !item ||
+      !prior ||
+      this.preview ||
+      prior.format !== 'studio' ||
+      asset.format !== 'studio' ||
+      prior.version !== asset.version ||
+      prior.source.token !== asset.source.token ||
+      prior.source.version === asset.source.version ||
+      prior.fields.length !== asset.fields.length ||
+      prior.fields.some(
+        (field, i) =>
+          field.id !== asset.fields[i]!.id || !Object.is(field.value, asset.fields[i]!.value),
+      )
+    )
+      throw new Error('Invalid Studio route revision')
+    this.update({ ...item, asset, routeBase: item.routeBase ?? prior.source })
   }
 
   begin(id: string) {

@@ -225,6 +225,12 @@ export async function writeStudio(source: Snapshot, edit: StudioEdit, signal?: A
   const request = await plan(source, edit, signal)
   const { scene, rows, index, plugin } = request
   const { blob } = source
+  // An unchanged route batch keeps the original immutable snapshot and
+  // must not invalidate control handles or consume an undo step.
+  if (!request.changes.length && !rows.length && !plugin) {
+    signal?.throwIfAborted()
+    return blob
+  }
   const { offset, length } = scene.roots
   const frame = frameStart(scene)
   const roots: BlobPart[] = []

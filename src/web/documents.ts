@@ -1,4 +1,5 @@
 import { changes, type Asset, type Workspace } from '../document/workspace'
+import type { StudioRouteEdit } from '../formats/studio/extension'
 import { snapshot } from '../io/patch'
 import { copyName, download, run } from './client'
 
@@ -29,6 +30,25 @@ export async function replaceFile(workspace: Workspace, file: File, signal: Abor
   workspace.replace(asset, intent)
 }
 
+/** Apply one route command to the selected instance. The worker verifies
+ * the complete copy and recovers shifted fields before history can advance. */
+export async function editStudioRoutes(
+  workspace: Workspace,
+  routes: readonly StudioRouteEdit[],
+  signal: AbortSignal,
+) {
+  const item = workspace.selected
+  if (!item || item.asset.format !== 'studio' || workspace.preview)
+    throw new Error('Select a committed Studio scene to edit routes.')
+  const intent = workspace.capture()
+  const { source, name } = item.asset
+  const result = await run({ kind: 'editRoutes', source, name, routes }, signal)
+  signal.throwIfAborted()
+  if (!workspace.accepts(intent)) throw new Error('Document changed. Retry the route edit.')
+  if (result.changed) workspace.commitStudioRoutes(result.asset, intent)
+  return result.changed
+}
+
 export async function saveCopy(workspace: Workspace, signal: AbortSignal) {
   const item = workspace.selected
   if (!item || workspace.preview) throw new Error('Select a committed document to save.')
@@ -42,5 +62,8 @@ export async function saveCopy(workspace: Workspace, signal: AbortSignal) {
     throw new Error('Document changed. Save the current revision again.')
   const name = copyName(item.asset.name, item.asset.format)
   download(copy, name)
-  return { name, size: copy.size, difference }
+  const summary = item.routeBase
+    ? 'Size change ' + (copy.size - item.routeBase.size) + ' B'
+    : difference
+  return { name, size: copy.size, difference: summary }
 }

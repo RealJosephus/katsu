@@ -54,7 +54,10 @@ export async function run<K extends Request['kind']>(
 ) {
   signal.throwIfAborted()
   const source =
-    'source' in request && request.kind !== 'open' && request.kind !== 'copy'
+    'source' in request &&
+    request.kind !== 'open' &&
+    request.kind !== 'copy' &&
+    request.kind !== 'editRoutes'
       ? request.source
       : undefined
   const reuse =

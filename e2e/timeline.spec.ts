@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { encode } from '@msgpack/msgpack'
+import { readFile } from 'node:fs/promises'
 import { writeStudio } from '../src/formats/studio/extension'
 import { snapshot } from '../src/io/patch'
 import { sampleTimeline } from '../tests/fixtures/timeline'
@@ -181,6 +182,141 @@ test('plays a worker-loaded route and rejects indices from a previous snapshot',
       [101, 901, false, true, 0.25, 4],
       [102, 902, true, true, 1.25, 98],
     ],
+  })
+})
+
+test('commits verified route revisions with history and saves shifted camera and Timeline fields', async ({
+  page,
+}) => {
+  const raw = await routeScene('1.0.4.2')
+  const file = await writeStudio(snapshot(new Blob([Uint8Array.from(raw)])), {
+    plugin: {
+      name: 'timeline',
+      value: encode([0, { sceneInfo: new TextDecoder().decode(sampleTimeline()) }]),
+    },
+  })
+  await openRuntime(page)
+  const downloading = page.waitForEvent('download')
+  const result = await page.evaluate(
+    async (bytes) => {
+      const { snapshot, Workspace, run, editStudioRoutes, saveCopy, changes } = window.runtime
+      const signal = new AbortController().signal
+      const source = snapshot(new File([Uint8Array.from(bytes)], 'Routes.png'))
+      const { asset } = await run({ kind: 'open', source, name: 'Routes.png' }, signal)
+      const { animation } = await run(
+        { kind: 'sceneAnimation', source, inspection: asset.inspection },
+        signal,
+      )
+      const workspace = new Workspace()
+      workspace.add([asset])
+      workspace.begin('camera/fov')
+      workspace.move(29)
+      workspace.finish()
+      workspace.begin('track/0/key/1')
+      workspace.move(0.875)
+      workspace.finish()
+      const route = animation.routeIndex.get(10)!
+      const edit = [
+        {
+          route,
+          name: 'Revised route',
+          loop: true,
+          points: [
+            {
+              index: 0,
+              key: 101,
+              speed: 5,
+              connection: 1,
+              aid: { key: 901, initialized: true, position: [1, 3, 7] },
+            },
+            { index: 1, key: 102, position: [3, 2, 1] },
+          ],
+        },
+      ] as const
+      const rev = workspace.revision
+      const noop = await editStudioRoutes(workspace, [{ route, loop: false }], signal)
+      const changed = await editStudioRoutes(workspace, edit, signal)
+      const steps = workspace.revision - rev
+      const next = workspace.selected!.asset
+      const failure = (e: unknown) => String(e)
+      const stale = await editStudioRoutes(workspace, edit, signal).then(() => '', failure)
+      workspace.undo()
+      const restored = workspace.selected!.asset === asset
+      workspace.redo()
+      const reapplied = workspace.selected!.asset === next
+      const updated = await run(
+        { kind: 'sceneAnimation', source: next.source, inspection: next.inspection },
+        signal,
+      )
+      const pending = editStudioRoutes(
+        workspace,
+        [{ route: updated.animation.routeIndex.get(10)!, active: false }],
+        signal,
+      ).then(() => '', failure)
+      workspace.duplicate()
+      const conflict = await pending
+      workspace.undo()
+      return {
+        noop,
+        changed,
+        steps,
+        stale,
+        restored,
+        reapplied,
+        conflict,
+        writes: changes(workspace.selected!).length,
+        saved: await saveCopy(workspace, signal),
+      }
+    },
+    Array.from(new Uint8Array(await file.arrayBuffer())),
+  )
+  const download = await downloading
+  expect(await download.failure()).toBeNull()
+  const saved = await readFile(await download.path())
+  expect(result).toEqual({
+    noop: false,
+    changed: true,
+    steps: 1,
+    stale: expect.stringContaining('Source version'),
+    restored: true,
+    reapplied: true,
+    conflict: expect.stringContaining('Document changed'),
+    writes: 2,
+    saved: {
+      name: 'Routes.copy.png',
+      size: saved.length,
+      difference: 'Size change ' + (saved.length - file.size) + ' B',
+    },
+  })
+  const reopened = await page.evaluate(async (bytes) => {
+    const { snapshot, run } = window.runtime
+    const source = snapshot(new File([Uint8Array.from(bytes)], 'Reopened.png'))
+    const signal = new AbortController().signal
+    const { asset } = await run({ kind: 'open', source, name: 'Reopened.png' }, signal)
+    const input = { source, inspection: asset.inspection }
+    const { animation } = await run({ kind: 'sceneAnimation', ...input }, signal)
+    const index = animation.routeIndex.get(10)!
+    const { controls } = await run({ kind: 'routeControls', ...input, index }, signal)
+    return {
+      name: animation.objects[0]!.name,
+      active: index.active,
+      loop: index.loop,
+      camera: asset.fields.find((f) => f.id === 'camera/fov')!.value,
+      scale: animation.tracks[0]!.keys[1]!.value,
+      speed: controls.points[0]!.speed,
+      aid: controls.points[0]!.aid!.position,
+      end: controls.points[1]!.position,
+    }
+  }, Array.from(saved))
+  expect(reopened).toEqual({
+    name: 'Revised route',
+    active: true,
+    loop: true,
+    camera: 29,
+    scale: 0.875,
+    speed: 5,
+    aid: [1, 3, 7],
+    end: [3, 2, 1],
   })
 })
 
