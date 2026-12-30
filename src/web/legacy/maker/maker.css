@@ -1,0 +1,174 @@
+.kk-maker {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  font:
+    16px Arial,
+    sans-serif;
+  color: #fff;
+  pointer-events: none;
+  user-select: none;
+}
+.kk-maker * {
+  box-sizing: border-box;
+}
+.kk-maker button,
+.kk-maker input {
+  appearance: none;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  border-radius: 0;
+  text-align: center;
+}
+.kk-maker button,
+.kk-maker input,
+.kk-maker .kk-thumb {
+  transition: filter 100ms linear;
+}
+.kk-maker button,
+.kk-maker .kk-slider {
+  touch-action: none;
+}
+.kk-maker :is(button, input):is(:hover, :focus),
+.kk-maker .kk-slider:is(:hover, :focus) .kk-thumb {
+  filter: brightness(0.9608);
+}
+.kk-maker :is(button, input):active,
+.kk-maker .kk-slider:active .kk-thumb {
+  filter: brightness(0.7843);
+}
+.kk-maker :focus {
+  outline: none;
+}
+.kk-maker .kk-canvas {
+  position: absolute;
+  width: 1920px;
+  height: 1080px;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+.kk-maker .kk-categories {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  display: flex;
+  gap: 8px;
+}
+.kk-maker .kk-categories button {
+  width: 64px;
+  height: 64px;
+  pointer-events: auto;
+}
+.kk-maker .kk-face {
+  background-image: var(--kk-mm_face);
+}
+.kk-maker .kk-face[aria-pressed='true'] {
+  background-image: var(--kk-mm_face_on);
+}
+.kk-maker .kk-body {
+  background-image: var(--kk-mm_body);
+}
+.kk-maker .kk-body[aria-pressed='true'] {
+  background-image: var(--kk-mm_body_on);
+}
+.kk-maker .kk-menu {
+  position: absolute;
+  top: 96px;
+  left: 4px;
+}
+.kk-maker .kk-menu button {
+  position: absolute;
+  left: 0;
+  width: 120px;
+  height: 32px;
+  pointer-events: auto;
+  border: 6px solid transparent;
+  border-image: var(--kk-sm_base) 6 fill stretch;
+  font-size: 21px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+.kk-maker .kk-menu button[aria-pressed='true'] {
+  border-width: 6px 6px 5px;
+  border-image: var(--kk-sm_select) 6 6 5 fill stretch;
+}
+.kk-maker .kk-properties {
+  position: absolute;
+  left: 148px;
+  top: 96px;
+  width: 456px;
+  background: rgb(0 0 0 / 90.196%);
+  pointer-events: auto;
+}
+.kk-maker .kk-row {
+  position: relative;
+  height: 36px;
+  width: 456px;
+}
+.kk-maker .kk-label {
+  position: absolute;
+  left: 8px;
+  top: 9px;
+  width: 160px;
+  height: 18px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.kk-maker .kk-slider {
+  position: absolute;
+  left: 176px;
+  top: 8px;
+  width: 144px;
+  height: 20px;
+}
+.kk-maker .kk-track,
+.kk-maker .kk-fill {
+  position: absolute;
+  left: 0;
+  top: 5px;
+  height: 10px;
+  width: 144px;
+  border: solid transparent;
+  border-width: 0;
+  border-image: var(--kk-sld_bar_01) 10 fill / 5px 10px stretch;
+  pointer-events: none;
+}
+.kk-maker .kk-track {
+  filter: brightness(0.6667);
+}
+.kk-maker .kk-thumb {
+  position: absolute;
+  top: 0;
+  width: 20px;
+  height: 20px;
+  background: var(--kk-sld_thumb_01) center / contain;
+  pointer-events: none;
+}
+.kk-maker .kk-number {
+  position: absolute;
+  top: 6px;
+  left: 344px;
+  width: 40px;
+  height: 24px;
+  font-size: 14px;
+  line-height: 22px;
+  user-select: text;
+  border: 1px solid transparent;
+  border-image: var(--kk-rect_01_01) 6 fill / 6px stretch;
+}
+.kk-maker .kk-reset {
+  position: absolute;
+  left: 394px;
+  top: 6px;
+  width: 54px;
+  height: 24px;
+  color: #323232;
+  font-size: 18px;
+  line-height: 20px;
+  border-image: var(--kk-btn_02) 13 fill / 12px 13px stretch;
+}

@@ -1,0 +1,218 @@
+import { expect, test, type Page } from '@playwright/test'
+import type { Workspace } from '../src/document/workspace'
+import { sampleCard } from '../tests/fixtures/kk'
+import { makerSkinFiles } from '../tests/fixtures/maker'
+import { openRuntime } from './browser'
+
+declare global {
+  interface Window {
+    makerDocument: Workspace
+  }
+}
+
+async function openMaker(page: Page, unlock = false) {
+  await page.setViewportSize({ width: 1920, height: 1080 })
+  await openRuntime(page)
+  const { assets, resource } = makerSkinFiles()
+  await page.evaluate(
+    async ({ index, stream, card, unlock }) => {
+      const path = '/web/legacy/maker.js'
+      const { loadMakerSkin, mountMakerShapes }: typeof import('../src/web/legacy/maker') =
+        await import(path)
+      const controller = new AbortController()
+      const { signal } = controller
+      const name = 'sharedassets2.assets'
+      const skin = await loadMakerSkin(
+        new File([Uint8Array.from(index)], name),
+        new File([Uint8Array.from(stream)], name + '.resS'),
+        signal,
+      )
+      const w = (window.makerDocument = new window.runtime.Workspace())
+      const source = new File([Uint8Array.from(card)], 'Character.png')
+      const { loaded } = await window.runtime.openFiles(w, [source], signal)
+      const original = loaded[0]!
+      const copy = Uint8Array.from(card)
+      const chin = original.fields.find((f) => f.id === 'f6')!
+      new DataView(copy.buffer).setFloat32(chin.offset, 0.125)
+      const { asset } = await window.runtime.run(
+        { kind: 'open', source: window.runtime.snapshot(new Blob([copy])), name: 'Default.png' },
+        signal,
+      )
+      mountMakerShapes(document.body.appendChild(document.createElement('main')), w, {
+        defaults: [asset],
+        skin,
+        ...(unlock && { sliderUnlocker: { minimum: -1, maximum: 2 } }),
+      })
+    },
+    {
+      index: Array.from(assets),
+      stream: Array.from(resource),
+      card: Array.from(sampleCard()),
+      unlock,
+    },
+  )
+  await expect(page.getByRole('slider')).toHaveCount(5)
+}
+
+test('loads both shape menus in native positions and saves one field through a worker', async ({
+  page,
+}) => {
+  await openMaker(page)
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  expect(await button('Face').boundingBox()).toEqual({ x: 4, y: 4, width: 64, height: 64 })
+  expect(await button('Body').boundingBox()).toEqual({ x: 76, y: 4, width: 64, height: 64 })
+  expect(await button('Ears').boundingBox()).toEqual({ x: 4, y: 136, width: 120, height: 32 })
+  await button('Chin').click()
+  const jaw = page.getByRole('textbox', { name: 'Lower jaw height (%)' })
+  await expect(jaw).toHaveValue('50')
+  expect(await jaw.boundingBox()).toEqual({ x: 492, y: 102, width: 40, height: 24 })
+  await jaw.focus()
+  await page.keyboard.type('47.5')
+  await expect(jaw).toHaveValue('475')
+  await jaw.press('Enter')
+  await expect(jaw).toHaveValue('100')
+  await jaw.fill('42')
+  await jaw.press('Escape')
+  await expect(jaw).toHaveValue('100')
+  await button('Body').click()
+  for (const [label, slot, n] of [
+    ['Upper body', 2, 8],
+    ['Lower body', 3, 8],
+    ['Arms', 4, 7],
+    ['Legs', 5, 9],
+  ] as const) {
+    expect(await button(label).boundingBox()).toEqual({
+      x: 4,
+      y: 96 + 40 * slot,
+      width: 120,
+      height: 32,
+    })
+    await button(label).click()
+    await expect(button(label)).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByRole('slider')).toHaveCount(n)
+  }
+  await button('Face').click()
+  await expect(button('Chin')).toHaveAttribute('aria-pressed', 'true')
+  await expect(jaw).toHaveValue('100')
+  await button('Reset').first().click()
+  await expect(jaw).toHaveValue('12')
+  await page.evaluate(() => window.makerDocument.undo())
+  await expect(jaw).toHaveValue('100')
+  await page.evaluate(() => window.makerDocument.redo())
+  await expect(jaw).toHaveValue('12')
+  const result = await page.evaluate(async () => {
+    const w = window.makerDocument
+    const { run, changes, snapshot } = window.runtime
+    const signal = new AbortController().signal
+    const item = w.selected!
+    const { copy } = await run(
+      { kind: 'copy', source: item.asset.source, edits: changes(item) },
+      signal,
+    )
+    const { asset } = await run({ kind: 'open', source: snapshot(copy), name: 'Saved.png' }, signal)
+    return {
+      revision: w.revision,
+      fields: asset.fields.filter((f) => f.value !== 0.5).map((f) => [f.id, f.value]),
+    }
+  })
+  expect(result).toEqual({ revision: 5, fields: [['f6', 0.125]] })
+})
+
+test('keeps a single drag revision and cancels capture on blur and selection changes', async ({
+  page,
+}) => {
+  await openMaker(page)
+  const slider = page.getByRole('slider').first()
+  const input = page.getByRole('textbox').first()
+  expect(await slider.boundingBox()).toEqual({ x: 324, y: 104, width: 144, height: 20 })
+  const state = () =>
+    page.evaluate(() => {
+      const w = window.makerDocument
+      return [w.revision, w.preview?.value ?? null, w.selected!.writes.length]
+    })
+  await page.mouse.move(396, 114)
+  await page.mouse.down()
+  await page.mouse.move(427, 114, { steps: 5 })
+  expect(await state()).toEqual([1, 0.75, 0])
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+  await page.mouse.up()
+  expect(await state()).toEqual([1, null, 0])
+  await page.mouse.move(396, 114)
+  await page.mouse.down()
+  await page.mouse.move(365, 114, { steps: 4 })
+  await page.mouse.up()
+  expect(await state()).toEqual([2, null, 1])
+  await expect(input).toHaveValue('25')
+  await slider.press('ArrowRight')
+  await expect(input).toHaveValue('35')
+  await slider.hover()
+  await page.mouse.wheel(0, -100)
+  await expect(input).toHaveValue('34')
+  await page.mouse.down()
+  await page.mouse.move(460, 114)
+  await page.evaluate(() => window.makerDocument.duplicate())
+  await page.mouse.up()
+  await expect(input).toHaveValue('34')
+  expect(await state()).toEqual([5, null, 1])
+})
+
+test('retains the extended slider span until a numeric submission or reset', async ({ page }) => {
+  await openMaker(page, true)
+  const slider = page.getByRole('slider').first()
+  const input = page.getByRole('textbox').first()
+  await input.focus()
+  await page.keyboard.type('47.5')
+  await input.press('Enter')
+  await expect(input).toHaveValue('475')
+  await expect(slider).toHaveAttribute('aria-valuemax', '500')
+  await slider.press('ArrowLeft')
+  await expect(input).toHaveValue('415')
+  await slider.click({ position: { x: 72, y: 10 } })
+  await expect(input).toHaveValue('200')
+  await expect(slider).toHaveAttribute('aria-valuemax', '500')
+  await input.fill('-124')
+  await input.press('Tab')
+  await expect(slider).toHaveAttribute('aria-valuemin', '-200')
+  await expect(slider).toHaveAttribute('aria-valuemax', '200')
+  await page.getByRole('button', { name: 'Reset' }).first().click()
+  await expect(slider).toHaveAttribute('aria-valuemin', '-100')
+  await expect(input).toHaveValue('50')
+})
+
+test.describe('touch', () => {
+  test.use({ hasTouch: true })
+  test('scales with the viewport and prevents a cancelled pointer from reaching history', async ({
+    page,
+  }) => {
+    await openMaker(page)
+    await page.setViewportSize({ width: 960, height: 540 })
+    const slider = page.getByRole('slider').first()
+    await expect.poll(() => slider.boundingBox()).toEqual({ x: 162, y: 52, width: 72, height: 10 })
+    await page.touchscreen.tap(214, 57)
+    await expect(page.getByRole('textbox').first()).toHaveValue('75')
+    await slider.evaluate((node) =>
+      node.addEventListener(
+        'pointerdown',
+        (event) => {
+          node.setAttribute('data-pointer', String((event as PointerEvent).pointerId))
+        },
+        { once: true },
+      ),
+    )
+    await page.mouse.move(214, 57)
+    await page.mouse.down()
+    await page.mouse.move(183, 57)
+    await expect(page.getByRole('textbox').first()).toHaveValue('25')
+    await slider.evaluate((node) =>
+      node.dispatchEvent(
+        new PointerEvent('pointercancel', {
+          bubbles: true,
+          pointerId: Number(node.getAttribute('data-pointer')),
+        }),
+      ),
+    )
+    await page.mouse.up()
+    await expect(page.getByRole('textbox').first()).toHaveValue('75')
+    expect(await page.evaluate(() => window.makerDocument.revision)).toBe(2)
+  })
+})
