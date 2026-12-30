@@ -197,12 +197,18 @@ it('separates lower waist card values, display limits and live pose input withou
       hip = makerFields(card).get('b27')!
     const stored = Math.fround(value)
     const endpoint = value < 0 ? 0 : 1
-    const state = () => makerSliderState(w, width, unlocked)
+    const state = () => makerSliderState(w, width)
     expect(state()).toEqual({
       stored,
       displayed: endpoint,
       effective: stored,
       range: { minimum: 0, maximum: 1 },
+    })
+    expect(makerSliderState(w, width, unlocked)).toEqual({
+      stored,
+      displayed: stored,
+      effective: stored,
+      range: value < 0 ? { minimum: -1, maximum: 1 } : { minimum: 0, maximum: 2 },
     })
     expect(makerSliderState(w, hip, unlocked)).toEqual({
       stored,

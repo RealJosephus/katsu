@@ -569,45 +569,61 @@ test('uses the measured lower waist range on both pages with extended numeric en
   }
 })
 
-test('only overwrites an outlying lower waist at the displayed endpoint on explicit edits', async ({
-  page,
-}) => {
-  await openMaker(page, true, true)
-  await page.evaluate(async () => {
-    const w = window.makerDocument
-    const { snapshot, run } = window.runtime
-    const original = w.selected!.asset
-    const data = await original.source.blob.arrayBuffer()
-    new DataView(data).setFloat32(original.fields.find((f) => f.id === 'b24')!.offset, -0.08)
-    const { asset } = await run(
-      { kind: 'open', source: snapshot(new Blob([data])), name: 'Outlier.png' },
-      new AbortController().signal,
-    )
-    w.replace(asset, w.capture())
-  })
-  await page.getByRole('button', { name: 'Body', exact: true }).click()
-  await page.getByRole('button', { name: 'Lower body' }).click()
-  const row = page.getByRole('group', { name: 'Lower waist width', exact: true })
-  const slider = row.getByRole('slider')
-  const input = row.getByRole('textbox')
-  const changes = () => page.evaluate(() => window.runtime.changes(window.makerDocument.selected!))
-  await expect(input).toHaveValue('0')
-  await slider.press('ArrowLeft')
-  await input.focus()
-  await input.press('Enter')
-  expect(await changes()).toEqual([])
-  await input.fill('00')
-  await input.press('Enter')
-  expect(await changes()).toEqual([{ field: 'b24', value: 0 }])
-  await page.evaluate(() => window.makerDocument.undo())
-  expect(await changes()).toEqual([])
-  await input.fill('-8')
-  await input.press('Enter')
-  await expect(input).toHaveValue('-8')
-  await expect(slider).toHaveAttribute('aria-valuemin', '-100')
-  expect(await changes()).toEqual([])
-  await row.getByRole('button', { name: 'Reset' }).click()
-  await expect(input).toHaveValue('50')
-  await expect(slider).toHaveAttribute('aria-valuemin', '0')
-  expect(await changes()).toEqual([{ field: 'b24', value: 0.5 }])
-})
+for (const unlock of [false, true])
+  test(
+    'refreshes an outlying waist without writing the card in ' +
+      (unlock ? 'extended' : 'stock') +
+      ' mode',
+    async ({ page }) => {
+      await openMaker(page, unlock, true)
+      await page.evaluate(async () => {
+        const w = window.makerDocument
+        const { snapshot, run } = window.runtime
+        const original = w.selected!.asset
+        const data = await original.source.blob.arrayBuffer()
+        new DataView(data).setFloat32(original.fields.find((f) => f.id === 'b24')!.offset, -0.08)
+        const { asset } = await run(
+          { kind: 'open', source: snapshot(new Blob([data])), name: 'Outlier.png' },
+          new AbortController().signal,
+        )
+        w.replace(asset, w.capture())
+      })
+      await page.getByRole('button', { name: 'Body', exact: true }).click()
+      await page.getByRole('button', { name: 'Lower body' }).click()
+      const row = page.getByRole('group', { name: 'Lower waist width', exact: true })
+      const slider = row.getByRole('slider')
+      const input = row.getByRole('textbox')
+      const changes = () =>
+        page.evaluate(() => window.runtime.changes(window.makerDocument.selected!))
+      if (unlock) {
+        await expect(input).toHaveValue('-8')
+        await expect(slider).toHaveAttribute('aria-valuemin', '-100')
+        await expect(slider).toHaveAttribute('aria-valuemax', '100')
+      } else {
+        await expect(input).toHaveValue('0')
+        await expect(slider).toHaveAttribute('aria-valuemin', '0')
+        await slider.press('ArrowLeft')
+      }
+      await input.focus()
+      await input.press('Enter')
+      expect(await changes()).toEqual([])
+      await input.fill('00')
+      await input.press('Enter')
+      expect(await changes()).toEqual([{ field: 'b24', value: 0 }])
+      await page.evaluate(() => window.makerDocument.undo())
+      expect(await changes()).toEqual([])
+      if (unlock) {
+        await input.fill('-8')
+        await input.press('Enter')
+        await expect(input).toHaveValue('-8')
+        await expect(slider).toHaveAttribute('aria-valuemin', '-100')
+        expect(await changes()).toEqual([])
+      } else {
+        await expect(input).toHaveValue('0')
+      }
+      await row.getByRole('button', { name: 'Reset' }).click()
+      await expect(input).toHaveValue('50')
+      await expect(slider).toHaveAttribute('aria-valuemin', '0')
+      expect(await changes()).toEqual([{ field: 'b24', value: 0.5 }])
+    },
+  )

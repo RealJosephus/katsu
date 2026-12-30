@@ -118,8 +118,8 @@ export function makerPosition(value: number, { minimum, maximum }: SliderLimits)
 }
 
 /** Slider Unlocker patches the numeric input for lower waist width but
- * leaves its initial drag range at 0..1 on both pages. Explicit numeric
- * submissions expand from those endpoints, independently of hip angle. */
+ * leaves its base drag range at 0..1 on both pages. A full panel refresh
+ * or numeric entry expands from those endpoints, independently of hip angle. */
 export function makerFieldRange(field: Field, value: number, limits?: SliderLimits) {
   return makerRange(value, limits && field.id === 'b24' ? stock : limits)
 }
@@ -133,9 +133,7 @@ export function makerSliderState(
   retained?: SliderLimits,
 ) {
   const effective = makerValue(workspace, field)
-  const initialWidth =
-    field.id === 'b24' && !workspace.selected!.writes.some((w) => w.field === field.id)
-  const range = retained ?? (initialWidth ? stock : makerFieldRange(field, effective, limits))
+  const range = retained ?? makerFieldRange(field, effective, limits)
   return { stored: field.value, displayed: makerPosition(effective, range), effective, range }
 }
 
