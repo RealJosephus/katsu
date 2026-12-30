@@ -5,7 +5,17 @@ import { memorySource, span } from '../../src/io/source'
 import { createMotion } from '../../src/timeline/motion'
 import { createPlayback } from '../../src/timeline/playback'
 import { studioMotion } from '../../src/timeline/studio'
-import { studioItemBaseBranch, studioItemRig } from '../../src/timeline/studioItem'
+import {
+  studioItemBaseBranch,
+  studioItemRig,
+  studioItemFKBranch,
+} from '../../src/timeline/studioItem'
+import { readSceneAnimation } from '../../src/document/scene'
+import { readItemControls } from '../../src/formats/studio/controls'
+import { studioItemBoneCatalog, readStudioItemBones } from '../../src/formats/studio/itemBones'
+import { readTimeline } from '../../src/timeline'
+import { sampleStudioWithFolders } from '../fixtures/studio'
+import { studioTables } from '../fixtures/studioTable'
 import { studioHierarchy, studioRoot, mountStudioMotion } from '../../src/timeline/studioRig'
 import { child, parent, rigFixture } from '../assets/rigFixture'
 
@@ -63,6 +73,68 @@ async function prefab() {
     hierarchy: { ...hierarchy, nodes },
   }
 }
+
+it('uses the registered item bone, retaining disabled guide axes and the original dynamic request', async () => {
+  const bytes = studioTables([
+    { name: 'ItemBoneList_06_03', rows: [['Id'], ['invalid'], ['8', '', 'Hook']] },
+  ])
+  const file = memorySource(bytes)
+  const lists = await readStudioItemBones(file, await readSerializedFile(file))
+  expect(lists).toHaveLength(1)
+  expect(lists[0]).toMatchObject({ group: 6, category: 3, number: 8, names: ['Hook'], row: 2 })
+  const resolve = studioItemBoneCatalog([
+    { path: 'studio/info/01.unity3d', lists },
+    { path: 'studio/info/00.unity3d', lists: [{ ...lists[0]!, names: ['Old'] }] },
+  ])
+  const input = memorySource(sampleStudioWithFolders([], { ...item, bones: ['Old', 'Hook'] }))
+  const scene = await readSceneAnimation(input)
+  const controls = await readItemControls(input, scene.itemControlIndex.get(12)!)
+  const rig = studioItemRig(definition, await prefab(), 3)
+  const root = studioRoot({ ...object, key: 12 }, [], 3)
+  const branch = studioItemFKBranch(root, rig, scene, controls, resolve)
+  expect(branch.bindings).toEqual([
+    { name: 'Hook', key: 502, mount: 'object/12/item/' + child, active: true },
+  ])
+  expect(branch.issues).toEqual([{ name: 'Old', reason: 'Unregistered item bone' }])
+  expect(branch.dynamic).toBe(false)
+  expect(controls.dynamic).toBe(true)
+  expect(branch.mounts[0]!.rotation).toEqual([
+    0,
+    expect.closeTo(Math.SQRT1_2, 14),
+    0,
+    expect.closeTo(Math.SQRT1_2, 14),
+  ])
+  const inactive = studioItemFKBranch(root, rig, scene, { ...controls, enabled: false }, resolve)
+  expect(inactive.mounts[0]!.rotation).toEqual([0, 0, 1, 0])
+  expect(inactive.dynamic).toBe(true)
+  expect(() => studioItemFKBranch(root, rig, scene, { ...controls, key: 22 }, resolve)).toThrow(
+    'Stale',
+  )
+  const xml = new TextEncoder().encode(
+    '<root>' +
+      ['Pos', 'Rot']
+        .map(
+          (axis) =>
+            '<interpolable owner="Timeline" id="guideObject' +
+            axis +
+            '" objectIndex="0" guideObjectPath="Hook"><keyframe time="0" valueX="1" valueY="0" valueZ="0" valueW="0"/></interpolable>',
+        )
+        .join('') +
+      '</root>',
+  )
+  const bound = studioMotion(readTimeline(xml).tracks, {
+    sceneId: 'prop',
+    objects: [{ key: 12, kind: 1 }],
+    rigs: new Map([[12, rig]]),
+  })
+  const p = mountStudioMotion(bound, 'prop', [root, ...branch.mounts])
+  expect(p.unbound).toEqual([])
+  expect(p.guideOnly.map((g) => g.axis)).toEqual(['position'])
+  const frame = createMotion(p).sample(createPlayback().current)
+  const node = p.channels.get(branch.mounts[0]!.id)!
+  expect(frame.value(node.rotation)).toEqual([1, 0, 0, 0])
+  expect(frame.value(node.position)).toEqual([1, 2, -1])
+})
 
 it('mounts saved children and constraint endpoints on the selected prefab before animation', async () => {
   const rig = studioItemRig(definition, await prefab(), 5)

@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import { readStudioItemPackage, studioItemResolver } from '../../src/formats/studio/itemPackages'
 import { studioItemCatalog } from '../../src/formats/studio/items'
+import { studioItemBoneCatalog } from '../../src/formats/studio/itemBones'
 import { byteSource, memorySource, span } from '../../src/io/source'
 import { archive } from '../assets/archive'
 
@@ -25,6 +26,30 @@ const reference = {
   category: 0,
 }
 const refs = new Map([[9, reference]])
+
+it('matches generated item bone lists by original category and enforces the package snapshot', async () => {
+  const { bytes } = archive([
+    manifest,
+    { name: props, bytes: Buffer.of(1) },
+    { name: sheet, bytes: Buffer.from('No\n' + row) },
+    {
+      name: 'abdata/studio/info/vendor/ItemBoneList_07_02_generated.csv',
+      bytes: Buffer.from('No\n43,Axis,Hook,,'),
+    },
+  ])
+  const source = memorySource(bytes)
+  expect((await readStudioItemPackage(source)).bones).toEqual([])
+  const pkg = await readStudioItemPackage(source, undefined, true)
+  const resolve = studioItemBoneCatalog([], [pkg])
+  const entry = pkg.entries[0]!
+  expect(resolve(entry)?.names).toEqual(['Axis', 'Hook'])
+  expect(resolve({ ...entry, category: 1 })).toBeUndefined()
+  expect(resolve({ ...entry, guid: 'other' })).toBeUndefined()
+  expect(() => resolve({ ...entry, record: { ...entry.record, version: 'changed' } })).toThrow(
+    'Source version',
+  )
+  expect(() => studioItemBoneCatalog([], [pkg, pkg])).toThrow('Ambiguous')
+})
 const item = { number: 43, group: 7, category: 2, speed: 1 }
 function pack(lines: string, paths = [props]) {
   const body = Buffer.concat([Buffer.of(0x88, 0x0d), Buffer.from(lines)])

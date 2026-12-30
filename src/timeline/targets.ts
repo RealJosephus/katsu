@@ -211,7 +211,7 @@ export function studioTargets(input: StudioTargets) {
     const missing = () => failure('missing', 'Missing target ' + path)
     const ambiguous = () => failure('ambiguous', 'Ambiguous target ' + path)
     const item = items.get(object.key)
-    if (item && owner === 'NodesConstraints') {
+    if (item && (owner === 'NodesConstraints' || owner === 'Timeline')) {
       const id = item.itemPaths.get(path)
       if (id === undefined) return missing()
       if (id === null) return ambiguous()

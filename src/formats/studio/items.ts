@@ -108,6 +108,17 @@ function order(list: StudioItemList) {
   return { list, group, category, version }
 }
 
+export function orderedStudioInfo<T>(bundles: readonly { path: string; lists: readonly T[] }[]) {
+  const sources = new Map<string, readonly T[]>()
+  for (const { path, lists } of bundles) {
+    const source = path.toLowerCase()
+    if (!/^studio\/info\/\d+\.unity3d$/.test(source) || sources.has(source))
+      throw new Error('Invalid or duplicate Studio info bundle ' + path)
+    sources.set(source, lists)
+  }
+  return [...sources.keys()].sort().map((source) => ({ source, lists: sources.get(source)! }))
+}
+
 /** Base Studio info bundles load in path order, then by numeric group, category and version.
  *  Each record uses its own columns for lookup, independently of the sheet name. */
 export function studioItemCatalog(
@@ -115,16 +126,8 @@ export function studioItemCatalog(
 ) {
   const entries = new Map<string, StudioItemDefinition>()
   const replaced: StudioItemDefinition[] = []
-  const sources = new Map<string, readonly StudioItemList[]>()
-  for (const { path, lists } of bundles) {
-    const source = path.toLowerCase()
-    if (!/^studio\/info\/\d+\.unity3d$/.test(source) || sources.has(source))
-      throw new Error('Invalid or duplicate Studio info bundle ' + path)
-    sources.set(source, lists)
-  }
-  for (const source of [...sources.keys()].sort()) {
-    const ordered = sources
-      .get(source)!
+  for (const { source, lists } of orderedStudioInfo(bundles)) {
+    const ordered = lists
       .map(order)
       .sort((a, b) => a.group - b.group || a.category - b.category || a.version - b.version)
     let previous: string | undefined

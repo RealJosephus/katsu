@@ -11,6 +11,7 @@ import { readStudioSkeleton } from '../formats/studio/skeleton'
 import { readStudioTable } from '../formats/studio/table'
 import { readStudioItemLists } from '../formats/studio/items'
 import { readStudioItemPackage } from '../formats/studio/itemPackages'
+import { readStudioItemBones } from '../formats/studio/itemBones'
 import type { Asset, Edit } from '../document/workspace'
 import { inspectionReader } from '../document/inspection'
 import { sha256 } from '../io/digest'
@@ -44,11 +45,12 @@ export type Request =
   | ({ kind: 'studioSkeleton' } & BundleInput)
   | ({ kind: 'studioTable'; name: string } & BundleInput)
   | ({ kind: 'studioItemLists' } & BundleInput)
+  | ({ kind: 'studioItemBones' } & BundleInput)
   | ({ kind: 'geometry' } & BundleInput)
   | ({ kind: 'avatarGeometry' } & FileInput)
   | ({ kind: 'modelGeometry' } & FileInput)
   | ({ kind: 'sceneAnimation' } & FileInput)
-  | ({ kind: 'studioItemPackage' } & FileInput)
+  | ({ kind: 'studioItemPackage'; includeBones?: boolean } & FileInput)
   | ({ kind: 'actorControls'; index: ControlIndex } & FileInput)
   | ({ kind: 'itemControls'; index: ItemControlIndex } & FileInput)
   | ({ kind: 'actorRigControls'; index: ControlIndex } & FileInput)
@@ -87,7 +89,10 @@ export async function execute(request: Request) {
     }
     case 'studioItemPackage': {
       const input = await inspectionReader(source, request.inspection)
-      return { kind: request.kind, items: await readStudioItemPackage(input) }
+      return {
+        kind: request.kind,
+        items: await readStudioItemPackage(input, undefined, request.includeBones),
+      }
     }
     case 'sceneAnimation': {
       const input = await inspectionReader(source, request.inspection)
@@ -109,6 +114,7 @@ export async function execute(request: Request) {
     case 'studioSkeleton':
     case 'studioTable':
     case 'studioItemLists':
+    case 'studioItemBones':
     case 'geometry':
     case 'logical': {
       const input = await inspectionReader(source, request.inspection)
@@ -116,6 +122,9 @@ export async function execute(request: Request) {
         const file = cachedUnityFile(input, request.directory, request.ordinal, decodeUnityBlock)
         try {
           const data = await readSerializedFile(file)
+          if (request.kind === 'studioItemBones') {
+            return { kind: request.kind, bones: await readStudioItemBones(file, data) }
+          }
           if (request.kind === 'studioItemLists') {
             const lists = await readStudioItemLists(file, data)
             return { kind: request.kind, lists }

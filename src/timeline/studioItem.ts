@@ -1,9 +1,12 @@
 import type { RigNode, UnityHierarchy } from '../assets/rig'
 import type { StudioItem } from '../formats/studio'
+import type { ItemControls } from '../formats/studio/controls'
+import type { studioItemBoneCatalog } from '../formats/studio/itemBones'
+import type { StudioReference } from '../formats/studio/resolver'
 import type { StudioItemDefinition } from '../formats/studio/items'
 import type { StudioPackageItem } from '../formats/studio/itemPackages'
 import { assertOrigin } from '../io/source'
-import type { StudioMount } from './studioRig'
+import { studioRotation, type StudioMount } from './studioRig'
 
 /** Select a single prefab in an already resolved bundle. PathIDs are local to this file. */
 export function studioItemRig(
@@ -103,12 +106,18 @@ export function studioItemBaseBranch(
   object: StudioMount,
   rig: ReturnType<typeof studioItemRig>,
   index: ReadonlyMap<number, StudioItem>,
+  references?: ReadonlyMap<number, StudioReference> | null,
 ) {
   const { address } = object
   const key = address?.objectKey
   const item = key == null ? undefined : index.get(key)
   const { definition } = rig
+  const ref = key == null ? undefined : references?.get(key)
   if (
+    references === null ||
+    ('guid' in definition
+      ? !ref || ref.key !== key || ref.guid !== definition.guid || ref.slot !== definition.number
+      : !!ref) ||
     !address ||
     address.kind !== 'root' ||
     address.generation !== rig.generation ||
@@ -134,4 +143,57 @@ export function studioItemBaseBranch(
   const attachments = new Map<null, string>()
   if (rig.attachment !== null) attachments.set(null, id(rig.attachment))
   return { mounts, attachments, issue: rig.issue, animated: definition.animated, speed: item.speed }
+}
+
+/** ItemFKCtrl registers only named bones in ItemBoneList. The stored dynamic
+ * bone request survives FK activation and resumes when the controller stops. */
+export function studioItemFKBranch(
+  root: StudioMount,
+  rig: ReturnType<typeof studioItemRig>,
+  scene: {
+    readonly itemIndex: ReadonlyMap<number, StudioItem>
+    readonly references: ReadonlyMap<number, StudioReference> | null
+  },
+  controls: ItemControls,
+  resolve: ReturnType<typeof studioItemBoneCatalog>,
+) {
+  if (controls.key !== root.address?.objectKey) throw new Error('Stale Studio item controls')
+  const base = studioItemBaseBranch(root, rig, scene.itemIndex, scene.references)
+  const registration = resolve(rig.definition)
+  const names = new Set(registration?.names)
+  const active = names.size > 0 && controls.enabled
+  const first = new Map<string, number>()
+  for (const [i, { node }] of rig.nodes.entries())
+    if (!first.has(node.name)) first.set(node.name, i)
+  const issues: { name: string; reason: string }[] = []
+  const bindings: { name: string; key: number; mount: string; active: boolean }[] = []
+  for (const name of names) {
+    const index = first.get(name)
+    const target = controls.targets.get(name)
+    if (index === undefined || !target) {
+      issues.push({
+        name,
+        reason: index === undefined ? 'Missing item transform' : 'Missing saved item control',
+      })
+      continue
+    }
+    const mount = base.mounts[index]!
+    base.mounts[index] = {
+      ...mount,
+      activeFK: active,
+      rotation: active ? studioRotation(target.rotation) : mount.rotation,
+      localGuide: ['rotation'],
+      guideOnly: { position: target.position, scale: target.scale },
+    }
+    bindings.push({ name, key: target.key, mount: mount.id, active })
+  }
+  for (const name of controls.targets.keys())
+    if (!names.has(name)) issues.push({ name, reason: 'Unregistered item bone' })
+  return {
+    ...base,
+    bindings,
+    issues,
+    normalizedTime: controls.normalizedTime,
+    dynamic: active ? false : controls.dynamic,
+  }
 }

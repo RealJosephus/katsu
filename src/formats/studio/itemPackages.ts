@@ -5,6 +5,8 @@ import type { ByteSource, Span } from '../../io/source'
 import type { StudioItem } from './index'
 import { studioItemRow, type StudioItemEntry, type studioItemCatalog } from './items'
 import type { StudioReference } from './resolver'
+import { itemBoneRow, type StudioItemBones } from './itemBones'
+import { tableInteger } from './table'
 
 export interface StudioPackageItem extends StudioItemEntry {
   readonly guid: string
@@ -18,10 +20,10 @@ export interface StudioPackageItem extends StudioItemEntry {
 
 const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 const sheet = /^abdata\/studio\/info\/(?:[^/]+\/)*itemlist_[^/]+\.csv$/i
+const boneSheet = /^abdata\/studio\/info\/(?:[^/]+\/)*itembonelist_\d+_\d+(?:_generated)?\.csv$/i
 
 /** Sideloader trims and splits physical lines on commas. The second line may be another header. */
-function rows(bytes: Uint8Array, name: string) {
-  const result: StudioItemEntry[] = []
+function* rows(bytes: Uint8Array, name: string) {
   let start = 0
   for (let row = 0; start < bytes.length; row++) {
     let end = start
@@ -32,16 +34,18 @@ function rows(bytes: Uint8Array, name: string) {
     if (!row) continue
     const line = text.decode(raw).trim()
     if (row > 1 && !line.includes(',')) break
-    const entry = studioItemRow(name, row, line.split(','))
-    if (!entry && row === 1) continue
-    if (!entry) throw new Error('Invalid Studio item CSV ' + name + ' row ' + row)
-    result.push(entry)
+    const values = line.split(',')
+    if (row === 1 && tableInteger(values[0]) === undefined) continue
+    yield { row, values }
   }
-  return result
 }
 
 /** Read one selected ZIPMOD's manifest and item sheets, leaving the Unity bundles unopened. */
-export async function readStudioItemPackage(source: ByteSource, signal?: AbortSignal) {
+export async function readStudioItemPackage(
+  source: ByteSource,
+  signal?: AbortSignal,
+  includeBones = false,
+) {
   const directory = await readZipDirectory(source, signal)
   const manifest = await readManifest(source, directory, signal)
   if (!manifest?.guid) throw new Error('Missing Studio item package GUID')
@@ -51,23 +55,32 @@ export async function readStudioItemPackage(source: ByteSource, signal?: AbortSi
   for (const [ordinal, entry] of directory.entries.entries()) {
     if (entry.directory) continue
     const path = entry.name.replaceAll('\\', '/')
-    if (sheet.test(path)) {
+    const isBones = includeBones && boneSheet.test(path)
+    if (sheet.test(path) || isBones) {
       total += entry.size
       if (entry.size > 8 * 1024 * 1024 || total > 32 * 1024 * 1024 || sheets.length >= 4096)
         throw new Error('Oversized Studio item package lists')
-      sheets.push(entry)
+      sheets.push({ sheet: entry, isBones })
     }
     const group = byPath.get(path) ?? []
     group.push(ordinal)
     byPath.set(path, group)
   }
   const entries: StudioPackageItem[] = []
+  const bones: StudioItemBones[] = []
   const { guid, version: manifestVersion } = manifest
-  for (const sheet of sheets) {
+  for (const { sheet, isBones } of sheets) {
     const bytes = await readZipEntry(source, sheet, signal)
     signal?.throwIfAborted()
-    for (const entry of rows(bytes, sheet.name)) {
-      if (entries.length >= 100000) throw new Error('Too many Studio package items')
+    for (const { row, values } of rows(bytes, sheet.name)) {
+      if (entries.length + bones.length >= 100000) throw new Error('Too many Studio package items')
+      if (isBones) {
+        const registration = itemBoneRow(sheet.name, sheet.record, row, values)
+        if (registration) bones.push(registration)
+        continue
+      }
+      const entry = studioItemRow(sheet.name, row, values)
+      if (!entry) throw new Error('Invalid Studio item CSV ' + sheet.name + ' row ' + row)
       const path = 'abdata/' + entry.bundle.replaceAll('\\', '/')
       const hits = byPath.get(path) ?? []
       const ordinal = hits[0]
@@ -90,7 +103,7 @@ export async function readStudioItemPackage(source: ByteSource, signal?: AbortSi
       })
     }
   }
-  return { guid, manifestVersion, entries }
+  return { guid, manifestVersion, entries, bones }
 }
 
 /** An explicit UAR identity takes precedence over all base rows and transient local slots. */

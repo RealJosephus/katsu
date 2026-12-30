@@ -19,6 +19,7 @@ test('opens the exact Studio package member and its prefab in workers', async ({
         'No\n8,6,2,Desk,,room.unity3d,Joint \u2605,,False,False,False,False,False,False,False,True',
       ),
     },
+    { name: 'abdata/studio/info/ItemBoneList_06_02.csv', bytes: Buffer.from('No\n8,Joint \u2605') },
     { name: 'abdata/room.unity3d', bytes: serializedBundle(rigFixture().bytes) },
   ])
   const result = await page.evaluate(
@@ -31,7 +32,10 @@ test('opens the exact Studio package member and its prefab in workers', async ({
         signal,
       )
       const input = { source: pack.source, inspection: pack.inspection }
-      const { items } = await run({ kind: 'studioItemPackage', ...input }, signal)
+      const { items } = await run(
+        { kind: 'studioItemPackage', includeBones: true, ...input },
+        signal,
+      )
       const item = items.entries[0]!
       const { asset } = await run({ kind: 'member', ...input, ...item.member! }, signal)
       const { hierarchy } = await run(
@@ -51,12 +55,13 @@ test('opens the exact Studio package member and its prefab in workers', async ({
         item.member!.ordinal,
         pack.members![item.member!.ordinal]!.localOffset === item.member!.offset,
         item.asset === root.name,
+        items.bones[0]?.names[0] === hierarchy.nodes.get(root.children[0]!)?.name,
         String(root.id),
       ]
     },
     [...bytes],
   )
-  expect(result).toEqual(['room.set', 8, 0, true, true, String(parent)])
+  expect(result).toEqual(['room.set', 8, 0, true, true, true, String(parent)])
 })
 
 test('reads one named Studio table through a bundle worker', async ({ page }) => {
