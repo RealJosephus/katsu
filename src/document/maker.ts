@@ -4,7 +4,14 @@ import { currentValue, type Asset, type Field, type Workspace } from './workspac
 const f = Math.fround
 const stock: SliderLimits = { minimum: 0, maximum: 1 }
 
-export type MakerShape = `b${number}` | `f${number}`
+export const bodyScalars = ['body.bustSoftness', 'body.bustWeight', 'body.areolaSize'] as const
+export type MakerShape =
+  | (typeof bodyScalars)[number]
+  | 'face.detailPower'
+  | 'body.detailPower'
+  | 'body.skinGlossPower'
+  | `b${number}`
+  | `f${number}`
 
 export function makerFields(asset: Asset) {
   if (

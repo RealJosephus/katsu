@@ -45,19 +45,36 @@ export function sampleCoordinate(sun = false) {
 }
 
 // An independent shape-editing fixture.
-export function sampleCard(edition: 'KK' | 'KK SP' | 'KKS' = 'KK') {
+export function sampleCard(edition: 'KK' | 'KK SP' | 'KKS' = 'KK', withScalars = false) {
   const preview = samplePreview()
   const sun = edition === 'KKS'
   const suffix = sun ? 'Sun' : edition === 'KK SP' ? 'SP' : ''
   const custom = join(
     sized(
       encode(
-        { version: sun ? '0.0.3' : '0.0.2', shapeValueFace: Array(52).fill(0.5) },
+        {
+          version: sun ? '0.0.3' : '0.0.2',
+          shapeValueFace: Array(52).fill(0.5),
+          ...(withScalars && { detailPower: 0.25, nested: { detailPower: 0.8 } }),
+        },
         { forceFloat32: true },
       ),
     ),
     sized(
-      encode({ version: '0.0.2', shapeValueBody: Array(44).fill(0.5) }, { forceFloat32: true }),
+      encode(
+        {
+          version: '0.0.2',
+          shapeValueBody: Array(44).fill(0.5),
+          ...(withScalars && {
+            bustSoftness: 0.375,
+            bustWeight: 0.625,
+            areolaSize: 0.75,
+            detailPower: 0.875,
+            skinGlossPower: 0.125,
+          }),
+        },
+        { forceFloat32: true },
+      ),
     ),
     sized(encode({ version: sun ? '0.0.5' : '0.0.4' })),
   )

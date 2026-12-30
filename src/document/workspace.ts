@@ -277,6 +277,33 @@ export class Workspace {
     })
   }
 
+  /** Apply one ordered command. Validate the entire batch before publishing
+   * anything, including changes to the last-writer order of shared channels. */
+  commitFields(edits: readonly Edit[], intent = this.capture()) {
+    this.assertCurrent(intent)
+    const item = this.selected
+    if (!item || this.preview) throw new Error('No idle selection')
+    const fields = new Map(item.asset.fields.map((field) => [field.id, field]))
+    const next = new Map<string, Value>()
+    for (const { field: id, value } of edits) {
+      const field = fields.get(id)
+      if (!field) throw new Error('Unknown or duplicate field ' + id)
+      fields.delete(id)
+      const stored = Object.is(field.value, value)
+        ? field.value
+        : checkedValue(item.asset.format, value, field)
+      if (!Object.is(currentValue(item, field), stored)) next.set(id, stored)
+    }
+    if (!next.size) return
+    this.update({
+      ...item,
+      writes: [
+        ...item.writes.filter((write) => !next.has(write.field)),
+        ...Array.from(next, ([field, value]) => ({ field, value })),
+      ],
+    })
+  }
+
   begin(id: string) {
     const item = this.selected
     const field = item?.asset.fields.find((field) => field.id === id)

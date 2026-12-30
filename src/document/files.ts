@@ -108,7 +108,7 @@ async function parse(
         return {
           format: 'card',
           version: card.version,
-          fields: card.fields,
+          fields: [...card.fields, ...card.scalars],
           sections,
           ...(card.sex !== undefined && { makerSex: card.sex }),
         }

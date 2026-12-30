@@ -21,6 +21,7 @@ export interface CharacterCard {
   readonly blocks: readonly CardBlock[]
   readonly tail: Span
   readonly fields: readonly ShapeField[]
+  readonly scalars: readonly ShapeField[]
 }
 
 /** Only the verified Parameter schema can choose a Maker default profile.
@@ -103,7 +104,16 @@ function directory(bytes: Uint8Array, offset: number, data: Span) {
   return blocks
 }
 
-function shapeFields(reader: PackedReader, part: 'Face' | 'Body') {
+const scalarLabels = new Map([
+  ['body.bustSoftness', 'Bust softness'],
+  ['body.bustWeight', 'Bust weight'],
+  ['body.areolaSize', 'Areola size'],
+  ['face.detailPower', 'Face detail'],
+  ['body.detailPower', 'Body detail'],
+  ['body.skinGlossPower', 'Skin gloss'],
+])
+
+function shapeFields(reader: PackedReader, part: 'Face' | 'Body', scalars: ShapeField[]) {
   const labels = part === 'Body' ? bodyLabels : faceLabels
   const prefix = part === 'Body' ? 'b' : 'f'
   const fields: ShapeField[] = []
@@ -116,7 +126,13 @@ function shapeFields(reader: PackedReader, part: 'Face' | 'Body') {
         const value = reader.float()
         fields.push({ id: prefix + i, label, value, offset: reader.offset - 4 })
       }
-    } else reader.skip()
+    } else {
+      const id = part.toLowerCase() + '.' + key
+      const label = scalarLabels.get(id)
+      if (!label) return reader.skip()
+      const value = reader.float()
+      scalars.push({ id, label, value, offset: reader.offset - 4 })
+    }
   })
   reader.finish()
   const supported = part === 'Body' ? ['0.0.2'] : ['0.0.1', '0.0.2', '0.0.3']
@@ -136,13 +152,14 @@ function customFields(bytes: Uint8Array, custom: Span) {
     position += length
     return reader
   }
-  const face = shapeFields(section(), 'Face')
-  const body = shapeFields(section(), 'Body')
+  const scalars: ShapeField[] = []
+  const face = shapeFields(section(), 'Face', scalars)
+  const body = shapeFields(section(), 'Body', scalars)
   const hair = section()
   hair.map(() => hair.skip())
   hair.finish()
   check(position === bytes.length, custom.offset + position, 'Unexpected data inside Custom')
-  return [...body, ...face]
+  return { fields: [...body, ...face], scalars }
 }
 
 async function checkTail(source: ByteSource, tail: Span, signal?: AbortSignal) {
@@ -210,7 +227,7 @@ export async function readCard(source: ByteSource, signal?: AbortSignal): Promis
   const end = data.offset + data.length
   const tail = span(source, end, source.size - end)
   await checkTail(source, tail, signal)
-  const fields = customFields(await source.read(custom.offset, custom.length, signal), custom)
+  const customData = customFields(await source.read(custom.offset, custom.length, signal), custom)
   const sex = await makerSex(
     source,
     blocks.find((block) => block.name === 'Parameter')!,
@@ -218,7 +235,7 @@ export async function readCard(source: ByteSource, signal?: AbortSignal): Promis
   )
   return {
     version: edition + ' ' + version,
-    fields,
+    ...customData,
     blocks,
     tail,
     ...(sex !== undefined && { sex }),

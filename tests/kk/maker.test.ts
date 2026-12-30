@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { inspectMember } from '../../src/document/files'
+import { inspectMember, prepareCopy } from '../../src/document/files'
 import {
   makerDefaults,
   makerFields,
@@ -102,4 +102,56 @@ it('keeps an outlier at a stationary endpoint and never releases a superseding e
   expect(workspace.preview?.value).toBe(0.5)
   final.cancel()
   expect(makerValue(workspace, field)).toBe(-0.125)
+})
+
+it('commits ordered changes once and preserves every other byte of the character', async () => {
+  const data = sampleCard('KK', true)
+  const asset = await inspectMember(data, 'Original.png')
+  const workspace = new Workspace()
+  workspace.add([asset])
+  const fields = makerFields(asset)
+  expect(fields.size).toBe(102)
+  const ids = [
+    'body.bustWeight',
+    'face.detailPower',
+    'body.detailPower',
+    'body.areolaSize',
+    'body.skinGlossPower',
+    'body.bustSoftness',
+  ]
+  expect(ids.map((id) => fields.get(id)?.value)).toEqual([0.625, 0.25, 0.875, 0.75, 0.125, 0.375])
+  const edits = ids.map((field, i) => ({ field, value: (i - 2) / 4 }))
+  const seen: number[] = []
+  workspace.subscribe(() => seen.push(workspace.revision))
+  const intent = workspace.capture()
+  for (const invalid of [
+    { field: 'f1', value: NaN },
+    edits[0]!,
+    { field: 'detailPower', value: 0 },
+  ]) {
+    expect(() => workspace.commitFields([...edits, invalid], intent)).toThrow()
+  }
+  expect(seen).toEqual([])
+  workspace.commitFields(edits, intent)
+  expect(workspace.selected!.writes).toEqual(edits)
+  expect(() => workspace.commitFields(edits, intent)).toThrow('changed')
+  workspace.commitFields(edits)
+  expect(seen).toEqual([2])
+  const expected = data.slice()
+  const view = new DataView(expected.buffer)
+  for (const { field, value } of edits) view.setFloat32(fields.get(field)!.offset, value)
+  const { copy } = await prepareCopy(asset.source, workspace.selected!.writes)
+  expect(new Uint8Array(await copy.arrayBuffer())).toEqual(expected)
+  workspace.undo()
+  expect(workspace.selected!.writes).toEqual([])
+  workspace.redo()
+  expect(workspace.selected!.writes).toEqual(edits)
+  workspace.begin('b0')
+  expect(() => workspace.commitFields(edits)).toThrow('idle')
+  workspace.cancel()
+  workspace.commitFields([
+    { field: 'b1', value: 0.1 },
+    { ...edits[0]!, value: 0.625 },
+  ])
+  expect(workspace.selected!.writes.map((w) => w.field)).toEqual([...ids.slice(1), 'b1', ids[0]])
 })
