@@ -44,6 +44,7 @@ export interface Asset {
   readonly version: string
   readonly fields: readonly Field[]
   readonly sections: readonly string[]
+  readonly makerSex?: 0 | 1
   readonly timeScales?: readonly TimelineTrack[]
   readonly timelineRoot?: Timeline['root']
   readonly cast?: SceneBindings

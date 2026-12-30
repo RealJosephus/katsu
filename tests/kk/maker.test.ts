@@ -1,0 +1,105 @@
+import { expect, it } from 'vitest'
+import { inspectMember } from '../../src/document/files'
+import {
+  makerDefaults,
+  makerFields,
+  makerGesture,
+  makerInput,
+  makerPercent,
+  makerRange,
+  makerSubmission,
+  makerValue,
+} from '../../src/document/maker'
+import { Workspace } from '../../src/document/workspace'
+import { readSliderLimits } from '../../src/formats/kk/sliderUnlocker'
+import { sampleCard } from '../fixtures/kk'
+
+const unlocked = readSliderLimits('')
+
+it('selects a matching profile from the Parameter block and reads a separate initial card', async () => {
+  const card = await inspectMember(sampleCard(), 'New.png')
+  expect(card.makerSex).toBe(1)
+  const defaults = makerDefaults(card)
+  const bytes = sampleCard()
+  const field = makerFields(card).get('f6')!
+  new DataView(bytes.buffer).setFloat32(field.offset, 0.875)
+  const index = new TextDecoder('latin1').decode(bytes).lastIndexOf('sex')
+  expect(index).toBeGreaterThan(0)
+  bytes[index + 3] = 0
+  const other = await inspectMember(bytes, 'Other.png')
+  expect(other.makerSex).toBe(0)
+  expect(makerFields(other).get('f6')!.value).toBe(0.875)
+  expect(defaults.reset('f6')).toBe(0.5)
+  bytes[index + 3] = 2
+  const unknown = await inspectMember(bytes, 'Other.png')
+  expect(unknown.makerSex).toBeUndefined()
+  expect(() => makerFields(unknown)).toThrow('profile')
+  const sun = await inspectMember(sampleCard('KKS'), 'Sun.png')
+  expect(() => makerFields(sun)).toThrow('profile')
+})
+
+it('reads only the enabled slider settings and keeps numeric entry separate from drag limits', () => {
+  const custom = readSliderLimits(
+    '[Other]\nMinimum slider value = 5\n[Slider Limits]\n# slider\nMinimum slider value = -50\nMaximum slider value = 175',
+  )
+  expect(custom).toEqual({ minimum: -0.5, maximum: 1.75 })
+  expect(makerRange(0.3, custom)).toEqual(custom)
+  expect(makerRange(2.01, unlocked)).toEqual({ minimum: -1, maximum: 3 })
+  expect(makerRange(-1.24, unlocked)).toEqual({ minimum: -2, maximum: 2 })
+  expect(makerRange(8, unlocked)).toEqual({ minimum: -1, maximum: 5 })
+  expect(makerRange(8)).toEqual({ minimum: 0, maximum: 1 })
+  for (const bad of ['42', '-501', '-45.1', '-1\nMinimum slider value = 0']) {
+    expect(() => readSliderLimits('[Slider Limits]\nMinimum slider value = ' + bad)).toThrow()
+  }
+  expect(makerInput('47.5')).toBe('475')
+  expect(makerSubmission(makerInput('47.5'))).toBe(1)
+  expect(makerSubmission(makerInput('47.5', unlocked), unlocked)).toBe(4.75)
+  expect(makerSubmission('47.5', unlocked)).toBe(Math.fround(0.475))
+  expect(makerInput('-2-0.1', unlocked)).toBe('-201')
+  expect(makerInput('5a6')).toBe('56')
+  expect(makerInput('1996')).toBe('199')
+  expect(makerSubmission('-999', unlocked)).toBe(-5)
+  expect(makerSubmission('1996', unlocked)).toBe(5)
+  expect(makerSubmission('-')).toBe(0)
+})
+
+it('matches stock truncation and the extended nearest-even display including float32 ties', () => {
+  const samples = [0.125, 0.375, 0.625, 0.875, -0.125, -0.375, 0.475, 0.465, 0.637, 0.58]
+  expect(samples.map((v) => makerPercent(v, unlocked))).toEqual([
+    12, 38, 62, 88, -12, -38, 47, 47, 64, 58,
+  ])
+  expect(samples.slice(6).map((v) => makerPercent(v))).toEqual([47, 46, 63, 58])
+})
+
+it('keeps an outlier at a stationary endpoint and never releases a superseding edit', async () => {
+  const bytes = sampleCard()
+  const original = await inspectMember(bytes, 'Original.png')
+  new DataView(bytes.buffer).setFloat32(makerFields(original).get('b24')!.offset, -0.125)
+  const asset = await inspectMember(bytes, 'Extended.png')
+  const workspace = new Workspace()
+  workspace.add([asset])
+  const field = makerFields(asset).get('b24')!
+  const range = makerRange(-0.125)
+  const drag = () => makerGesture(workspace, field, range)!
+  const first = drag()
+  first.move(0)
+  first.finish()
+  expect(makerValue(workspace, field)).toBe(-0.125)
+  expect(workspace.revision).toBe(1)
+  const second = drag()
+  second.move(0.25)
+  second.move(0)
+  second.finish()
+  expect(makerValue(workspace, field)).toBe(0)
+  workspace.undo()
+  const stale = drag()
+  workspace.cancel()
+  const final = drag()
+  final.move(0.5)
+  stale.move(1)
+  stale.finish()
+  stale.cancel()
+  expect(workspace.preview?.value).toBe(0.5)
+  final.cancel()
+  expect(makerValue(workspace, field)).toBe(-0.125)
+})

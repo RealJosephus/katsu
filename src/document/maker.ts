@@ -1,0 +1,92 @@
+import type { SliderLimits } from '../formats/kk/sliderUnlocker'
+import { currentValue, type Asset, type Field, type Workspace } from './workspace'
+
+const f = Math.fround
+const stock: SliderLimits = { minimum: 0, maximum: 1 }
+
+export type MakerShape = `b${number}` | `f${number}`
+
+export function makerFields(asset: Asset) {
+  if (
+    asset.format !== 'card' ||
+    asset.makerSex === undefined ||
+    !['KK 0.0.0', 'KK SP 0.0.0'].includes(asset.version)
+  )
+    throw new Error('Expected a KK character with a supported Maker profile')
+  return new Map(asset.fields.map((field) => [field.id, field]))
+}
+
+/** Read the initial character separately. Reset is independent of the loaded
+ * card, pending edits and the last value that happened to be displayed. */
+export function makerDefaults(asset: Asset) {
+  const values = makerFields(asset)
+  return {
+    sex: asset.makerSex!,
+    reset(id: MakerShape) {
+      const field = values.get(id)
+      if (typeof field?.value !== 'number') throw new Error('Missing Maker default: ' + id)
+      return field.value
+    },
+  }
+}
+
+export function makerValue(workspace: Workspace, field: Field) {
+  const { preview, selected } = workspace
+  if (!selected) throw new Error('Missing Maker selection')
+  const value = preview?.field === field ? preview.value : currentValue(selected, field)
+  if (typeof value !== 'number') throw new Error('Invalid Maker value')
+  return value
+}
+
+export function makerRange(value: number, limits?: SliderLimits): SliderLimits {
+  if (!limits) return stock
+  return {
+    minimum: Math.max(-5, Math.min(limits.minimum, Math.floor(value))),
+    maximum: Math.min(5, Math.max(limits.maximum, Math.ceil(value))),
+  }
+}
+
+export function makerPosition(value: number, { minimum, maximum }: SliderLimits) {
+  return f(Math.min(maximum, Math.max(minimum, value)))
+}
+
+export function makerPercent(value: number, limits?: SliderLimits) {
+  const n = f(value) * 100
+  if (!limits) return Math.trunc(f(n))
+  // Extended sliders round the double-precision product to nearest, ties to even.
+  const floor = Math.floor(n)
+  return n - floor === 0.5 ? floor + Math.abs(floor % 2) : Math.round(n)
+}
+
+export function makerInput(text: string, limits?: SliderLimits) {
+  return text.replace(/(?!^-)[^\d]/g, '').slice(0, limits ? 4 : 3)
+}
+
+export function makerSubmission(text: string, limits?: SliderLimits) {
+  const n = Number(text)
+  const value = Number.isFinite(n) ? f(f(n) / 100) : 0
+  return makerPosition(value, limits ? { minimum: -5, maximum: 5 } : stock)
+}
+
+/** A drag owns only the preview it started. Changes of selection, document,
+ * history or another controller taking over invalidate its pending release. */
+export function makerGesture(workspace: Workspace, field: Field, range: SliderLimits) {
+  if (workspace.preview || !workspace.selected?.asset.fields.includes(field)) return
+  workspace.begin(field.id)
+  const intent = workspace.capture()
+  const active = () => workspace.accepts(intent) && workspace.preview?.field === field
+  return {
+    move(value: number) {
+      if (!active()) return
+      const next = makerPosition(value, range)
+      // No callback when an out-of-range value is already at the displayed endpoint.
+      if (next !== makerPosition(makerValue(workspace, field), range)) workspace.move(next)
+    },
+    finish() {
+      if (active()) workspace.finish()
+    },
+    cancel() {
+      if (active()) workspace.cancel()
+    },
+  }
+}

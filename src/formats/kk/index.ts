@@ -17,9 +17,29 @@ interface ShapeField {
 
 export interface CharacterCard {
   readonly version: string
+  readonly sex?: 0 | 1
   readonly blocks: readonly CardBlock[]
   readonly tail: Span
   readonly fields: readonly ShapeField[]
+}
+
+/** Only the verified Parameter schema can choose a Maker default profile.
+ * Other editions retain their opaque block and can still be edited. */
+async function makerSex(source: ByteSource, block: CardBlock, signal?: AbortSignal) {
+  if (block.formatVersion !== '0.0.5' || block.length > 1024 * 1024) return
+  const reader = new PackedReader(
+    await source.read(block.offset, block.length, signal),
+    block.offset,
+  )
+  let version = ''
+  let sex: number | undefined
+  reader.map((key) => {
+    if (key === 'sex') sex = reader.natural()
+    else if (key === 'version') version = reader.string()
+    else reader.skip()
+  })
+  reader.finish()
+  if (version === block.formatVersion && (sex === 0 || sex === 1)) return sex
 }
 
 function check(value: unknown, offset: number, reason: string): asserts value {
@@ -191,5 +211,16 @@ export async function readCard(source: ByteSource, signal?: AbortSignal): Promis
   const tail = span(source, end, source.size - end)
   await checkTail(source, tail, signal)
   const fields = customFields(await source.read(custom.offset, custom.length, signal), custom)
-  return { version: edition + ' ' + version, fields, blocks, tail }
+  const sex = await makerSex(
+    source,
+    blocks.find((block) => block.name === 'Parameter')!,
+    signal,
+  )
+  return {
+    version: edition + ' ' + version,
+    fields,
+    blocks,
+    tail,
+    ...(sex !== undefined && { sex }),
+  }
 }
