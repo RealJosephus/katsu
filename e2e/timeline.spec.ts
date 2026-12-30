@@ -5,6 +5,38 @@ import { sampleControls } from '../tests/fixtures/controls'
 import { sampleStudioWithFolders } from '../tests/fixtures/studio'
 import { openRuntime } from './browser'
 
+test('reads item controls from the corresponding scene version in a worker', async ({ page }) => {
+  await openRuntime(page)
+  const data = sampleStudioWithFolders([], {
+    group: 7,
+    category: 4,
+    number: 100,
+    speed: 2,
+    bones: ['Axle'],
+  })
+  const result = await page.evaluate(
+    async (bytes) => {
+      const { run, snapshot } = window.runtime
+      const source = snapshot(new File([Uint8Array.from(bytes)], 'Clock.png'))
+      const signal = new AbortController().signal
+      const { asset } = await run({ kind: 'open', source, name: 'Clock.png' }, signal)
+      const input = { source, inspection: asset.inspection }
+      const { animation } = await run({ kind: 'sceneAnimation', ...input }, signal)
+      const index = animation.itemControlIndex.get(12)!
+      const { controls } = await run({ kind: 'itemControls', ...input, index }, signal)
+      return [
+        animation.itemIndex.get(12)!.speed,
+        controls.normalizedTime,
+        controls.enabled,
+        controls.dynamic,
+        controls.targets.get('Axle')?.rotation,
+      ]
+    },
+    [...data],
+  )
+  expect(result).toEqual([2, 0.375, true, true, [0, 90, 0]])
+})
+
 test('reads actor controls on demand across the worker boundary without a Timeline plugin', async ({
   page,
 }) => {

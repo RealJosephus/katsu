@@ -9,7 +9,7 @@ export function sampleStudio(): Uint8Array<ArrayBuffer> {
 
 export function sampleStudioWithFolders(
   folders: readonly StudioFolder[],
-  item?: StudioItem,
+  item?: StudioItem & { bones?: readonly string[] },
 ): Uint8Array<ArrayBuffer> {
   const out = [...samplePreview()]
   const bytes = new Uint8Array(4)
@@ -73,10 +73,16 @@ export function sampleStudioWithFolders(
     color(1)
     floats(0, 0)
     pattern()
-    out.push(0)
-    integers(0)
-    out.push(0)
-    floats(0)
+    const bones = item.bones ?? []
+    out.push(Number(bones.length > 0))
+    integers(bones.length)
+    for (const [i, name] of bones.entries()) {
+      string(name)
+      integers(501 + i)
+      floats(1, 2, 3, 0, 90, 0, 1, 1, 1)
+    }
+    out.push(1)
+    floats(0.375)
     integers(0)
   }
   for (const folder of folders) {

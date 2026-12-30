@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import { readSerializedFile } from '../../src/assets/serialized'
 import { readSceneAnimation } from '../../src/document/scene'
+import { readItemControls } from '../../src/formats/studio/controls'
 import { readStudioItemLists, studioItemCatalog } from '../../src/formats/studio/items'
 import { memorySource } from '../../src/io/source'
 import { sampleStudioWithFolders } from '../fixtures/studio'
@@ -8,6 +9,44 @@ import { studioTables, tableId } from '../fixtures/studioTable'
 
 const item = { group: 6, category: 3, number: 982, speed: -0.375 }
 const path = 'studio/info/01.unity3d'
+
+it('reopens only the selected named controls and separates FK, dynamic state and playback time', async () => {
+  const file = memorySource(sampleStudioWithFolders([], { ...item, bones: ['Axle', 'Arm'] }))
+  const { itemControlIndex } = await readSceneAnimation(file)
+  const index = itemControlIndex.get(12)!
+  expect(index).toMatchObject({
+    key: 12,
+    enabled: true,
+    count: 2,
+    dynamic: true,
+    normalizedTime: 0.375,
+  })
+  const calls: number[][] = []
+  const result = await readItemControls(
+    {
+      ...file,
+      read(offset, size, signal) {
+        calls.push([offset, size])
+        return file.read(offset, size, signal)
+      },
+    },
+    index,
+  )
+  expect(calls).toEqual([[index.bones.offset, index.bones.length]])
+  expect(result.targets.get('Arm')).toEqual({
+    key: 502,
+    position: [1, 2, 3],
+    rotation: [0, 90, 0],
+    scale: [1, 1, 1],
+  })
+  await expect(readItemControls({ ...file, version: 'changed' }, index)).rejects.toThrow(
+    'Source version',
+  )
+  await expect(readItemControls(file, { ...index, count: 1 })).rejects.toThrow('bone count')
+  const bad = memorySource(sampleStudioWithFolders([], { ...item, bones: ['Axle', 'Axle'] }))
+  const other = await readSceneAnimation(bad)
+  await expect(readItemControls(bad, other.itemControlIndex.get(12)!)).rejects.toThrow('duplicate')
+})
 const name = 'ItemList_02_01_00'
 const row = [
   '982',

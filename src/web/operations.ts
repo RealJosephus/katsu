@@ -3,6 +3,8 @@ import { readSceneAnimation } from '../document/scene'
 import {
   readActorControls,
   readActorRigControls,
+  readItemControls,
+  type ItemControlIndex,
   type ControlIndex,
 } from '../formats/studio/controls'
 import { readStudioSkeleton } from '../formats/studio/skeleton'
@@ -48,6 +50,7 @@ export type Request =
   | ({ kind: 'sceneAnimation' } & FileInput)
   | ({ kind: 'studioItemPackage' } & FileInput)
   | ({ kind: 'actorControls'; index: ControlIndex } & FileInput)
+  | ({ kind: 'itemControls'; index: ItemControlIndex } & FileInput)
   | ({ kind: 'actorRigControls'; index: ControlIndex } & FileInput)
   | ({ kind: 'links'; pathId: bigint; offset: number; length: number } & BundleInput)
   | ({ kind: 'logical'; range: Span } & BundleInput)
@@ -71,6 +74,10 @@ export async function execute(request: Request) {
   }
   const { source } = request
   switch (request.kind) {
+    case 'itemControls': {
+      const input = await inspectionReader(source, request.inspection)
+      return { kind: request.kind, controls: await readItemControls(input, request.index) }
+    }
     case 'actorRigControls':
     case 'actorControls': {
       const input = await inspectionReader(source, request.inspection)

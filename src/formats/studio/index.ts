@@ -3,7 +3,7 @@ import { readCardEnvelope } from '../kk'
 import { PackedReader } from '../kk/pack'
 import { pngEnd, studioVersions } from '../kk/png'
 import { SceneReader } from './reader'
-import type { ControlIndex } from './controls'
+import type { ControlIndex, ItemControlIndex } from './controls'
 
 interface StudioField {
   readonly id: string
@@ -45,6 +45,7 @@ export interface StudioScene {
   readonly characterCount: number
   readonly controlIndex: ReadonlyMap<number, ControlIndex>
   readonly itemIndex: ReadonlyMap<number, StudioItem>
+  readonly itemControlIndex: ReadonlyMap<number, ItemControlIndex>
   readonly sidecars: readonly Span[]
   readonly fields: readonly StudioField[]
   /** Preorder traversal with the native child order preserved. */
@@ -68,7 +69,7 @@ async function pattern(r: SceneReader) {
   r.skip(4)
 }
 
-async function item(r: SceneReader, version: string) {
+async function item(r: SceneReader, version: string, key: number) {
   const entry = {
     group: await r.int(),
     category: await r.int(),
@@ -83,14 +84,17 @@ async function item(r: SceneReader, version: string) {
   await r.vector() // Emission
   r.skip(8)
   await pattern(r) // Panel
-  await r.flags()
-  for (let n = await r.count(1 + targetBytes); n > 0; n--) {
+  const enabled = await r.flags()
+  const start = r.offset
+  const count = await r.count(1 + targetBytes)
+  for (let n = count; n > 0; n--) {
     await r.string()
     await r.target()
   }
-  if (version !== '1.0.0') await r.flags() // Dynamic bone
-  r.skip(4)
-  return entry
+  const bones = span(r.source, start, r.offset - start)
+  const dynamic = version === '1.0.0' ? null : await r.flags()
+  const normalizedTime = await r.float()
+  return { entry, controls: { key, enabled, count, bones, dynamic, normalizedTime } }
 }
 
 async function expressionFields(
@@ -172,6 +176,7 @@ async function objects(r: SceneReader, version: string) {
   const characters: StudioField[][] = []
   const controlIndex = new Map<number, ControlIndex>()
   const itemIndex = new Map<number, StudioItem>()
+  const itemControlIndex = new Map<number, ItemControlIndex>()
   const objects: StudioObject[] = []
 
   async function children(depth: number, parent: number, attachment: number | null = null) {
@@ -239,10 +244,13 @@ async function objects(r: SceneReader, version: string) {
         controlIndex.set(key, { key, controls, settings, savedSex, parameter })
         break
       }
-      case 1:
-        itemIndex.set(key, await item(r, version))
+      case 1: {
+        const { entry, controls } = await item(r, version, key)
+        itemIndex.set(key, entry)
+        itemControlIndex.set(key, controls)
         await children(depth, key)
         break
+      }
       case 2: // Light
         r.skip(4 + 16 + 12)
         await r.flags(3)
@@ -296,6 +304,7 @@ async function objects(r: SceneReader, version: string) {
     characterCount: characters.length,
     controlIndex,
     itemIndex,
+    itemControlIndex,
     sidecars,
     characters,
     objects,
