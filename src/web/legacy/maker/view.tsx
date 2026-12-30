@@ -1,3 +1,4 @@
+import type { MakerPatternCatalog } from '../../../assets/makerPatterns'
 import {
   Fragment,
   useLayoutEffect,
@@ -40,7 +41,11 @@ export interface MakerOptions {
   readonly skin: MakerSkin
   readonly backgrounds?: MakerBackgrounds
   /** Expose controls only for the character with a live face binding. */
-  readonly expressions?: { readonly asset: Asset; readonly sidebarScroll?: boolean }
+  readonly expressions?: {
+    readonly asset: Asset
+    readonly catalog?: MakerPatternCatalog
+    readonly sidebarScroll?: boolean
+  }
   readonly highlight?: (field?: string) => void
   /** Initial characters supplied by the library, one per available profile. */
   readonly defaults: readonly Asset[]
@@ -104,6 +109,7 @@ function Maker({
       : profiles.get(asset.makerSex)
   const fields = useMemo(() => profile && asset && makerFields(asset), [asset, profile])
   const expression = fields && options.expressions?.asset === asset && expressionFields(fields)
+  const catalog = options.expressions?.catalog
   const current = active[category]
   const memory = useMemo(() => new Map<string, number>(), [asset, item?.id])
   const male = profile?.sex === 0
@@ -234,20 +240,22 @@ function Maker({
                 <DisplayPanel library={options.backgrounds} messages={messages.display}>
                   {expression && options.expressions && (
                     <div key={item.id + '/' + item.asset.source.version}>
-                      {(['browPattern', 'mouthPattern'] as const).map((kind) => {
-                        const field = expression[kind]
-                        return (
-                          field && (
-                            <PatternDropdown
-                              key={kind}
-                              workspace={workspace}
-                              field={field}
-                              kind={kind}
-                              messages={messages.patterns[kind]}
-                            />
+                      {catalog &&
+                        (['browPattern', 'mouthPattern'] as const).map((kind) => {
+                          const field = expression[kind]
+                          return (
+                            field && (
+                              <PatternDropdown
+                                key={kind}
+                                workspace={workspace}
+                                field={field}
+                                kind={kind}
+                                menu={kind === 'browPattern' ? catalog.brows : catalog.mouth}
+                                messages={messages.patterns[kind]}
+                              />
+                            )
                           )
-                        )
-                      })}
+                        })}
                       {(['eyes', 'mouth'] as const).map((key) => (
                         <div className={'kk-expression kk-' + key} key={key}>
                           <ExpressionSlider

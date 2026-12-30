@@ -1,3 +1,4 @@
+import type { MakerPatternCatalog } from '../../../assets/makerPatterns'
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { makerValue } from '../../../document/maker'
 import type { Field, Workspace } from '../../../document/workspace'
@@ -65,11 +66,13 @@ function Choices({
 export function PatternDropdown({
   workspace,
   field,
+  menu,
   kind,
   messages,
 }: {
   workspace: Workspace
   field: Field
+  menu: MakerPatternCatalog['brows' | 'mouth']
   kind: Pattern
   messages: MakerMessages['patterns'][Pattern]
 }) {
@@ -79,9 +82,11 @@ export function PatternDropdown({
   const list = useRef<HTMLDivElement>(null)
   const id = useId()
   const item = workspace.selected
-  const value = makerValue(workspace, field)
-  const { title, choices } = messages
-  if (!choices.length || choices.length !== field.choices?.length)
+  const stored = makerValue(workspace, field)
+  const value = menu.findIndex((option) => option.id === stored)
+  const { title } = messages
+  const choices = menu.map((option) => messages.choices[option.id]!)
+  if (value < 0 || choices.length !== field.choices?.length || choices.some((text) => !text))
     throw new Error('Missing Maker pattern labels')
   const open = phase === 'open'
   useLayoutEffect(() => {
@@ -98,7 +103,7 @@ export function PatternDropdown({
   function select(index: number) {
     if (open) dismiss()
     if (!workspace.preview && item === workspace.selected && index !== value)
-      workspace.commitFields([{ field: field.id, value: index }])
+      workspace.commitFields([{ field: field.id, value: menu[index]!.id }])
   }
   function navigate(event: KeyboardEvent<HTMLDivElement>) {
     const target = event.target as HTMLElement
@@ -163,7 +168,7 @@ export function PatternDropdown({
           }}
           style={{ height: Math.min(512, choices.length * 28) }}
         >
-          <Choices selected={value} messages={messages} pick={select} />
+          <Choices selected={value} messages={{ ...messages, choices }} pick={select} />
         </div>
       )}
     </div>

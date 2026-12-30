@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { encode } from '@msgpack/msgpack'
 import type { Workspace } from '../src/document/workspace'
 import { sampleCard } from '../tests/fixtures/kk'
+import { patternMenus, characterList } from '../tests/assets/patternFixture'
 import { makerSkinFiles } from '../tests/fixtures/maker'
 import { openRuntime } from './browser'
 
@@ -24,10 +25,11 @@ async function openMaker(
   await openRuntime(page)
   const { assets, resource } = makerSkinFiles()
   await page.evaluate(
-    async ({ index, stream, card, unlock, images, expression }) => {
+    async ({ index, stream, card, unlock, images, expression, patterns }) => {
       const path = '/web/legacy/maker.js'
       const {
         loadMakerProfile,
+        loadMakerPatterns,
         loadMakerSkin,
         mountMakerShapes,
       }: typeof import('../src/web/legacy/maker') = await import(path)
@@ -39,6 +41,13 @@ async function openMaker(
         new File([Uint8Array.from(stream)], name + '.resS'),
         signal,
       )
+      const catalog = patterns
+        ? await loadMakerPatterns(
+            new File([Uint8Array.from(patterns.menus)], 'customscenelist.unity3d'),
+            new File([Uint8Array.from(patterns.characters)], '00.unity3d'),
+            signal,
+          )
+        : undefined
       const w = (window.makerDocument = new window.runtime.Workspace())
       const source = new File([Uint8Array.from(card)], 'Character.png')
       const { loaded } = await window.runtime.openFiles(w, [source], signal)
@@ -93,7 +102,11 @@ async function openMaker(
         {
           defaults: [asset],
           ...(expression && {
-            expressions: { asset: original, sidebarScroll: expression === 'sidebar' },
+            expressions: {
+              asset: original,
+              ...(catalog && { catalog }),
+              sidebarScroll: expression === 'sidebar',
+            },
           }),
           ...(images && {
             backgrounds: {
@@ -108,6 +121,10 @@ async function openMaker(
       )
     },
     {
+      patterns:
+        expression === 'patterns'
+          ? { menus: Array.from(patternMenus()), characters: Array.from(characterList()) }
+          : undefined,
       index: Array.from(assets),
       stream: Array.from(resource),
       images,
@@ -707,4 +724,16 @@ test('selects complete Maker pattern lists with wraparound, scroll, keyboard and
   await options.nth(3).click()
   await expect(mouth).toHaveText('Happy S')
   expect(await revision()).toBe(before + 9)
+  await brow.click()
+  // The supplied menu exchanges IDs five and six.
+  await expect(options.nth(5)).toHaveText('Thinking L')
+  await options.nth(5).click()
+  expect(
+    await page.evaluate(
+      () =>
+        window.makerDocument.selected!.writes.find((e) => e.field === 'status.eyebrowPtn')?.value,
+    ),
+  ).toBe(6)
+  await button('Next eyebrow pattern').click()
+  await expect(brow).toHaveText('Curious R')
 })
