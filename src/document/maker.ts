@@ -29,6 +29,7 @@ export function makerDefaults(asset: Asset) {
   const values = makerFields(asset)
   return {
     sex: asset.makerSex!,
+    has: (id: MakerShape) => values.has(id),
     reset(id: MakerShape) {
       const field = values.get(id)
       if (typeof field?.value !== 'number') throw new Error('Missing Maker default: ' + id)

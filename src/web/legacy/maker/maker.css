@@ -172,3 +172,69 @@
   line-height: 20px;
   border-image: var(--kk-btn_02) 13 fill / 12px 13px stretch;
 }
+
+.kk-maker .kk-overview {
+  width: 472px;
+  height: 952px;
+  touch-action: none;
+}
+.kk-maker .kk-viewport {
+  width: 455px;
+  height: 952px;
+  overflow: clip;
+}
+.kk-maker .kk-content {
+  position: relative;
+}
+.kk-maker .kk-summary {
+  height: 40px;
+  padding: 2px 8px;
+  line-height: 36px;
+  color: #ff5c5c;
+}
+.kk-maker .kk-presets {
+  display: flex;
+  gap: 12px;
+  height: 36px;
+  padding: 6px 8px;
+}
+.kk-maker .kk-presets button {
+  width: 136px;
+  height: 24px;
+  font-size: 18px;
+  line-height: 24px;
+  border-image: var(--kk-btn_01) 10 fill / 10px stretch;
+}
+.kk-maker .kk-divider {
+  height: 10px;
+  padding: 2px 8px;
+}
+.kk-maker .kk-divider::before {
+  content: '';
+  display: block;
+  width: 440px;
+  height: 6px;
+  opacity: 0.502;
+  border-image: var(--kk-separate) 3 4 4 fill / 3px 4px 4px stretch;
+}
+.kk-maker .kk-scroll {
+  position: absolute;
+  left: 452px;
+  top: 0;
+  width: 20px;
+  height: 952px;
+  border-image: var(--kk-scl_back) 6 fill / 6px stretch;
+}
+.kk-maker .kk-scroll div {
+  position: absolute;
+  left: 0;
+  width: 20px;
+  border-image: var(--kk-scl_handle) 8 fill / 8px stretch;
+  transition: filter 100ms linear;
+}
+.kk-maker .kk-scroll:is(:hover, :focus) div {
+  filter: brightness(0.9608);
+}
+.kk-maker .kk-scroll:active div {
+  filter: brightness(0.7843);
+}

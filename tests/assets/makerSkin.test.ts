@@ -6,12 +6,15 @@ import { makerSkinFiles } from '../fixtures/maker'
 it('resolves the full menu set from the selected sibling and flips texture rows once', async () => {
   const { assets, resource } = makerSkinFiles()
   const skin = await readMakerSkin(memorySource(assets), memorySource(resource))
-  expect(skin.size).toBe(10)
+  expect(skin.size).toBe(14)
+  const rule = skin.get('separate')!
+  expect([rule.width, rule.height, rule.rgba.length]).toEqual([20, 8, 640])
+  expect([...rule.rgba.slice(1, 4)]).toEqual([0, 7, 255])
   const icon = skin.get('mm_face')!
-  expect(icon.size).toBe(64)
+  expect([icon.width, icon.height]).toEqual([64, 64])
   expect([...icon.rgba.slice(0, 4)]).toEqual([120, 0, 63, 255])
   expect([...icon.rgba.slice(-4)]).toEqual([120, 63, 0, 255])
-  expect(skin.get('sld_thumb_01')!.size).toBe(40)
+  expect(skin.get('sld_thumb_01')).toMatchObject({ width: 40, height: 40 })
   await expect(
     readMakerSkin(memorySource(assets), memorySource(resource.subarray(1))),
   ).rejects.toThrow('Truncated')

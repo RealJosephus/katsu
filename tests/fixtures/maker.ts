@@ -11,6 +11,10 @@ export function makerSkinFiles() {
     'mm_face_on',
     'mm_body',
     'mm_body_on',
+    'btn_01',
+    'scl_back',
+    'scl_handle',
+    'separate',
   ]
   const output = Buffer.alloc(4096)
   let pos = 20
@@ -46,15 +50,17 @@ export function makerSkinFiles() {
   for (const [index, key] of keys.entries()) {
     const start = pos
     text(key)
-    const size = key.startsWith('mm_') ? 64 : key === 'sld_thumb_01' ? 40 : 32
-    const bytes = Buffer.alloc(size * size * 4)
-    for (let j = 0; j < size * size; j++) {
+    const size =
+      key === 'separate' ? 20 : key.startsWith('mm_') ? 64 : key === 'sld_thumb_01' ? 40 : 32
+    const height = key === 'separate' ? 8 : size
+    const bytes = Buffer.alloc(size * height * 4)
+    for (let j = 0; j < size * height; j++) {
       bytes.set([index * 20, j % size, Math.floor(j / size), 255], j * 4)
     }
     resources.push(bytes)
     for (const n of [
       size,
-      size,
+      height,
       bytes.length,
       4,
       1,

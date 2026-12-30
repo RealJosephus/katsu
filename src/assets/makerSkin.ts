@@ -1,7 +1,7 @@
 import { span, type ByteSource, type Span } from '../io/source'
 import { readSerializedFile } from './serialized'
 
-const dimensions = {
+const widths = {
   mm_face: 64,
   mm_face_on: 64,
   mm_body: 64,
@@ -12,11 +12,16 @@ const dimensions = {
   sld_bar_01: 32,
   sld_thumb_01: 40,
   btn_02: 32,
+  btn_01: 32,
+  scl_back: 32,
+  scl_handle: 32,
+  separate: 20,
 } as const
 
-export type MakerSprite = keyof typeof dimensions
+export type MakerSprite = keyof typeof widths
 export interface MakerTexture {
-  readonly size: number
+  readonly width: number
+  readonly height: number
   readonly rgba: Uint8ClampedArray<ArrayBuffer>
 }
 export type MakerSkin = ReadonlyMap<MakerSprite, MakerTexture>
@@ -31,16 +36,17 @@ function descriptor(bytes: Uint8Array, stream: ByteSource) {
   const length = view.getUint32(0, true)
   if (length > 64 || length + 4 > bytes.length) return
   const name = utf8.decode(bytes.subarray(4, length + 4))
-  if (!Object.hasOwn(dimensions, name)) return
+  if (!Object.hasOwn(widths, name)) return
   const sprite = name as MakerSprite
-  const size = dimensions[sprite]
+  const width = widths[sprite]
+  const height = sprite === 'separate' ? 8 : width
   const start = 4 + Math.ceil(length / 4) * 4
   const at = (offset: number) => view.getUint32(start + offset, true)
-  const count = size * size * 4
+  const count = width * height * 4
   if (
     start + 72 + Math.ceil(streamName.length / 4) * 4 !== bytes.length ||
-    at(0) !== size ||
-    at(4) !== size ||
+    at(0) !== width ||
+    at(4) !== height ||
     at(8) !== count ||
     at(12) !== 4 ||
     at(16) !== 1 ||
@@ -79,20 +85,21 @@ export async function readMakerSkin(
     if (ranges.has(entry.sprite)) throw new Error('Ambiguous Maker texture: ' + entry.sprite)
     ranges.set(entry.sprite, entry.range)
   }
-  for (const name of Object.keys(dimensions)) {
+  for (const name of Object.keys(widths)) {
     if (!ranges.has(name as MakerSprite)) throw new Error('Missing Maker texture: ' + name)
   }
   const textures = new Map<MakerSprite, MakerTexture>()
   for (const [name, range] of ranges) {
-    const size = dimensions[name]
+    const width = widths[name]
+    const height = name === 'separate' ? 8 : width
     const pixels = await stream.read(range.offset, range.length, signal)
     const rgba = new Uint8ClampedArray(range.length)
-    const stride = size * 4
-    for (let row = 0; row < size; row++) {
-      const start = (size - 1 - row) * stride
+    const stride = width * 4
+    for (let row = 0; row < height; row++) {
+      const start = (height - 1 - row) * stride
       rgba.set(pixels.subarray(start, start + stride), row * stride)
     }
-    textures.set(name, { size, rgba })
+    textures.set(name, { width, height, rgba })
   }
   return textures
 }

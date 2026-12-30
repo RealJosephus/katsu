@@ -10,7 +10,7 @@ declare global {
   }
 }
 
-async function openMaker(page: Page, unlock = false) {
+async function openMaker(page: Page, unlock = false, overview = false) {
   await page.setViewportSize({ width: 1920, height: 1080 })
   await openRuntime(page)
   const { assets, resource } = makerSkinFiles()
@@ -68,7 +68,7 @@ async function openMaker(page: Page, unlock = false) {
     {
       index: Array.from(assets),
       stream: Array.from(resource),
-      card: Array.from(sampleCard()),
+      card: Array.from(sampleCard('KK', overview)),
       unlock,
     },
   )
@@ -236,4 +236,60 @@ test.describe('touch', () => {
     await expect(page.getByRole('textbox').first()).toHaveValue('75')
     expect(await page.evaluate(() => window.makerDocument.revision)).toBe(2)
   })
+})
+
+test('keeps overview scroll positions and applies ordered presets as one edit', async ({
+  page,
+}) => {
+  await openMaker(page, true, true)
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const sliders = page.getByRole('slider')
+  const bar = page.getByRole('scrollbar')
+  const writes = () => page.evaluate(() => window.makerDocument.selected!.writes)
+  expect(await button('All shapes').boundingBox()).toEqual({ x: 4, y: 536, width: 120, height: 32 })
+  await button('All shapes').click()
+  await expect(sliders).toHaveCount(52)
+  await expect(bar).toHaveAttribute('aria-valuemax', '1066')
+  expect(await button('Minimum').boundingBox()).toEqual({ x: 156, y: 142, width: 136, height: 24 })
+  expect(await sliders.first().boundingBox()).toEqual({ x: 324, y: 180, width: 144, height: 20 })
+  await button('Maximum').click()
+  expect(await writes()).toEqual(
+    Array.from({ length: 52 }, (_, i) => ({ field: 'f' + i, value: 1 })),
+  )
+  await button('Default').click()
+  await expect(sliders.nth(6)).toHaveAttribute('aria-valuenow', '12')
+  await page.evaluate(() => window.makerDocument.undo())
+  await expect(sliders.nth(6)).toHaveAttribute('aria-valuenow', '100')
+  await page.mouse.move(222, 223)
+  await page.mouse.wheel(0, 100)
+  await expect(bar).toHaveAttribute('aria-valuenow', '50')
+  await bar.press('End')
+  await expect(bar).toHaveAttribute('aria-valuenow', '1066')
+  expect(await sliders.last().boundingBox()).toEqual({ x: 324, y: 1020, width: 144, height: 20 })
+  await button('Chin').click()
+  await expect(sliders.first()).toHaveAttribute('aria-valuenow', '100')
+  await button('All shapes').click()
+  await expect(bar).toHaveAttribute('aria-valuenow', '1066')
+  await button('Body').click()
+  expect(await button('All shapes').boundingBox()).toEqual({ x: 4, y: 496, width: 120, height: 32 })
+  await button('All shapes').click()
+  await expect(sliders).toHaveCount(47)
+  await expect(bar).toHaveAttribute('aria-valuemax', '866')
+  await button('Minimum').click()
+  const changed = await writes()
+  expect(changed).toHaveLength(99)
+  expect(changed.slice(-3)).toEqual(
+    ['body.bustSoftness', 'body.bustWeight', 'body.areolaSize'].map((field) => ({
+      field,
+      value: 0,
+    })),
+  )
+  expect(changed.slice(52).every(({ value }) => value === 0)).toBe(true)
+  await page.mouse.move(610, 225)
+  await page.mouse.down()
+  await page.mouse.move(610, 850, { steps: 5 })
+  await page.mouse.up()
+  await expect(bar).toHaveAttribute('aria-valuenow', '866')
+  await page.evaluate(() => window.makerDocument.undo())
+  expect(await writes()).toHaveLength(52)
 })

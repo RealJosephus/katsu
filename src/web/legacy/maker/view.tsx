@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -7,12 +8,22 @@ import {
   type KeyboardEvent,
 } from 'react'
 import { createRoot } from 'react-dom/client'
+import type { ExpandMaleMaker } from '../../../formats/kk/expandMaleMaker'
+import { MakerScroll } from './scroll'
 import type { MakerSkin } from '../../../assets/makerSkin'
 import { makerDefaults, makerFields } from '../../../document/maker'
 import type { Asset, Workspace } from '../../../document/workspace'
 import type { SliderLimits } from '../../../formats/kk/sliderUnlocker'
 import { englishMaker, type MakerMessages } from '../../i18n/maker'
-import { categories, pages, type MakerCategory, type MakerPage } from './pages'
+import {
+  categories,
+  pages,
+  overviewGroups,
+  overviewOrder,
+  type MakerControl,
+  type MakerCategory,
+  type MakerPage,
+} from './pages'
 import { ShapeSlider } from './slider'
 import { skinProperties } from './skin'
 import styles from './maker.css?inline'
@@ -24,6 +35,7 @@ export interface MakerOptions {
   readonly messages?: MakerMessages
   readonly sliderUnlocker?: SliderLimits
   readonly page?: MakerPage
+  readonly expandMaleMaker?: ExpandMaleMaker
 }
 
 type Profiles = ReadonlyMap<number, ReturnType<typeof makerDefaults>>
@@ -80,6 +92,35 @@ function Maker({
       : profiles.get(asset.makerSex)
   const fields = useMemo(() => profile && asset && makerFields(asset), [asset, profile])
   const current = active[category]
+  const memory = useMemo(() => new Map<string, number>(), [asset, item?.id])
+  const male = profile?.sex === 0
+  const overview = current === 'faceShapes' || current === 'bodyShapes' ? current : undefined
+  const groups = overview ? overviewGroups(overview, male) : undefined
+  const complete = (id: MakerPage) =>
+    pages[id].fields.every((field) => fields?.has(field) && profile?.has(field))
+  function slider(id: MakerControl) {
+    return (
+      <ShapeSlider
+        key={id}
+        workspace={workspace}
+        field={fields!.get(id)!}
+        messages={messages}
+        label={messages.shape[id]}
+        limits={sliderUnlocker}
+        reset={profile!.reset(id)}
+      />
+    )
+  }
+  function preset(action: keyof typeof messages.presets) {
+    if (!overview || !profile || workspace.preview || workspace.selected !== item) return
+    const order = overviewOrder(overview, male && !options.expandMaleMaker?.height)
+    workspace.commitFields(
+      order.map((field) => ({
+        field,
+        value: action === 'defaults' ? profile.reset(field) : action === 'minimum' ? 0 : 1,
+      })),
+    )
+  }
   useLayoutEffect(() => {
     const container = host.current!
     const canvas = container.firstElementChild as HTMLElement
@@ -117,11 +158,18 @@ function Maker({
                 ))}
               </div>
               <div className="kk-menu" role="group" aria-label={messages.menu[category]}>
-                {categories[category].map((id) => (
+                {categories[category].filter(complete).map((id) => (
                   <button
                     type="button"
                     key={id}
-                    style={{ top: pages[id].slot * 40 }}
+                    style={{
+                      top:
+                        (pages[id].slot -
+                          (id === 'bodyShapes' && male && !options.expandMaleMaker?.underhair
+                            ? 1
+                            : 0)) *
+                        40,
+                    }}
                     aria-pressed={id === current}
                     onClick={() => select({ ...active, [category]: id })}
                   >
@@ -129,23 +177,39 @@ function Maker({
                   </button>
                 ))}
               </div>
-              <section
-                className="kk-properties"
-                aria-label={messages.menu[current]}
-                key={item.id + '/' + item.asset.source.version + '/' + current}
-              >
-                {pages[current].fields.map((id) => (
-                  <ShapeSlider
-                    key={id}
-                    workspace={workspace}
-                    field={fields.get(id)!}
-                    messages={messages}
-                    label={messages.shape[id]}
-                    limits={sliderUnlocker}
-                    reset={profile.reset(id)}
-                  />
-                ))}
-              </section>
+              {complete(current) && (
+                <section
+                  className={'kk-properties' + (overview ? ' kk-overview' : '')}
+                  aria-label={messages.menu[current]}
+                  key={item.id + '/' + item.asset.source.version + '/' + current}
+                >
+                  {groups && overview ? (
+                    <MakerScroll
+                      memory={memory}
+                      name={overview}
+                      label={messages.menu[current]}
+                      length={76 + (groups.length - 1) * 10 + groups.flat().length * 36}
+                    >
+                      <div className="kk-summary">{messages.summary}</div>
+                      <div className="kk-presets">
+                        {(['minimum', 'defaults', 'maximum'] as const).map((action) => (
+                          <button type="button" key={action} onClick={() => preset(action)}>
+                            {messages.presets[action]}
+                          </button>
+                        ))}
+                      </div>
+                      {groups.map((group, i) => (
+                        <Fragment key={group[0]}>
+                          {i > 0 && <div className="kk-divider" />}
+                          {group.map(slider)}
+                        </Fragment>
+                      ))}
+                    </MakerScroll>
+                  ) : (
+                    pages[current].fields.map(slider)
+                  )}
+                </section>
+              )}
             </>
           )}
         </div>
