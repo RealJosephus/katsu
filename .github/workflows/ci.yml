@@ -16,6 +16,7 @@ jobs:
         include:
           - os: ubuntu-latest
             browsers: chromium firefox webkit
+            display: xvfb-run -a
           - os: windows-latest
             browsers: chromium
           - os: macos-latest
@@ -36,7 +37,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run check
       - run: npx playwright install --with-deps ${{ matrix.browsers }}
-      - run: npm run e2e
+      - run: ${{ matrix.display }} npm run e2e
         env:
           BROWSERS: ${{ matrix.browsers }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

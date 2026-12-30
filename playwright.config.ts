@@ -34,6 +34,10 @@ export default defineConfig({
                   '--use-webgpu-adapter=swiftshader',
                   '--use-angle=swiftshader',
                   '--enable-unsafe-swiftshader',
+                  // Linux also needs a Vulkan compositor and a display to share canvas textures.
+                  ...(process.platform === 'linux'
+                    ? ['--enable-gpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader']
+                    : []),
                 ],
               },
             },
