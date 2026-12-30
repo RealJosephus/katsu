@@ -32,6 +32,9 @@ export interface MotionTrack {
   readonly stage: 'motion' | 'target' | 'override'
   readonly priority: number
   readonly sample: (time: Rational) => Property | undefined
+  /** Absolute integral of a speed track. The last active replacement supplies elapsed time. */
+  readonly integral?: (time: Rational) => Rational
+  readonly clock?: { readonly target: string | null; readonly fallback: Rational }
   readonly enabled?: boolean
   readonly clip?: Clip
   readonly weight?: number
@@ -114,6 +117,19 @@ export function createMotion(input: Motion, mix: Mix = {}) {
           : selection(track.id)
     return { track: { ...track }, clip, status }
   })
+  const rates = new Map<string, (time: Rational) => Rational>()
+  for (const { track, status } of tracks) {
+    if (!track.integral || status !== 'active' || track.weight === 0) continue
+    if (
+      track.clip ||
+      track.clock ||
+      (track.weight ?? 1) !== 1 ||
+      (track.mode ?? 'replace') !== 'replace' ||
+      track.stage !== 'target'
+    )
+      throw new Error('Expected an absolute speed track at ' + track.id)
+    rates.set(track.target, track.integral)
+  }
   const links = (input.constraints ?? []).map((link) => ({ ...link })).sort(priority)
   for (const link of links) {
     validate(link)
@@ -161,10 +177,21 @@ export function createMotion(input: Motion, mix: Mix = {}) {
       writes.set(target, list)
     }
 
+    const elapsed = new Map<NonNullable<MotionTrack['clock']>, Rational>()
+    function localTime(clock: NonNullable<MotionTrack['clock']>) {
+      const prior = elapsed.get(clock)
+      if (prior) return prior
+      const integral = clock.target !== null ? rates.get(clock.target) : undefined
+      const time = integral ? integral(frame.time) : scaleTime(frame.time, clock.fallback)
+      elapsed.set(clock, time)
+      return time
+    }
+
     function sample(stage: MotionTrack['stage']) {
       for (const { track, clip, status } of tracks) {
         if (track.stage !== stage || status !== 'active') continue
-        const local = clip ? clip(frame.time) : { time: frame.time, weight: 1 }
+        const time = track.clock ? localTime(track.clock) : frame.time
+        const local = clip ? clip(time) : { time, weight: 1 }
         if (!local) continue
         // A switch changes on the cut, independently of fades on continuous channels.
         const weight =

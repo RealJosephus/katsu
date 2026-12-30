@@ -293,11 +293,15 @@ export function studioTargets(input: StudioTargets) {
       return bound(owner, channel, 'object', object)
     if (owner === 'Timeline' && channel === 'itemAlpha' && object.kind === 1)
       return bound(owner, channel, 'object', object)
+    if (
+      owner === 'Timeline' &&
+      channel === 'objectAnimationSpeed' &&
+      (object.kind === 0 || object.kind === 1)
+    )
+      return bound(owner, channel, 'clock', object)
     if (object.kind === 0) {
       if (owner === 'Timeline' && expressions.has(channel))
         return bound(owner, channel, 'expression', object)
-      if (owner === 'Timeline' && channel === 'objectAnimationSpeed')
-        return bound(owner, channel, 'clock', object)
       if (owner === 'KKPE' && /^(left|right)Boob(Enabled|Gravity|Force)$/.test(channel))
         return bound(owner, channel, 'physics', object)
     }

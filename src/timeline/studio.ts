@@ -1,4 +1,5 @@
 import type { MotionTrack } from './motion'
+import { speedIntegral } from './integral'
 import { enabled } from './playback'
 import { propertySampler, type Property } from './property'
 import { studioTargets, type StudioTarget, type StudioTargets } from './targets'
@@ -97,6 +98,7 @@ function bind(track: TimelineTrack, target: StudioTarget): MotionTrack {
         : 'target',
     mode: step ? 'step' : 'replace',
     sample: propertySampler(keys, step),
+    ...(track.channel === 'objectAnimationSpeed' && { integral: speedIntegral(track.keys) }),
   }
 }
 
