@@ -1,6 +1,7 @@
 import { choicePatches } from './patterns'
 import { supportsMakerVersion } from './maker'
 import { readCard } from '../formats/kk'
+import { pupilKeys } from '../formats/kk/labels'
 import { PatchMismatch, verifyPatch, type Snapshot, type Replacement } from '../io/patch'
 import { blobSource, span } from '../io/source'
 
@@ -8,6 +9,7 @@ export interface MakerLiveBindings {
   readonly face?: boolean
   readonly eyes?: boolean
   readonly foreground?: boolean
+  readonly pupils?: boolean
 }
 
 /** Reread both snapshots. Only a live face binding can replace the baked
@@ -19,7 +21,7 @@ export async function matchesMakerAssembly(
   live: MakerLiveBindings = {},
 ) {
   signal?.throwIfAborted()
-  if ((live.eyes && !live.face) || (live.foreground && !live.eyes)) return false
+  if ((live.eyes && !live.face) || ((live.foreground || live.pupils) && !live.eyes)) return false
   if (reference.size !== candidate.size) return false
   const read = (file: Snapshot) => readCard(blobSource(file.blob, file.token, file.version), signal)
   const [before, after] = await Promise.all([read(reference), read(candidate)])
@@ -74,8 +76,18 @@ export async function matchesMakerAssembly(
       edits.push({ at: span(reference, field.offset, data.length), data })
     }
   }
-  for (const [index, field] of before.fields.entries()) {
-    const current = after.fields[index]!
+  if (
+    live.pupils &&
+    (before.eyesShaking !== false ||
+      after.eyesShaking !== false ||
+      before.pupils.length !== pupilKeys.length ||
+      after.pupils.length !== pupilKeys.length)
+  )
+    return false
+  const floats = live.pupils ? [...before.fields, ...before.pupils] : before.fields
+  const next = live.pupils ? [...after.fields, ...after.pupils] : after.fields
+  for (const [index, field] of floats.entries()) {
+    const current = next[index]!
     if (current.id !== field.id || current.offset !== field.offset) return false
     if (Object.is(current.value, field.value)) continue
     const data = new Uint8Array(4)

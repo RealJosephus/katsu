@@ -112,6 +112,7 @@ async function parse(
           fields: [
             ...card.fields,
             ...card.scalars,
+            ...card.pupils,
             ...card.foreground,
             ...card.expressions,
             ...card.patterns,
@@ -119,6 +120,7 @@ async function parse(
           ],
           sections,
           ...(card.sex !== undefined && { makerSex: card.sex }),
+          ...(card.eyesShaking !== undefined && { eyesShaking: card.eyesShaking }),
         }
       }
       const outfit = readOutfit(await source.read(0, source.size, signal))

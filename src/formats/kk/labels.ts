@@ -100,3 +100,14 @@ export const faceLabels = [
   'Upper ear shape',
   'Lower ear shape',
 ] as const
+
+export const pupilLabels = {
+  'face.hlUpY': 'Upper highlight Y',
+  'face.hlDownY': 'Lower highlight Y',
+  'face.pupilX': 'Pupil spacing',
+  'face.pupilY': 'Pupil position Y',
+  'face.pupilWidth': 'Pupil width',
+  'face.pupilHeight': 'Pupil height',
+} as const
+export type PupilKey = keyof typeof pupilLabels
+export const pupilKeys = Object.keys(pupilLabels) as readonly PupilKey[]

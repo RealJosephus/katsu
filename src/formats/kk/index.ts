@@ -1,5 +1,5 @@
 import { span, subspan, type ByteSource, type Span } from '../../io/source'
-import { bodyLabels, faceLabels } from './labels'
+import { bodyLabels, faceLabels, pupilKeys, pupilLabels, type PupilKey } from './labels'
 import { browPatterns, eyePatterns, mouthPatterns, tongueState } from './patterns'
 import { PackedReader } from './pack'
 import { trackingFields, type LookField } from './tracking'
@@ -38,6 +38,8 @@ export interface CharacterCard {
   readonly tail: Span
   readonly fields: readonly ShapeField[]
   readonly scalars: readonly ShapeField[]
+  readonly pupils: readonly ShapeField[]
+  readonly eyesShaking?: boolean
   readonly foreground: readonly ChoiceField[]
   readonly expressions: readonly ExpressionField[]
   readonly patterns: readonly PatternField[]
@@ -52,13 +54,14 @@ async function statusFields(
   source: ByteSource,
   block: CardBlock,
   signal?: AbortSignal,
-): Promise<Pick<CharacterCard, 'expressions' | 'patterns' | 'tracking'>> {
+): Promise<Pick<CharacterCard, 'expressions' | 'patterns' | 'tracking' | 'eyesShaking'>> {
   if (block.formatVersion !== '0.0.0' || block.length > 1024 * 1024) return opaqueStatus
   const bytes = await source.read(block.offset, block.length, signal)
   const reader = new PackedReader(bytes, block.offset)
   const fields: ExpressionField[] = []
   const patterns: PatternField[] = []
   const tracking = trackingFields()
+  let eyesShaking: boolean | undefined
   let eye: PatternField | undefined
   let mouth: PatternField | undefined
   let tongue: { value: number; offset: number } | undefined
@@ -99,6 +102,8 @@ async function statusFields(
       }
     } else if (key === 'tongueState' && (tag === 0 || tag === 1)) {
       tongue = { value: reader.natural(), offset }
+    } else if (key === 'eyesYure' && (tag === 0xc2 || tag === 0xc3)) {
+      eyesShaking = reader.boolean()
     } else if (key === 'eyesBlink' && (tag === 0xc2 || tag === 0xc3)) {
       fields.push({
         id: 'status.eyesBlink',
@@ -129,7 +134,12 @@ async function statusFields(
   // selection must update both bytes, even if they are far apart in the map.
   if (mouth && tongue && tongue.value === tongueState(mouth.value))
     patterns.push({ ...mouth, tongueOffset: tongue.offset })
-  return { expressions: fields.length === 3 ? fields : [], patterns, tracking: tracking.finish() }
+  return {
+    expressions: fields.length === 3 ? fields : [],
+    patterns,
+    tracking: tracking.finish(),
+    ...(eyesShaking !== undefined && { eyesShaking }),
+  }
 }
 
 /** Only the verified Parameter schema can choose a Maker default profile.
@@ -229,6 +239,7 @@ function shapeFields(reader: PackedReader, part: 'Face' | 'Body', scalars: Shape
   const prefix = part === 'Body' ? 'b' : 'f'
   const fields: ShapeField[] = []
   const foreground: ChoiceField[] = []
+  const pupils = new Map<string, ShapeField>()
   let version = ''
   reader.map((key) => {
     if (key === 'version') version = reader.string()
@@ -253,6 +264,11 @@ function shapeFields(reader: PackedReader, part: 'Face' | 'Body', scalars: Shape
       })
     } else {
       const id = part.toLowerCase() + '.' + key
+      if (Object.hasOwn(pupilLabels, id) && reader.peekTag() === 0xca) {
+        const value = reader.float()
+        pupils.set(id, { id, label: pupilLabels[id as PupilKey], value, offset: reader.offset - 4 })
+        return
+      }
       const label = scalarLabels.get(id)
       if (!label) return reader.skip()
       const value = reader.float()
@@ -263,7 +279,18 @@ function shapeFields(reader: PackedReader, part: 'Face' | 'Body', scalars: Shape
   const supported = part === 'Body' ? ['0.0.2'] : ['0.0.1', '0.0.2', '0.0.3']
   check(supported.includes(version), reader.offset, 'Unsupported ' + part + ' version')
   check(fields.length, reader.offset, 'Missing ' + part + ' shape array')
-  return { fields, foreground: version === '0.0.1' || version === '0.0.2' ? foreground : [] }
+  // Early Face maps predate the two highlight offsets. Do not synthesize keys
+  // or make a partial group editable in a nonstandard layout.
+  const maker = part === 'Face' && (version === '0.0.1' || version === '0.0.2')
+  const keys = version === '0.0.1' ? pupilKeys.slice(2) : pupilKeys
+  return {
+    fields,
+    foreground: maker ? foreground : [],
+    pupils:
+      maker && pupils.size === keys.length && keys.every((key) => pupils.has(key))
+        ? keys.map((key) => pupils.get(key)!)
+        : [],
+  }
 }
 
 function customFields(bytes: Uint8Array, custom: Span) {
@@ -284,7 +311,12 @@ function customFields(bytes: Uint8Array, custom: Span) {
   hair.map(() => hair.skip())
   hair.finish()
   check(position === bytes.length, custom.offset + position, 'Unexpected data inside Custom')
-  return { fields: [...body.fields, ...face.fields], scalars, foreground: face.foreground }
+  return {
+    fields: [...body.fields, ...face.fields],
+    scalars,
+    foreground: face.foreground,
+    pupils: face.pupils,
+  }
 }
 
 async function checkTail(source: ByteSource, tail: Span, signal?: AbortSignal) {
@@ -362,6 +394,7 @@ export async function readCard(source: ByteSource, signal?: AbortSignal): Promis
   return {
     version: edition + ' ' + version,
     ...customData,
+    pupils: maker ? customData.pupils : [],
     foreground: maker ? customData.foreground : [],
     ...(maker
       ? await statusFields(
