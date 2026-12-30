@@ -121,5 +121,5 @@ export function studioMotion(source: readonly TimelineTrack[], input: StudioTarg
       issues.push({ track, reason: error instanceof Error ? error.message : String(error) })
     }
   }
-  return { tracks, targets, issues, endpoints: lookup.constraints }
+  return { sceneId: input.sceneId, tracks, targets, issues, endpoints: lookup.constraints }
 }

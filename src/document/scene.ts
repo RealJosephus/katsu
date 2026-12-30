@@ -41,15 +41,28 @@ async function loadConstraints(
   return constraints
 }
 
+async function loadTimeline(source: ByteSource, entry: Span, signal?: AbortSignal) {
+  if (entry.length > maxTimelinePluginBytes) throw new RangeError('Oversized Timeline plugin')
+  return readTimelinePlugin(await source.read(entry.offset, entry.length, signal))
+}
+
 /** Load native records only on demand. A worker can return this data without the XML editor. */
 export async function readSceneAnimation(source: ByteSource, signal?: AbortSignal) {
   const scene = await readStudio(source, signal)
   const plugins = await locatePlugins(source, scene, ['timeline', 'nodesConstraints'], signal)
   const entry = plugins.get('timeline')
-  if (!entry || entry.length > maxTimelinePluginBytes)
-    throw new Error('Missing or oversized Timeline plugin')
-  const { timeline } = readTimelinePlugin(await source.read(entry.offset, entry.length, signal))
   const sections: string[] = []
+  let timeline: Timeline | undefined
+  if (entry) {
+    try {
+      timeline = (await loadTimeline(source, entry, signal)).timeline
+    } catch (error) {
+      signal?.throwIfAborted()
+      sections.push(
+        'Timeline preserved only · ' + (error instanceof Error ? error.message : String(error)),
+      )
+    }
+  }
   const constraints = await loadConstraints(
     source,
     plugins.get('nodesConstraints'),
@@ -60,8 +73,8 @@ export async function readSceneAnimation(source: ByteSource, signal?: AbortSigna
     objects: scene.objects,
     constraints,
     sections,
-    tracks: timeline.tracks,
-    root: timeline.root,
+    tracks: timeline?.tracks ?? [],
+    root: timeline?.root ?? {},
   }
 }
 
@@ -155,9 +168,7 @@ export async function inspectScene(source: ByteSource, signal?: AbortSignal) {
     try {
       const entry = plugins.get('timeline')
       if (entry) {
-        if (entry.length > maxTimelinePluginBytes) throw new RangeError('Oversized Timeline plugin')
-        const raw = await source.read(entry.offset, entry.length, signal)
-        const { timeline, offset } = readTimelinePlugin(raw)
+        const { timeline, offset } = await loadTimeline(source, entry, signal)
         const result = readTracks(timeline, entry.offset + offset)
         timelineRoot = result.timelineRoot
         for (const field of result.fields) fields.push(field)

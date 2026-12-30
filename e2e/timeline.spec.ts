@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { encode } from '@msgpack/msgpack'
 import { sampleTimeline } from '../tests/fixtures/timeline'
-import { sampleStudio } from '../tests/fixtures/studio'
+import { sampleStudioWithFolders } from '../tests/fixtures/studio'
 import { openRuntime } from './browser'
 
 function scene() {
@@ -15,12 +15,18 @@ function scene() {
         '<keyframe time="1" valueX="1" valueY="0" valueZ="2"/><keyframe time="1.0000076" valueX="3" valueY="2" valueZ="0"/></interpolable>' +
         '<interpolable owner="Timeline" id="guideObjectPos" objectIndex="9" guideObjectPath=""/></root>',
     )
-  const payload = encode({ timeline: [0, { sceneInfo: xml }] })
+  const constraints =
+    '<constraints version="1.2.1">' +
+    '<constraint enabled="true" uniqueLoadId="42" parentObjectIndex="0" parentPath="" childObjectIndex="2" childPath="" position="true" positionOffsetX="1" positionOffsetY="0" positionOffsetZ="-1" rotation="false" scale="false"/></constraints>'
+  const payload = encode({
+    timeline: [0, { sceneInfo: xml }],
+    nodesConstraints: [0, { constraints }],
+  })
   const header = Buffer.alloc(13)
   header.write('\x04KKEx')
   header.writeInt32LE(3, 5)
   header.writeInt32LE(payload.length, 9)
-  return Buffer.concat([sampleStudio(), header, payload])
+  return Buffer.concat([sampleStudioWithFolders([{ key: 20, name: 'Follow' }]), header, payload])
 }
 
 test('loads native motion in the worker and keeps subframe samples through history and cold reopen', async ({
@@ -39,6 +45,9 @@ test('loads native motion in the worker and keeps subframe samples through histo
           document = '/document/playback.js',
           time = '/timeline/time.js'
         const { studioMotion }: typeof import('../src/timeline/studio') = await import(studio)
+        const rig = '/timeline/studioRig.js'
+        const { mountStudioMotion, studioRoot }: typeof import('../src/timeline/studioRig') =
+          await import(rig)
         const { createMotion }: typeof import('../src/timeline/motion') = await import(motion)
         const { documentPlayback }: typeof import('../src/document/playback') = await import(
           document
@@ -56,14 +65,28 @@ test('loads native motion in the worker and keeps subframe samples through histo
         const id = workspace.selected!.id
         const player = documentPlayback(workspace, id)
         const bound = studioMotion(animation.tracks, { ...animation, sceneId: id })
-        const program = createMotion(bound)
+        const mounted = mountStudioMotion(
+          bound,
+          id,
+          animation.objects
+            .filter((o) => o.parent === null)
+            .map((o) => studioRoot(o, ['position'])),
+        )
+        const program = createMotion(mounted)
+        const position = mounted.channels.get('object/20')!.position
         player().seek(decimalTime('1.0000038'))
         const scales: number[] = []
         function sample() {
           const sample = program.sample(player().current)
           if (sample !== program.sample(player().current)) throw new Error('Unstable sample')
           scales.push(sample.frame.scale)
-          return bound.tracks.map(({ target }) => sample.value(target))
+          if (sample.issues.length || mounted.constraintIssues.length)
+            throw new Error('Unresolved constraint')
+          return [
+            ...mounted.tracks.map(({ target }) => sample.value(target)),
+            sample.value(position),
+            sample.writer(position)?.id,
+          ]
         }
         const before = sample()
         if (!reopen) {
@@ -90,12 +113,12 @@ test('loads native motion in the worker and keeps subframe samples through histo
           after: sample(),
           scales,
           bytes,
-          issues: bound.issues.map((i) => i.track.id),
+          issues: mounted.unbound.map((i) => i.id),
         }
       },
       { bytes, reopen },
     )
-    expect(state.before).toEqual([20, [2, 1, 1]])
+    expect(state.before).toEqual([20, [2, 1, 1], [3, 1, 0], 'nodesConstraints/42'])
     expect(state.after).toEqual(state.before)
     expect(state.scales).toEqual(reopen ? [0.625, 0.625] : [0.75, 0.5, 0.75, 0.625, 0.75, 0.625])
     expect(state.issues).toEqual(['track/3'])
