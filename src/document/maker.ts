@@ -1,5 +1,6 @@
 import type { SliderLimits } from '../formats/kk/sliderUnlocker'
 import { currentValue, type Asset, type Field, type Workspace } from './workspace'
+import type { MakerExpression } from '../scene/makerFace'
 
 const f = Math.fround
 const stock: SliderLimits = { minimum: 0, maximum: 1 }
@@ -49,6 +50,59 @@ export function makerValue(workspace: Workspace, field: Field) {
   const value = preview?.field === field ? preview.value : currentValue(selected, field)
   if (typeof value !== 'number') throw new Error('Invalid Maker value')
   return value
+}
+
+const eyeKey = 'status.eyesOpenMax'
+const mouthKey = 'status.mouthOpenMax'
+const blinkKey = 'status.eyesBlink'
+
+export function expressionFields(fields: ReadonlyMap<string, Field>) {
+  const eyes = fields.get(eyeKey),
+    mouth = fields.get(mouthKey),
+    blink = fields.get(blinkKey)
+  if (eyes && mouth && blink) return { eyes, mouth, blink }
+}
+
+export function makerExpressionState(workspace: Workspace): MakerExpression {
+  const item = workspace.selected
+  const fields = item && expressionFields(makerFields(item.asset))
+  if (!item || !fields) throw new Error('Missing Maker expression controls')
+  let eyesLast = false
+  for (const { field } of item.writes) {
+    if (field === eyeKey || field === blinkKey) eyesLast = field === eyeKey
+  }
+  const live = workspace.preview
+  if (live?.field === fields.eyes && !Object.is(currentValue(item, fields.eyes), live.value))
+    eyesLast = true
+  return {
+    eyes: makerValue(workspace, fields.eyes),
+    mouth: makerValue(workspace, fields.mouth),
+    blink: makerValue(workspace, fields.blink) === 1,
+    eyesLast,
+  }
+}
+
+/** Loading another character within Maker retains the active preview
+ * settings. Opening a file as an independent document reads its own Status. */
+export function replaceMakerCard(
+  workspace: Workspace,
+  asset: Asset,
+  intent: ReturnType<Workspace['capture']>,
+) {
+  if (
+    !workspace.accepts(intent) ||
+    workspace.preview ||
+    workspace.selected?.asset.makerSex !== asset.makerSex ||
+    !expressionFields(makerFields(asset))
+  )
+    throw new Error('Incompatible Maker replacement')
+  const state = makerExpressionState(workspace)
+  const eyes = { field: eyeKey, value: state.eyes }
+  const blink = { field: blinkKey, value: Number(state.blink) }
+  workspace.replace(asset, intent, [
+    ...(state.eyesLast ? [blink, eyes] : [eyes, blink]),
+    { field: mouthKey, value: state.mouth },
+  ])
 }
 
 export function makerRange(value: number, limits?: SliderLimits): SliderLimits {

@@ -76,14 +76,16 @@ for (const level of ['core', 'compatibility'] as const) {
             size: 512,
             usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
           })
-          async function draw(x: number, hover = false) {
-            const world = Float64Array.from(identity)
-            world[12] = x
+          const rest = [Float64Array.from(identity)]
+          async function draw(x: number, hover = false, delta?: Float32Array) {
+            const world = x === 0 ? rest : [Float64Array.from(identity)]
+            if (x !== 0) world[0]![12] = x
             const stream = renderer.draw(
               target,
               identity,
-              [world],
+              world,
               hover ? { targets: [0], color: [1, 0, 0, 1] } : undefined,
+              delta && new Map([[0, { delta }]]),
             )[0]!
             const encoder = device.createCommandEncoder()
             encoder.copyTextureToBuffer(
@@ -109,6 +111,8 @@ for (const level of ['core', 'compatibility'] as const) {
             await draw(1),
             await draw(0),
             await draw(0, true),
+            await draw(0),
+            await draw(0, false, Float32Array.of(1, 0, 0, 1, 0, 0, 1, 0, 0)),
             await draw(0),
           ]
           renderer.destroy()
@@ -212,6 +216,8 @@ for (const level of ['core', 'compatibility'] as const) {
     expect(result.frames[2]).toEqual(result.frames[0])
     expect(result.frames[3]).toEqual([255, 0, 255, 255, 0, 0, 0, 0, -0.875])
     expect(result.frames[4]).toEqual(result.frames[0])
+    expect(result.frames[5]).toEqual(result.frames[1])
+    expect(result.frames[6]).toEqual(result.frames[0])
     expect(result.counts).toEqual([1, 2, 3, 4, 5])
     expect(result.camera).toEqual({
       accepted: false,

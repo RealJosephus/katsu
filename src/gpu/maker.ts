@@ -1,4 +1,5 @@
 import { highlightWeights, type HighlightSelection } from '../scene/sliderHighlight'
+import type { FaceDelta } from '../scene/makerFace'
 import { createSkinPipeline, skinVertexLayout, type SkinSource, type SkinPart } from './skin'
 import { checkVector } from './skinInput'
 import source from './maker.wgsl?raw'
@@ -32,6 +33,7 @@ interface Part {
   mesh: MakerMesh
   uv: GPUBuffer
   joints: Float32Array<ArrayBuffer>
+  pose?: { world: readonly Float64Array[]; morph: FaceDelta; revision: number }
   overlay?: { colors: GPUBuffer; paint: ReturnType<typeof highlightWeights> }
 }
 
@@ -278,26 +280,33 @@ export async function createMakerRenderer(
     }
     commands.sort((a, b) => a.queue - b.queue)
     signal?.throwIfAborted()
-    let prior: readonly Float64Array[] | undefined
     function draw(
       target: GPUTexture,
       clip: Float32Array,
       world: readonly Float64Array[],
       selection?: HighlightSelection,
+      face?: ReadonlyMap<number, FaceDelta>,
     ) {
       signal?.throwIfAborted()
       if (disposed) throw new Error('Inactive Maker renderer')
       checkVector(clip, 16, 'camera')
       queue.writeBuffer(camera, 0, clip.slice())
       const streams = new Map<Part, GPUBuffer>()
-      const revision = prior === world ? version : ++version
-      for (const part of parts) {
-        const { delta, normalDelta, bones } = part.mesh
-        for (const [slot, index] of bones.entries()) {
-          if (index === -1) continue
-          const matrix = world[index]
-          if (!matrix || matrix.length !== 16) throw new Error('Missing Maker bone: ' + index)
-          part.joints.set(matrix, slot * 16)
+      for (const [slotIndex, part] of parts.entries()) {
+        // The live channels replace the captured expression on this mesh.
+        // Unaffected parts retain their compute streams through a blink.
+        const morph = face?.get(slotIndex) ?? part.mesh
+        const { delta, normalDelta } = morph
+        const sameWorld = part.pose?.world === world
+        const revision = sameWorld && part.pose?.morph === morph ? part.pose.revision : ++version
+        if (!sameWorld) {
+          delete part.pose
+          for (const [slot, index] of part.mesh.bones.entries()) {
+            if (index === -1) continue
+            const matrix = world[index]
+            if (!matrix || matrix.length !== 16) throw new Error('Missing Maker bone: ' + index)
+            part.joints.set(matrix, slot * 16)
+          }
         }
         const stream = part.skin.deform(
           {
@@ -308,6 +317,7 @@ export async function createMakerRenderer(
           },
           signal,
         )
+        part.pose = { world, morph, revision }
         streams.set(part, stream.buffer)
       }
       if (
@@ -393,7 +403,6 @@ export async function createMakerRenderer(
       output.draw(3)
       output.end()
       queue.submit([encoder.finish()])
-      prior = world
       return parts.map((part) => streams.get(part)!)
     }
     return { draw, destroy }

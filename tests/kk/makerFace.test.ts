@@ -1,0 +1,142 @@
+import { readFile } from 'node:fs/promises'
+import { encode } from '@msgpack/msgpack'
+import { expect, it } from 'vitest'
+import { createBlockDecoder } from '../../src/assets/blocks'
+import { readMakerFace } from '../../src/assets/makerFace'
+import { inspectMember } from '../../src/document/files'
+import { makerExpressionState, replaceMakerCard } from '../../src/document/maker'
+import { Workspace, changes } from '../../src/document/workspace'
+import { memorySource } from '../../src/io/source'
+import {
+  bindMakerFace,
+  createMakerBlink,
+  faceAmounts,
+  faceWeights,
+} from '../../src/scene/makerFace'
+import { faceFixture } from '../assets/faceFixture'
+import { sampleCard } from '../fixtures/kk'
+
+const correction = { up: 0, down: 0.25, side: 0.125 }
+const gaze = { horizontal: 0.25, vertical: -0.25 }
+const controls = { eyes: 0.8, mouth: 0.247, blink: false, eyesLast: false }
+
+it('limits openness, corrects for gaze, and truncates in single precision after applying the forced rate', () => {
+  expect(faceAmounts(correction, gaze, controls, 0.5)).toEqual({ eyes: 65, brows: 100, mouth: 24 })
+  expect(faceAmounts(correction, gaze, { ...controls, blink: true }, 0.5)).toEqual({
+    eyes: 32,
+    brows: 50,
+    mouth: 24,
+  })
+  expect(faceAmounts(correction, gaze, { ...controls, eyesLast: true }, 0.5).eyes).toBe(52)
+  expect(
+    faceAmounts(correction, { horizontal: -1, vertical: -1 }, { ...controls, eyes: 1 }, 0).eyes,
+  ).toBe(69)
+  expect(
+    faceAmounts(
+      correction,
+      { horizontal: 0, vertical: 1 },
+      { ...controls, eyes: 1, mouth: 0.57 },
+      0,
+    ),
+  ).toEqual({ eyes: 92, brows: 100, mouth: 57 })
+  expect(() => faceAmounts(correction, { ...gaze, vertical: NaN }, controls, 1)).toThrow()
+})
+
+it('counts closed frames independently of elapsed time and samples before switching phases', () => {
+  const values = [0.25, 0, 0.5, 0, 0.75]
+  const blink = createMakerBlink({ frequency: 10, speed: 0.25 }, () => values.shift()!)
+  expect(blink(0)).toBe(1)
+  expect(blink(0.4)).toBe(1)
+  expect(values).toHaveLength(4)
+  expect(blink(0.5)).toBe(1)
+  expect(blink(0.625)).toBe(0.5)
+  expect(blink(0.75)).toBe(0)
+  expect(blink(1)).toBe(0)
+  expect(blink(1.25)).toBe(0)
+  expect(blink(1.375)).toBe(0.5)
+  expect(blink(1.625)).toBe(1)
+  expect(blink(2.9)).toBe(1)
+  expect(values).toEqual([])
+})
+
+it('evaluates the selected channels on matched meshes and preserves unaffected deltas', async () => {
+  const decode = await createBlockDecoder(await readFile('src/assets/generated/blocks.wasm'))
+  const data = await readMakerFace(memorySource(faceFixture()), decode)
+  const renderers = new Map(data.targets.map((t, i) => [i, t.rendererId]))
+  const patterns = { eyes: 0, brows: 0, mouth: 1 }
+  const rig = { data, renderers, gaze, patterns }
+  const amounts = { eyes: 75, brows: 100, mouth: 60 }
+  const evalFace = bindMakerFace(rig, data.targets)
+  const a = evalFace(amounts)
+  expect(evalFace({ ...amounts })).toBe(a)
+  expect([...faceWeights(data.targets[2]!, amounts, patterns)]).toEqual([0, 100])
+  expect(a.get(1)!.delta![0]).toBe(0.125)
+  expect(a.get(1)!.delta![12]).toBeCloseTo(0.3)
+  const b = evalFace({ ...amounts, eyes: 0 })
+  expect(b.get(1)!.delta![0]).toBe(0.5)
+  expect(b.get(0)).toBe(a.get(0))
+  expect(b.get(2)).toBe(a.get(2))
+  expect(() => faceWeights(data.targets[1]!, amounts, { ...patterns, eyes: 2 })).toThrow()
+  expect(() =>
+    bindMakerFace(
+      rig,
+      data.targets
+        .slice()
+        .reverse()
+        .map((t) => ({ ...t, positions: new Float32Array(t.positions.length) })),
+    ),
+  ).toThrow(/Unmatched/)
+  expect(() => bindMakerFace({ ...rig, renderers: new Map() }, data.targets)).toThrow(/Incomplete/)
+  expect(() =>
+    bindMakerFace(
+      { ...rig, renderers: new Map(renderers).set(2, data.targets[0]!.rendererId) },
+      data.targets,
+    ),
+  ).toThrow(/Unmatched/)
+})
+
+it('retains the active expression and last writer across a native card load and undo', async () => {
+  const card = (eyesOpenMax: number, eyesBlink: boolean, mouthOpenMax: number) =>
+    inspectMember(
+      sampleCard(
+        'KK',
+        false,
+        encode({ version: '0.0.0', eyesOpenMax, eyesBlink, mouthOpenMax }, { forceFloat32: true }),
+      ),
+      'Model.png',
+    )
+  const source = await card(0.5, true, 0.25),
+    next = await card(0.75, true, 0.125)
+  const w = new Workspace()
+  w.add([source])
+  const read = () => makerExpressionState(w)
+  const stale = w.capture()
+  w.commitFields([{ field: 'status.eyesBlink', value: 0 }])
+  expect(read()).toEqual({ eyes: 0.5, mouth: 0.25, blink: false, eyesLast: false })
+  w.begin('status.eyesOpenMax')
+  w.move(0.75)
+  expect(read().eyesLast).toBe(true)
+  expect(() => replaceMakerCard(w, next, w.capture())).toThrow()
+  w.cancel()
+  expect(read().eyesLast).toBe(false)
+  w.commitFields([{ field: 'status.eyesOpenMax', value: 0.75 }])
+  expect(() => replaceMakerCard(w, next, stale)).toThrow()
+  const active = read()
+  replaceMakerCard(w, next, w.capture())
+  expect(w.selected!.asset).toBe(next)
+  expect(read()).toEqual(active)
+  expect(changes(w.selected!)).toEqual([
+    { field: 'status.eyesBlink', value: 0 },
+    { field: 'status.mouthOpenMax', value: 0.25 },
+  ])
+  w.undo()
+  expect(w.selected!.asset).toBe(source)
+  expect(read()).toEqual(active)
+  w.undo()
+  expect(read().eyesLast).toBe(false)
+  w.redo()
+  w.redo()
+  expect(read().eyesLast).toBe(true)
+  expect(() => w.replace(source, w.capture(), [{ field: 'status.eyesBlink', value: 2 }])).toThrow()
+  expect(w.selected!.asset).toBe(next)
+})

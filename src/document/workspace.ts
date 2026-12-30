@@ -239,12 +239,18 @@ export class Workspace {
     if (!item || !name.trim()) throw new Error('Enter an instance name.')
     if (item.name !== name.trim()) this.update({ ...item, name: name.trim() })
   }
-  replace(asset: Asset, intent: Intent) {
+  replace(asset: Asset, intent: Intent, initial: readonly Edit[] = []) {
     this.assertCurrent(intent)
     const item = this.selected
     if (!item || item.asset.format !== asset.format)
       throw new Error('Choose a source of the same format.')
-    this.update({ id: item.id, name: item.name, asset, writes: [] })
+    const fields = new Map(asset.fields.map((field) => [field.id, field]))
+    const writes = initial.map(({ field, value }) => {
+      const target = fields.get(field)
+      if (!target || !fields.delete(field)) throw new Error('Unknown or duplicate field ' + field)
+      return { field, value: checkedValue(asset.format, value, target) }
+    })
+    this.update({ id: item.id, name: item.name, asset, writes })
   }
 
   /** A verified route revision can move field offsets but cannot replace

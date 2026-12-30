@@ -3,7 +3,14 @@ import { makerClip, type MakerCamera } from '../../../scene/makerCamera'
 import { bindMakerCamera } from './camera'
 import type { SliderHighlight } from '../../../formats/kk/sliderHighlight'
 import type { MakerCurves } from '../../../assets/makerCurves'
-import { makerShapeState } from '../../../document/maker'
+import { makerExpressionState, makerShapeState } from '../../../document/maker'
+import {
+  bindMakerFace,
+  createMakerBlink,
+  faceAmounts,
+  type MakerFaceRig,
+  type FaceDelta,
+} from '../../../scene/makerFace'
 import type { Asset, Workspace } from '../../../document/workspace'
 import { createMakerRenderer, type MakerMesh } from '../../../gpu/maker'
 import { createMakerPose, type MakerNode, type BodyResponse } from '../../../scene/makerPose'
@@ -19,6 +26,7 @@ export type MakerModel = (
   readonly curves: MakerCurves
   readonly calibration: readonly BodyResponse[]
   readonly meshes: readonly MakerMesh[]
+  readonly face?: MakerFaceRig
   readonly highlights?: {
     readonly settings: SliderHighlight
     readonly bindings: ReadonlyMap<string, readonly number[]>
@@ -38,6 +46,11 @@ export async function mountMakerPreview(
   signal.throwIfAborted()
   if (workspace.selected?.asset !== model.asset) throw new Error('Unbound Maker selection')
   const pose = createMakerPose(model.nodes, model.curves, model.calibration)
+  const face = model.face
+  const evaluate = face && bindMakerFace(face, model.meshes)
+  const blink = face && createMakerBlink(face.data.blink)
+  let lastFace: ReadonlyMap<number, FaceDelta> | undefined
+  let expression = face && makerExpressionState(workspace)
   const canvas = document.createElement('canvas')
   canvas.width = 1296
   canvas.height = 1080
@@ -84,6 +97,7 @@ export async function mountMakerPreview(
     destroy()
     onError(error)
   }
+  let dirty = true
   function render() {
     pending = 0
     if (stopped) return
@@ -93,12 +107,21 @@ export async function mountMakerPreview(
       canvas.hidden = true
       return
     }
-    const next = makerShapeState(workspace)
+    if (dirty && face) expression = makerExpressionState(workspace)
+    const next = dirty || !previous ? makerShapeState(workspace) : previous
+    dirty = false
+    let deltas: ReadonlyMap<number, FaceDelta> | undefined
+    if (face && expression && evaluate && blink) {
+      const rate = expression.blink ? blink(performance.now() / 1000) : 1
+      deltas = evaluate(faceAmounts(face.data.correction, face.gaze, expression, rate))
+      if (expression.blink) schedule()
+    }
     const unchanged =
-      previous &&
-      previous.widthLast === next.widthLast &&
-      next.values.every((v, i) => previous!.values[i] === v)
-    if (unchanged && lastHover === hover && lastCamera === camera) return
+      previous === next ||
+      (previous &&
+        previous.widthLast === next.widthLast &&
+        next.values.every((v, i) => previous!.values[i] === v))
+    if (unchanged && lastHover === hover && lastCamera === camera && lastFace === deltas) return
     if (!unchanged || !world) world = pose(next.values, next.widthLast).world
     const targets = hover && model.highlights?.bindings.get(hover)
     renderer.draw(
@@ -106,7 +129,9 @@ export async function mountMakerPreview(
       camera ? makerClip(camera) : model.clip!,
       world,
       settings?.enabled && targets ? { targets, color: settings.color } : undefined,
+      deltas,
     )
+    lastFace = deltas
     lastCamera = camera
     lastHover = hover
     slots?.setBound(true)
@@ -115,6 +140,7 @@ export async function mountMakerPreview(
     previous = next
   }
   function changed() {
+    dirty = true
     if (workspace.selected?.asset !== model.asset) {
       slots?.setBound(false)
       canvas.hidden = true
@@ -122,6 +148,9 @@ export async function mountMakerPreview(
       hover = undefined
       previous = undefined
     }
+    schedule()
+  }
+  function schedule() {
     if (!pending && !stopped)
       pending = requestAnimationFrame(() => {
         try {
