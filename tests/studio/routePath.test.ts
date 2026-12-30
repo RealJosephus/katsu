@@ -233,6 +233,22 @@ it('reads evaluated guides only at launch and carries the child orientation with
   expect(pose.localPosition[2]).toBeCloseTo(3, 5)
   expect(pose.rotation[1]).toBeCloseTo(Math.SQRT1_2, 6)
   expect(pose.stop(true, moving).rotation).toEqual(moving.rotation)
+  expect(pose.play().rotation).toEqual(moving.rotation)
+})
+
+it('cancels a pending look on a stop between update phases', () => {
+  const start = studioRoutePlayback({ ...program(), orient: 1 }, true, 1 / 60)
+  const moving = start.advance(1 / 24).advance(1 / 15)
+  const held = moving.stop(false, undefined, 'update')
+  expect(held.rotation).toEqual(moving.beforeLook)
+  expect(held.rotation).not.toEqual(moving.rotation)
+  expect(held.localPosition).toEqual(moving.localPosition)
+  expect(held.advance(1 / 120)).toBe(held)
+  const reset = moving.stop(true, undefined, 'update')
+  expect(reset.beforePosition).toEqual(moving.localPosition)
+  expect(reset.beforeLook).toEqual(moving.beforeLook)
+  expect(reset.localPosition).toEqual([0, 0, 0])
+  expect(reset.advance(0).beforePosition).toEqual(reset.localPosition)
 })
 
 it('looks ahead in world space with a fresh damped turn and optional yaw lock', () => {

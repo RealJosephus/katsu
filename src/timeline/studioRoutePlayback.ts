@@ -52,6 +52,7 @@ export interface StudioRouteProgram extends StudioRouteGeometry {
 
 interface Pose {
   readonly status: 'playing' | 'paused' | 'stopped' | 'ended'
+  readonly followsStart: boolean
   readonly segment: number
   readonly lap: number
   /** Time accumulated for the next update, including any final overshoot. */
@@ -61,7 +62,8 @@ interface Pose {
   readonly localPosition: Vector
   readonly rotation: Quaternion
   readonly localRotation: Quaternion
-  /** Local orientation after movement but before the late look update. */
+  /** Local pose after movement but before the late look or reset. */
+  readonly beforePosition: Vector
   readonly beforeLook: Quaternion
   readonly lookTarget: Vector | null
 }
@@ -72,7 +74,7 @@ export interface StudioRouteFrame extends Pose {
   play(seconds?: number, geometry?: StudioRouteGeometry): StudioRouteFrame
   pause(): StudioRouteFrame
   resume(): StudioRouteFrame
-  stop(reset: boolean, geometry?: StudioRouteGeometry): StudioRouteFrame
+  stop(reset: boolean, geometry?: StudioRouteGeometry, phase?: 'update' | 'late'): StudioRouteFrame
 }
 
 function delta(value: number) {
@@ -92,7 +94,8 @@ function relative({ rotation: [x, y, z, w] }: StudioRouteBasis, q: Quaternion) {
 }
 
 /** Native Update and LateUpdate for one route. Frames are immutable checkpoints.
- * A project pause holds the entire step, including the pending look direction. */
+ * A project pause holds the entire step, including the pending look direction.
+ * Supplied geometry stays current until another snapshot replaces it. */
 export function studioRoutePlayback(
   program: StudioRouteProgram,
   active: boolean,
@@ -110,23 +113,30 @@ export function studioRoutePlayback(
     return enter(0, 0, undefined, geometry.rotation, dt, geometry)
   }
 
-  function stopped(geometry: StudioRouteGeometry = program): StudioRouteFrame {
+  function stopped(
+    geometry: StudioRouteGeometry = program,
+    previous?: Pick<Pose, 'localPosition' | 'localRotation'>,
+  ): StudioRouteFrame {
     const { parent, rotation, position } = geometry
     const localRotation = relative(parent, rotation)
+    const at = place(parent, position(start))
     return frame(
       {
         status: 'stopped',
+        followsStart: true,
         segment: 0,
         lap: 0,
         elapsed: 0,
         progress: 0,
-        ...place(parent, position(start)),
+        ...at,
         rotation,
         localRotation,
-        beforeLook: localRotation,
+        beforePosition: previous?.localPosition ?? at.localPosition,
+        beforeLook: previous?.localRotation ?? localRotation,
         lookTarget: null,
       },
       null,
+      geometry,
     )
   }
 
@@ -149,7 +159,7 @@ export function studioRoutePlayback(
       path,
       { segment: index, lap, elapsed: 0, progress: 0, rotation: q },
       dt,
-      geometry.parent,
+      geometry,
       false,
     )
   }
@@ -158,9 +168,10 @@ export function studioRoutePlayback(
     path: Path,
     state: Pick<Pose, 'segment' | 'lap' | 'elapsed' | 'progress' | 'rotation'>,
     dt: number,
-    parent: StudioRouteBasis,
+    geometry: StudioRouteGeometry,
     updated: boolean,
   ): StudioRouteFrame {
+    const { parent } = geometry
     const at = place(parent, path.position(state.progress))
     const look = orient
       ? path.position(Math.min(1, Math.fround(state.progress + Math.fround(0.05))))
@@ -174,31 +185,79 @@ export function studioRoutePlayback(
         ...state,
         ...at,
         status: 'playing',
+        followsStart: false,
         rotation: facing,
         localRotation: relative(parent, facing),
+        beforePosition: at.localPosition,
         beforeLook,
         lookTarget: look,
       },
       path,
+      geometry,
       updated,
     )
   }
 
-  function frame(state: Pose, path: Path | null, updated = false): StudioRouteFrame {
-    const { status, segment, lap, elapsed, localRotation } = state
+  function frame(
+    state: Pose,
+    path: Path | null,
+    source: StudioRouteGeometry,
+    updated = false,
+  ): StudioRouteFrame {
+    const { status, segment, lap, elapsed, localRotation, localPosition } = state
+    function hold(
+      geometry: StudioRouteGeometry,
+      position: Vector,
+      rotation: Quaternion,
+      stop: boolean,
+    ) {
+      const { parent } = geometry
+      return frame(
+        {
+          ...state,
+          status: stop ? 'stopped' : status,
+          followsStart: false,
+          localPosition: position,
+          localRotation: rotation,
+          beforePosition: position,
+          beforeLook: rotation,
+          position: studioRouteSpace(parent).world(position),
+          rotation: unit(...multiplyRotation(parent.rotation, rotation)),
+          lookTarget: null,
+        },
+        stop ? null : path,
+        geometry,
+      )
+    }
     const result: StudioRouteFrame = {
       ...state,
       duration: path?.duration ?? 0,
-      play,
-      stop: (reset, geometry) =>
-        reset ? stopped(geometry) : frame({ ...state, status: 'stopped', lookTarget: null }, null),
+      play: (seconds, geometry = source) => play(seconds, geometry),
+      stop(reset, geometry = source, phase = 'late') {
+        const before = phase === 'update'
+        const position = before ? state.beforePosition : localPosition
+        const rotation = before ? state.beforeLook : localRotation
+        return reset
+          ? stopped(geometry, { localPosition: position, localRotation: rotation })
+          : hold(geometry, position, rotation, true)
+      },
       pause: () =>
-        status === 'playing' ? frame({ ...state, status: 'paused' }, path, updated) : result,
+        status === 'playing'
+          ? frame({ ...state, status: 'paused' }, path, source, updated)
+          : result,
       resume: () =>
-        status === 'paused' ? frame({ ...state, status: 'playing' }, path, updated) : result,
-      advance(seconds, geometry = program) {
+        status === 'paused'
+          ? frame({ ...state, status: 'playing' }, path, source, updated)
+          : result,
+      advance(seconds, current) {
         const dt = delta(seconds)
-        if (status !== 'playing' || !path) return result
+        const geometry = current ?? source
+        // Stop(true) subscribes to the first guide on every late update.
+        // Stop(false) and natural completion instead retain the local pose.
+        if (state.followsStart) return stopped(geometry, state)
+        if (status === 'paused') return result
+        if (status !== 'playing' || !path)
+          return current ? hold(current, localPosition, localRotation, false) : result
         const rotation = unit(...multiplyRotation(geometry.parent.rotation, localRotation))
         // Studio writes the previous percentage, advances the clock, then
         // checks for completion on the following update. Excess time is lost.
@@ -210,7 +269,7 @@ export function studioRoutePlayback(
             path,
             { segment, lap, elapsed: next, progress: fraction, rotation },
             dt,
-            geometry.parent,
+            geometry,
             true,
           )
         }
@@ -223,12 +282,14 @@ export function studioRoutePlayback(
             ...state,
             ...end,
             rotation,
+            beforePosition: end.localPosition,
             beforeLook: localRotation,
             status: 'ended',
             progress: 1,
             lookTarget: null,
           },
           path,
+          geometry,
         )
       },
     }

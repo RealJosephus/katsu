@@ -333,3 +333,31 @@ it('holds pauses and stops, restarts on command, and separates early and late or
   expect(() => studioRouteMotion({ ...root, parent: 'other' }, saved, steps)).toThrow('basis')
   expect(() => studioRouteMotion(root, saved, studioRouteSteps(0, 30))).toThrow('count')
 })
+
+it('copies a changing first guide on every late reset until an in-place stop releases it', async () => {
+  const { controls, root } = await straightRoute()
+  const first = studioRouteGuides(root, controls)[0]!.point
+  const changed = studioRotation([0, 45, 0])
+  const steps = Array.from(studioRouteSteps(9, 4)).map((s, i) => ({
+    ...s,
+    guides: new Map([
+      [first.id, { ...first, rotation: i < 4 || i >= 6 ? first.rotation : changed }],
+    ]),
+    ...(i === 3 || i === 7
+      ? { afterUpdate: 'reset' as const }
+      : i === 5
+        ? { afterUpdate: 'stop' as const }
+        : {}),
+  }))
+  const early = studioRouteMotion(root, controls, steps, 'update').childRoot.route
+  const late = studioRouteMotion(root, controls, steps).childRoot.route
+  const at = (i: number) => steps[i]!.time
+  expect(early(at(3)).position[2]).toBeCloseTo(1.5, 5)
+  expect(late(at(3)).position).toEqual([0, 0, 0])
+  expect(early(at(4)).rotation).toEqual(first.rotation)
+  expect(late(at(4)).rotation).toEqual(changed)
+  expect(late(at(6)).rotation).toEqual(changed)
+  expect(early(at(7)).rotation).toEqual(changed)
+  expect(late(at(7)).rotation).toEqual(first.rotation)
+  expect(early(at(8)).rotation).toEqual(first.rotation)
+})

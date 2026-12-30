@@ -15,6 +15,8 @@ export interface StudioRouteStep {
   readonly seconds: number
   /** Effective before movement at this stamp. Play restarts from the first guide. */
   readonly command?: 'play' | 'pause' | 'resume' | 'stop' | 'reset'
+  /** A native stop issued between Update and LateUpdate cancels the pending look. */
+  readonly afterUpdate?: 'stop' | 'reset'
   /** Evaluated world basis of the route and local transforms of its guides. */
   readonly parent?: StudioRouteBasis
   readonly guides?: ReadonlyMap<string, StudioRouteBasis>
@@ -70,6 +72,7 @@ export function studioRouteMotion(
         command === 'pause' ? 0 : seconds,
       )
       if (command === 'pause') frame = frame.pause()
+      if (command === 'stop') frame = frame.stop(false, geometry)
     } else {
       switch (command) {
         case 'play':
@@ -89,9 +92,11 @@ export function studioRouteMotion(
           frame = frame.advance(seconds, geometry)
       }
     }
-    const rotation =
-      phase === 'update' && frame.status === 'playing' ? frame.beforeLook : frame.localRotation
-    samples.push({ time, position: frame.localPosition, rotation })
+    if (step.afterUpdate) frame = frame.stop(step.afterUpdate === 'reset', geometry, 'update')
+    const early = phase === 'update' && frame.status !== 'paused'
+    const rotation = early ? frame.beforeLook : frame.localRotation
+    const position = early ? frame.beforePosition : frame.localPosition
+    samples.push({ time, position, rotation })
   }
   if (!samples.length) throw new Error('Missing Studio route steps')
   function route(time: Rational): Sample {
