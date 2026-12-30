@@ -25,13 +25,21 @@ export function studioRouteRotation(degrees: Vector): Quaternion {
   const y = f(term(cx, sy, cz) - term(sx, cy, sz))
   const z = f(term(cx, cy, sz) - term(sx, sy, cz))
   const w = f(term(cx, cy, cz) + term(sx, sy, sz))
+  return studioRouteQuaternion([x, y, z, w])
+}
+
+export function studioRouteQuaternion(rotation: Quaternion): Quaternion {
+  const x = f(rotation[0]),
+    y = f(rotation[1]),
+    z = f(rotation[2]),
+    w = f(rotation[3])
   const xx = f(x * x),
     yy = f(y * y),
     zz = f(z * z),
     ww = f(w * w)
   const xz = f(Math.sqrt(f(f(xx + yy) + f(zz + ww))))
   const yw = f(Math.sqrt(f(f(xx + ww) + f(yy + zz))))
-  if (!xz || !yw) throw new RangeError('Invalid Studio route rotation')
+  if (!xz || !yw || !Number.isFinite(xz + yw)) throw new RangeError('Invalid Studio route rotation')
   return [f(x / xz), f(y / yw), f(z / xz), f(w / yw)]
 }
 
@@ -88,12 +96,32 @@ function scaled(axes: Basis, scale: Vector, parent?: Basis): Basis {
 
 // The route and each point request unit world scale. The host divides the
 // existing local scale by the projected world scale on *every* late update.
-function compensate(local: Vector, rotation: Basis, world: Basis): Vector {
+function projected(rotation: Basis, world: Basis): Vector {
   function axis(i: 0 | 1 | 2) {
     const [x, y, z] = rotation[i]
-    return f(local[i] / product(x, y, z, world[i]))
+    return product(x, y, z, world[i])
   }
   return [axis(0), axis(1), axis(2)]
+}
+
+function compensate(local: Vector, rotation: Basis, world: Basis): Vector {
+  const [x, y, z] = projected(rotation, world)
+  return [f(local[0] / x), f(local[1] / y), f(local[2] / z)]
+}
+
+/** Project the accumulated axes before applying this guide's local correction. */
+export function studioRouteAxes(
+  local: { readonly rotation: Quaternion; readonly scale: Vector },
+  parent?: { readonly rotation: Quaternion; readonly axes: Basis },
+  guide = false,
+) {
+  const rotation = parent ? compose(parent.rotation, local.rotation) : local.rotation
+  const facing = columns(rotation)
+  const basis = columns(local.rotation)
+  const current = scaled(basis, local.scale, parent?.axes)
+  const scale = guide ? compensate(local.scale, facing, current) : local.scale
+  const axes = guide ? scaled(basis, scale, parent?.axes) : current
+  return { rotation, axes, scale, projected: projected(facing, axes) }
 }
 
 export interface StudioRouteScales {

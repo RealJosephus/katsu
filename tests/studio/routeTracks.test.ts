@@ -4,7 +4,7 @@ import { readRouteControls } from '../../src/formats/studio/routes'
 import { memorySource } from '../../src/io/source'
 import { readTimeline } from '../../src/timeline'
 import { studioMotion } from '../../src/timeline/studio'
-import { mountStudioMotion, studioRoot } from '../../src/timeline/studioRig'
+import { mountStudioMotion, studioHierarchy, studioRoot } from '../../src/timeline/studioRig'
 import { studioRoutePath } from '../../src/timeline/studioRoutePath'
 import { studioScenePlayback, type StudioSceneTick } from '../../src/timeline/studioScenePlayback'
 import { frameTime } from '../../src/timeline/time'
@@ -150,4 +150,90 @@ it('requires a solved world basis for nested and constraint-driven route roots',
     ],
   })
   expect(() => sequence.route(root, route, constrained)).toThrow('solved steps')
+})
+
+it('uses current parent movement and defers the effect of a late reset on two nested routes', async () => {
+  const { route, timeline, ticks, context } = await setup('', new Map())
+  const parent = context.objects[0]!
+  const objects = [
+    parent,
+    { ...parent, key: 30, parent: 20 },
+    { ...parent, key: 20, parent: parent.key },
+  ]
+  const records = new Map(objects.map(({ key }) => [key, { ...route, key, active: true }]))
+  const sequence = studioScenePlayback(timeline, ticks)
+  const bound = studioMotion(timeline.tracks, { ...context, objects })
+  const tree = studioHierarchy(
+    objects,
+    () => ['position', 'rotation'],
+    undefined,
+    sequence.routes(records, bound, (key, _, i) =>
+      key === parent.key && i === 2 ? { afterUpdate: 'reset' } : undefined,
+    ),
+  )
+  expect(tree.unavailable).toEqual([])
+  const program = mountStudioMotion(bound, context.sceneId, tree.mounts)
+  const rows = Array.from(sequence.replay(program))
+  const child = (key: number) => program.channels.get('object/' + key + '/route/children')!.position
+  expect(rows[2]!.update.value(child(10))).toEqual([0, 0, 1])
+  expect(rows[2]!.frame.value(child(10))).toEqual([0, 0, 0])
+  expect(rows[2]!.frame.value(child(20))).toEqual([0, 0, 0])
+  expect(rows[3]!.update.value(child(20))).toEqual([0, 0, 2])
+  expect(rows[3]!.update.value(child(30))).toEqual([0, 0, 0])
+  expect(rows[5]!.frame.value(child(20))).toEqual([0, 0, 4])
+  expect(rows[5]!.frame.value(child(30))).toEqual([0, 0, 0])
+})
+
+it('launches a nested path before an idle parent first copies its start orientation', async () => {
+  const { route, timeline, ticks, context } = await setup('', new Map())
+  const object = context.objects[0]!
+  const objects = [object, { ...object, key: 20, parent: object.key, position: [1, 0, 0] as const }]
+  const points = route.points.map((p) => ({ ...p, rotation: [0, 90, 0] as const }))
+  const records = new Map([
+    [object.key, { ...route, points }],
+    [20, { ...route, key: 20, active: true }],
+  ])
+  const sequence = studioScenePlayback(timeline, ticks)
+  const bound = studioMotion(timeline.tracks, { ...context, objects })
+  const tree = studioHierarchy(
+    objects,
+    () => ['position', 'rotation'],
+    undefined,
+    sequence.routes(records, bound),
+  )
+  const program = mountStudioMotion(bound, context.sceneId, tree.mounts)
+  const rows = Array.from(sequence.replay(program))
+  const child = program.channels.get('object/20/route/children')!.position
+  expect(rows[0]!.frame.value(child)).toEqual([0, 0, 0])
+  expect(rows[1]!.update.value(child)).toEqual([expect.closeTo(-1, 5), 0, expect.closeTo(1, 5)])
+  expect(rows[2]!.update.value(child)).toEqual([expect.closeTo(-2, 5), 0, expect.closeTo(1, 5)])
+})
+
+it('takes a moved folder from the native clock and rejects an incomplete hierarchy', async () => {
+  const { route, timeline, ticks, context } = await setup(
+    guide('', [0, 0, 0], [3, 0, 0]),
+    new Map([[23, 1]]),
+  )
+  const object = context.objects[0]!
+  const objects = [
+    { ...object, kind: 3 },
+    { ...object, key: 20, parent: object.key },
+  ]
+  const records = new Map([[20, { ...route, key: 20 }]])
+  const sequence = studioScenePlayback(timeline, ticks)
+  const bound = studioMotion(timeline.tracks, { ...context, objects })
+  const assemble = sequence.routes(records, bound, (_, __, i) =>
+    i === 21 ? { command: 'play' } : undefined,
+  )
+  const tree = studioHierarchy(objects, () => ['position', 'rotation'], undefined, assemble)
+  const program = mountStudioMotion(bound, context.sceneId, tree.mounts)
+  const rows = Array.from(sequence.replay(program))
+  const child = program.channels.get('object/20/route/children')!.position
+  expect(rows[23]!.frame.value(child)).toEqual([0, 0, 1])
+  expect(rows[24]!.frame.value(child)).toEqual([-3, 0, 2])
+  expect(() =>
+    studioHierarchy(objects, () => [], undefined, sequence.routes(new Map(), bound)),
+  ).toThrow('controls')
+  const nested = tree.mounts.find((node) => node.id === 'object/20')!
+  expect(() => sequence.routes(records, bound)(nested, objects[1]!)).toThrow('ancestor')
 })

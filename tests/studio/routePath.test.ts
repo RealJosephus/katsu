@@ -6,7 +6,7 @@ import type { StudioRouteGuide } from '../../src/timeline/studioRoute'
 import { studioRotation } from '../../src/timeline/studioRig'
 import { studioRouteGeometry, studioRoutePlayback } from '../../src/timeline/studioRoutePlayback'
 import { studioRouteLook } from '../../src/timeline/studioRouteLook'
-import { studioRouteSpace } from '../../src/timeline/studioRouteSpace'
+import { studioRouteChain, studioRouteSpace } from '../../src/timeline/studioRouteSpace'
 import { studioRouteRotation, studioRouteScales } from '../../src/timeline/studioRouteScale'
 
 function guide(index: number, curve: boolean, linked: boolean): StudioRouteGuide {
@@ -28,6 +28,23 @@ function guide(index: number, curve: boolean, linked: boolean): StudioRouteGuide
     easeType: 21 + index,
   }
 }
+
+it('preserves transform order through a rotated child of a nonuniform mirrored parent', () => {
+  const chain = studioRouteChain([
+    { position: [1, 0, 0], rotation: [0, 0, 0, 1], scale: [2, 3, -4] },
+    { position: [0, 1, 0], rotation: studioRouteRotation([0, 0, 45]), scale: [1, 1, 1] },
+  ])
+  expect(chain.position).toEqual([1, 3, 0])
+  const space = studioRouteSpace(chain)
+  const point = space.world([1, 0, 1])
+  expect(point).toEqual([
+    expect.closeTo(1 + Math.SQRT2, 5),
+    expect.closeTo(3 + 3 * Math.SQRT1_2, 5),
+    -4,
+  ])
+  expect(space.local(point)).toEqual([expect.closeTo(1, 5), expect.closeTo(0, 5), 1])
+  expect(() => studioRouteChain([])).toThrow('Empty')
+})
 
 it('groups linked curves without consuming a terminal aid or merging across the loop seam', () => {
   const points = [

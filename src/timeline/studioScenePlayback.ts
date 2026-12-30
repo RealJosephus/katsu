@@ -11,7 +11,12 @@ import {
 } from './studioConstraintEdits'
 import type { mountStudioMotion, StudioMount } from './studioRig'
 import { studioRouteMotion } from './studioRouteMotion'
-import { studioRouteTracks, type StudioRouteEvent } from './studioRouteTracks'
+import {
+  studioRouteBranches,
+  studioRouteTracks,
+  type StudioRouteEvent,
+  type StudioRouteEvents,
+} from './studioRouteTracks'
 import { studioDeltaTime, studioTimelineClock, type StudioTimelineClock } from './studioTimeline'
 import { compareTime, rational, type Rational } from './time'
 import { isTimeScale, type Attributes, type TimelineTrack } from './xml'
@@ -167,5 +172,12 @@ export function studioScenePlayback(
       studioRouteTracks(root, start, bound, steps, mix, event),
     )
   }
-  return { steps: Object.freeze(steps), route, replay }
+  function routes(
+    controls: ReadonlyMap<number, StudioRouteControls>,
+    bound: ReturnType<typeof studioMotion>,
+    event?: StudioRouteEvents,
+  ) {
+    return studioRouteBranches(controls, bound, steps, mix, event)
+  }
+  return { steps: Object.freeze(steps), route, routes, replay }
 }

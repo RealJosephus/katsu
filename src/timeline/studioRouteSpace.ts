@@ -1,10 +1,17 @@
 import type { Quaternion, Vector } from '../assets/transforms'
+import { studioRouteAxes } from './studioRouteScale'
 
 const f = Math.fround
+interface Space {
+  world(position: Vector): Vector
+  local(position: Vector): Vector
+}
+
 export interface StudioRouteBasis {
   readonly position: Vector
   readonly rotation: Quaternion
   readonly scale: Vector
+  readonly space?: Space
 }
 
 // Keep the identity contribution separate from the rotation matrix. The
@@ -32,7 +39,8 @@ function rotate([x, y, z, w]: Quaternion, [a, b, c]: Vector): Vector {
 
 /** The route owns a separate child transform. Studio sets its world position,
  * then reads it back through the parent before computing the look direction. */
-export function studioRouteSpace(basis: StudioRouteBasis) {
+export function studioRouteSpace(basis: StudioRouteBasis): Space {
+  if (basis.space) return basis.space
   function rounded([a, b, c]: Vector): Vector {
     return [f(a), f(b), f(c)]
   }
@@ -56,5 +64,30 @@ export function studioRouteSpace(basis: StudioRouteBasis) {
       const [u, v, t] = rotate(inverse, [f(f(i) - a), f(f(j) - b), f(f(k) - c)])
       return [f(u * f(1 / sx)), f(v * f(1 / sy)), f(t * f(1 / sz))]
     },
+  }
+}
+
+/** Unity rounds at every ancestor in both directions. A single composed TRS
+ * loses those boundaries and cannot represent shear. */
+export function studioRouteChain(chain: readonly StudioRouteBasis[]): StudioRouteBasis {
+  if (!chain.length) throw new Error('Empty Studio route chain')
+  const levels = chain.map(studioRouteSpace)
+  let axes: ReturnType<typeof studioRouteAxes> | undefined
+  for (const local of chain) axes = studioRouteAxes(local, axes)
+  const space: Space = {
+    world(position) {
+      for (let i = levels.length - 1; i >= 0; i--) position = levels[i]!.world(position)
+      return position
+    },
+    local(position) {
+      for (const level of levels) position = level.local(position)
+      return position
+    },
+  }
+  return {
+    position: space.world([0, 0, 0]),
+    rotation: axes!.rotation,
+    scale: axes!.projected,
+    space,
   }
 }

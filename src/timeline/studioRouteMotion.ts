@@ -9,7 +9,7 @@ import {
   type StudioRouteFrame,
   type StudioRouteGuides,
 } from './studioRoutePlayback'
-import { studioRouteScales } from './studioRouteScale'
+import { studioRouteScales, type StudioRouteScales } from './studioRouteScale'
 import type { StudioRouteBasis } from './studioRouteSpace'
 import { compareTime, frameTime, rational, type Rate, type Rational } from './time'
 
@@ -23,8 +23,10 @@ export interface StudioRouteStep {
   readonly afterUpdate?: 'stop' | 'reset'
   /** Evaluated world basis of the route and local transforms of its guides. */
   readonly parent?: StudioRouteBasis
+  readonly scales?: StudioRouteScales
   readonly guides?: StudioRouteGuides
-  /** A direct Timeline seek can replace the guide pose after movement. */
+  /** A direct seek or a parent reset can change the pose after movement. */
+  readonly lateParent?: StudioRouteBasis
   readonly lateGuides?: StudioRouteGuides
 }
 
@@ -78,12 +80,12 @@ export function studioRouteMotion(
     const early = guides?.get(root.id)
     const final = lateGuides?.get(root.id)
     const basis = parent ?? (early ? { ...root, ...early } : root)
-    const finalBasis = parent ?? (final ? { ...root, ...final } : basis)
+    const finalBasis = step.lateParent ?? parent ?? (final ? { ...root, ...final } : basis)
     const automatic = scales?.(
       (lateGuides ?? guides)?.get(start.point.id)?.rotation,
       finalBasis.rotation,
     )
-    const geometry = geometryAt(basis, guides, parent ? undefined : automatic)
+    const geometry = geometryAt(basis, guides, parent ? step.scales : automatic)
     if (!frame) {
       const launch = command === 'play' || (active && command !== 'stop' && command !== 'reset')
       frame = studioRoutePlayback(
@@ -113,8 +115,8 @@ export function studioRouteMotion(
       }
     }
     if (step.afterUpdate) frame = frame.stop(step.afterUpdate === 'reset', geometry, 'update')
-    if (frame.followsStart && lateGuides) {
-      const reset = geometryAt(finalBasis, lateGuides, parent ? undefined : automatic)
+    if (frame.followsStart && (lateGuides || step.lateParent)) {
+      const reset = geometryAt(finalBasis, lateGuides ?? guides, parent ? undefined : automatic)
       frame = frame.stop(true, reset, 'update')
     }
     const late = { position: frame.localPosition, rotation: frame.localRotation }
