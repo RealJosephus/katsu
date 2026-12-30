@@ -255,11 +255,14 @@
 .kk-maker .kk-eye-materials {
   top: 644px;
 }
+.kk-maker .kk-pupils {
+  top: 418px;
+}
 .kk-maker .kk-eye-materials .kk-foreground {
   height: 36px;
   margin-top: 0;
 }
-.kk-maker .kk-eye-materials .kk-divider {
+.kk-maker .kk-eye-materials > .kk-divider {
   height: 8px;
   padding-block: 1px;
 }

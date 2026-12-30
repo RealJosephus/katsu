@@ -11,6 +11,7 @@ import {
 } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { ExpandMaleMaker } from '../../../formats/kk/expandMaleMaker'
+import { pupilKeys } from '../../../formats/kk/labels'
 import { DisplayPanel, type MakerBackgrounds } from './display'
 import { MakerScroll } from './scroll'
 import type { MakerSkin } from '../../../assets/makerSkin'
@@ -48,6 +49,7 @@ export interface MakerOptions {
     /** Published by the mounted preview after binding the eye materials. */
     readonly eyeMenu?: MakerPatternCatalog['eyes']
     readonly foreground?: Readonly<Record<'eyes' | 'brows', Field>>
+    readonly pupils?: readonly Field[]
     readonly sidebarScroll?: boolean
   }
   readonly highlight?: (field?: string) => void
@@ -162,12 +164,20 @@ function Maker({
       ? binding
       : undefined
   const current = active[category]
+  const pupilFields = options.expressions?.pupils
+  const pupils =
+    expression &&
+    expression.eyePattern &&
+    options.expressions?.eyeMenu &&
+    asset?.eyesShaking === false &&
+    pupilFields?.length === pupilKeys.length &&
+    pupilKeys.every((key, index) => profile?.has(key) && fields?.get(key) === pupilFields[index])
   const memory = useMemo(() => new Map<string, number>(), [asset, item?.id])
   const male = profile?.sex === 0
   const overview = current === 'faceShapes' || current === 'bodyShapes' ? current : undefined
   const groups = overview ? overviewGroups(overview, male) : undefined
   const complete = (id: MakerPage) =>
-    (id !== 'eyes' || !!foreground) &&
+    (id !== 'eyes' || !!foreground || !!pupils) &&
     pages[id].fields.every((field) => fields?.has(field) && profile?.has(field))
   function slider(id: MakerControl) {
     return (
@@ -259,7 +269,8 @@ function Maker({
                 <section
                   className={
                     'kk-properties' +
-                    (overview ? ' kk-overview' : current === 'eyes' ? ' kk-eye-materials' : '')
+                    (overview ? ' kk-overview' : current === 'eyes' ? ' kk-eye-materials' : '') +
+                    (pupils && current === 'eyes' ? ' kk-pupils' : '')
                   }
                   aria-label={messages.menu[current]}
                   key={item.id + '/' + item.asset.source.version + '/' + current}
@@ -288,6 +299,13 @@ function Maker({
                     </MakerScroll>
                   ) : (
                     pages[current].fields.map(slider)
+                  )}
+                  {pupils && current === 'eyes' && (
+                    <div>
+                      {pupilKeys.slice(0, 2).map(slider)}
+                      <div className="kk-divider" />
+                      {pupilKeys.slice(2).map(slider)}
+                    </div>
                   )}
                   {foreground && (current === 'eyes' || current === 'eyebrows') && (
                     <>

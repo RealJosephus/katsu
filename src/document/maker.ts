@@ -1,4 +1,5 @@
 import type { SliderLimits } from '../formats/kk/sliderUnlocker'
+import type { PupilKey } from '../formats/kk/labels'
 import { lookControls } from '../formats/kk/tracking'
 import { currentValue, type Asset, type Field, type Workspace } from './workspace'
 import type { MakerExpression } from '../scene/makerFace'
@@ -8,6 +9,7 @@ const stock: SliderLimits = { minimum: 0, maximum: 1 }
 
 export const bodyScalars = ['body.bustSoftness', 'body.bustWeight', 'body.areolaSize'] as const
 export type MakerShape =
+  | PupilKey
   | (typeof bodyScalars)[number]
   | 'face.cheekGlossPower'
   | 'face.detailPower'

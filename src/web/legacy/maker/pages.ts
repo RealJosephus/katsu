@@ -1,4 +1,5 @@
 import { bodyScalars, type MakerShape } from '../../../document/maker'
+import type { PupilKey } from '../../../formats/kk/labels'
 
 export const categories = {
   face: ['ears', 'chin', 'cheeks', 'eyebrows', 'eyeShape', 'eyes', 'faceShapes'],
@@ -101,4 +102,4 @@ export function overviewOrder(page: OverviewPage, lockHeight: boolean) {
 
 export type MakerCategory = keyof typeof categories
 export type MakerPage = keyof typeof pages
-export type MakerControl = (typeof pages)[MakerPage]['fields'][number]
+export type MakerControl = (typeof pages)[MakerPage]['fields'][number] | PupilKey

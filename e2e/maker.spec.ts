@@ -20,12 +20,13 @@ async function openMaker(
   overview = false,
   images?: 'empty' | 'gallery',
   expression?: 'stock' | 'sidebar' | 'patterns' | 'foreground',
+  pupils = false,
 ) {
   await page.setViewportSize({ width: 1920, height: 1080 })
   await openRuntime(page)
   const { assets, resource } = makerSkinFiles()
   await page.evaluate(
-    async ({ index, stream, card, unlock, images, expression, patterns }) => {
+    async ({ index, stream, card, unlock, images, expression, patterns, pupils }) => {
       const path = '/web/legacy/maker.js'
       const {
         loadMakerProfile,
@@ -55,6 +56,8 @@ async function openMaker(
       const copy = Uint8Array.from(card)
       const chin = original.fields.find((f) => f.id === 'f6')!
       new DataView(copy.buffer).setFloat32(chin.offset, 0.125)
+      const width = original.fields.find((f) => f.id === 'face.pupilWidth')
+      if (width) new DataView(copy.buffer).setFloat32(width.offset, 0.875)
       const { asset } = await window.runtime.run(
         { kind: 'open', source: window.runtime.snapshot(new Blob([copy])), name: 'Default.png' },
         signal,
@@ -111,6 +114,11 @@ async function openMaker(
                   brows: original.fields.find((f) => f.id === 'face.foregroundEyebrow')!,
                 },
               }),
+              ...(pupils && {
+                pupils: ['hlUpY', 'hlDownY', 'pupilX', 'pupilY', 'pupilWidth', 'pupilHeight'].map(
+                  (name) => original.fields.find((f) => f.id === 'face.' + name)!,
+                ),
+              }),
               sidebarScroll: expression === 'sidebar',
             },
           }),
@@ -135,6 +143,7 @@ async function openMaker(
       stream: Array.from(resource),
       images,
       expression,
+      pupils,
       card: Array.from(
         sampleCard(
           'KK',
@@ -146,6 +155,7 @@ async function openMaker(
                   eyesOpenMax: 0.75,
                   eyesBlink: true,
                   mouthOpenMax: 0.25,
+                  ...(pupils && { eyesYure: false }),
                   ...((expression === 'patterns' || expression === 'foreground') && {
                     eyebrowPtn: 0,
                     eyesPtn: 0,
@@ -157,7 +167,18 @@ async function openMaker(
               )
             : undefined,
           expression === 'patterns' || expression === 'foreground'
-            ? { foregroundEyes: 0, foregroundEyebrow: 2 }
+            ? {
+                foregroundEyes: 0,
+                foregroundEyebrow: 2,
+                ...(pupils && {
+                  hlUpY: 0.5,
+                  hlDownY: 0.5,
+                  pupilX: 0.5,
+                  pupilY: 0.5,
+                  pupilHeight: 0.625,
+                  pupilWidth: 0.75,
+                }),
+              }
             : undefined,
         ),
       ),
@@ -942,3 +963,82 @@ test('binds eye and eyebrow controls to independent foreground settings and shap
     values: [0.75, 0.75, 1, 2],
   })
 })
+
+for (const unlock of [false, true]) {
+  test(
+    'edits both highlight positions and pupil controls with ' +
+      (unlock ? 'extended' : 'stock') +
+      ' ranges',
+    async ({ page }) => {
+      await openMaker(page, unlock, false, 'empty', 'foreground', true)
+      await page.getByRole('button', { name: 'Eyes', exact: true }).click()
+      const rows = [
+        'Upper highlight Y',
+        'Lower highlight Y',
+        'Pupil spacing',
+        'Pupil position Y',
+        'Pupil width',
+        'Pupil height',
+      ]
+      const input = (i: number) =>
+        page.getByRole('textbox', { name: rows[i] + ' (%)', exact: true })
+      for (const [i, name] of rows.entries()) {
+        const y = [426, 462, 508, 544, 580, 616][i]!
+        const bar = page.getByRole('slider', { name, exact: true })
+        expect(await bar.boundingBox()).toEqual({ x: 324, y, width: 144, height: 20 })
+        expect(await input(i).boundingBox()).toEqual({ x: 492, y: y - 2, width: 40, height: 24 })
+        await expect(bar).toHaveAttribute('aria-valuemax', unlock ? '200' : '100')
+        await input(i).fill(['25', '75', '-8', '270', '40', '60'][i]!)
+        await input(i).press('Enter')
+      }
+      await expect(input(2)).toHaveValue(unlock ? '-8' : '0')
+      await expect(input(3)).toHaveValue(unlock ? '270' : '100')
+      await expect(page.getByRole('slider', { name: 'Pupil position Y' })).toHaveAttribute(
+        'aria-valuemax',
+        unlock ? '300' : '100',
+      )
+      await page
+        .getByRole('group', { name: 'Pupil width', exact: true })
+        .getByRole('button')
+        .click()
+      await expect(input(4)).toHaveValue(unlock ? '88' : '87')
+      await page.evaluate(() => window.makerDocument.undo())
+      await expect(input(4)).toHaveValue('40')
+      await page.evaluate(() => window.makerDocument.redo())
+      await expect(input(4)).toHaveValue(unlock ? '88' : '87')
+      expect(await page.getByRole('radiogroup').boundingBox()).toEqual({
+        x: 148,
+        y: 652,
+        width: 456,
+        height: 36,
+      })
+      const result = await page.evaluate(async () => {
+        const item = window.makerDocument.selected!
+        const { snapshot, changes, run } = window.runtime
+        const signal = new AbortController().signal
+        const path = '/web/legacy/maker.js'
+        const { sharesMakerAssembly }: typeof import('../src/web/legacy/maker') = await import(path)
+        const edits = changes(item)
+        const { copy } = await run({ kind: 'copy', source: item.asset.source, edits }, signal)
+        const { asset } = await run(
+          { kind: 'open', source: snapshot(copy), name: 'Edited.png' },
+          signal,
+        )
+        return {
+          live: await sharesMakerAssembly(item.asset, asset, signal, {
+            face: true,
+            eyes: true,
+            pupils: true,
+          }),
+          frozen: await sharesMakerAssembly(item.asset, asset, signal, { face: true, eyes: true }),
+          values: edits.map(({ field }) => asset.fields.find((f) => f.id === field)?.value),
+        }
+      })
+      expect(result).toEqual({
+        live: true,
+        frozen: false,
+        values: [0.25, 0.75, unlock ? -0.08 : 0, unlock ? 2.7 : 1, 0.875, 0.6].map(Math.fround),
+      })
+    },
+  )
+}

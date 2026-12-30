@@ -1,4 +1,5 @@
 import { browPatterns, eyePatterns, mouthPatterns } from '../../formats/kk/patterns'
+import { pupilLabels } from '../../formats/kk/labels'
 import type { MakerCategory, MakerControl, MakerPage } from '../legacy/maker/pages'
 
 export interface MakerMessages {
@@ -97,6 +98,7 @@ export const englishMaker: MakerMessages = {
   summary: '※ All shape adjustments are collected here.',
   presets: { minimum: 'Minimum', defaults: 'Default', maximum: 'Maximum' },
   shape: {
+    ...pupilLabels,
     'face.cheekGlossPower': 'Cheek gloss',
     'body.bustSoftness': 'Bust softness',
     'body.bustWeight': 'Bust weight',
