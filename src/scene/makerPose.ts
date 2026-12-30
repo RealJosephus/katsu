@@ -48,6 +48,25 @@ function euler(x: number, y: number, z: number): Quaternion {
 function rotation(local: ShapeValues, start: number): Quaternion {
   return [local[start + 3]!, local[start + 4]!, local[start + 5]!, local[start + 6]!]
 }
+
+/** Rebuild a single joint in a parent-first pose, including inherited shear. */
+export function makerMatrix(
+  node: MakerNode,
+  local: Float64Array,
+  index: number,
+  world: readonly Float64Array[],
+) {
+  const k = index * 10
+  return transformMatrix(
+    {
+      id: node.name,
+      rotation: rotation(local, k),
+      position: [local[k]!, local[k + 1]!, local[k + 2]!],
+      scale: [local[k + 7]!, local[k + 8]!, local[k + 9]!],
+    },
+    node.parent === -1 ? undefined : world[node.parent],
+  )
+}
 function dot(q: Quaternion, r: Quaternion) {
   return q[0] * r[0] + q[1] * r[1] + q[2] * r[2] + q[3] * r[3]
 }
@@ -207,24 +226,15 @@ export function createMakerPose(
     }
     compound(body, offsets, local)
     const world: Float64Array[] = []
-    for (const [i, { name, parent }] of nodes.entries()) {
+    for (const [i, node] of nodes.entries()) {
       const k = 10 * i
       const q = rotation(local, k)
       const length = Math.hypot(...q)
-      if (!length || !Number.isFinite(length)) throw new Error('Degenerate rotation at ' + name)
+      if (!length || !Number.isFinite(length))
+        throw new Error('Degenerate rotation at ' + node.name)
       const unit: Quaternion = [q[0] / length, q[1] / length, q[2] / length, q[3] / length]
       local.set(unit, k + 3)
-      world.push(
-        transformMatrix(
-          {
-            id: name,
-            rotation: unit,
-            position: [local[k]!, local[k + 1]!, local[k + 2]!],
-            scale: [local[k + 7]!, local[k + 8]!, local[k + 9]!],
-          },
-          parent === -1 ? undefined : world[parent],
-        ),
-      )
+      world.push(makerMatrix(node, local, i, world))
     }
     return { local, world }
   }
