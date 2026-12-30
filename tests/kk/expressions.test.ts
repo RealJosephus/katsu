@@ -1,6 +1,8 @@
 import { encode } from '@msgpack/msgpack'
 import { expect, it } from 'vitest'
 import { inspectFile, prepareCopy, verifyCopy } from '../../src/document/files'
+import { Workspace, changes } from '../../src/document/workspace'
+import { makerExpressionState, replaceMakerCard } from '../../src/document/maker'
 import { matchesMakerAssembly } from '../../src/document/makerAssembly'
 import { snapshot } from '../../src/io/patch'
 import { sampleCard } from '../fixtures/kk'
@@ -65,4 +67,85 @@ it('keeps unverified editions, version skew and partial control sets opaque', as
     expect(await matchesMakerAssembly(source, source, undefined, true)).toBe(false)
     await expect(prepareCopy(source, [{ field: 'status.eyesBlink', value: 1 }])).rejects.toThrow()
   }
+})
+
+const defaults = {
+  tongueState: 0,
+  eyebrowPtn: 0,
+  mouthPtn: 0,
+  other: { tongueState: 1, mouthPtn: 21 },
+}
+const lick = { ...defaults, tongueState: 1, eyebrowPtn: 16, mouthPtn: 21 }
+
+for (const edition of ['KK', 'KK SP'] as const) {
+  it('updates the linked tongue byte in either direction for ' + edition, async () => {
+    const source = card(edition, defaults)
+    const active = card(edition, lick)
+    const end = card(edition, { ...defaults, eyebrowPtn: 16, mouthPtn: 39 })
+    const edits = [
+      { field: 'status.eyebrowPtn', value: 16 },
+      { field: 'status.mouthPtn', value: 21 },
+    ]
+    for (const [from, to, requested] of [
+      [source, active, edits],
+      [active, end, [{ field: 'status.mouthPtn', value: 39 }]],
+      [end, source, edits.map(({ field }) => ({ field, value: 0 }))],
+    ] as const) {
+      const { copy } = await prepareCopy(from, requested)
+      expect(await copy.arrayBuffer()).toEqual(await to.blob.arrayBuffer())
+      const asset = await inspectFile(from, 'card.png')
+      await verifyCopy(asset, copy, requested)
+      expect(await matchesMakerAssembly(from, to, undefined, true)).toBe(true)
+      expect(await matchesMakerAssembly(from, to)).toBe(false)
+    }
+    const torn = card(edition, { ...lick, tongueState: 0 })
+    expect(await matchesMakerAssembly(source, torn, undefined, true)).toBe(false)
+    await expect(
+      verifyCopy(await inspectFile(source, 'card.png'), torn.blob, edits),
+    ).rejects.toThrow()
+    for (const [field, count] of [
+      ['status.eyebrowPtn', 17],
+      ['status.mouthPtn', 40],
+    ] as const) {
+      for (const value of [-1, 0.5, count, 256])
+        await expect(prepareCopy(source, [{ field, value }])).rejects.toThrow()
+    }
+    await expect(prepareCopy(source, [{ field: 'status.tongueState', value: 1 }])).rejects.toThrow()
+  })
+}
+
+it('does not interpret unsupported pattern IDs or independent tongue data', async () => {
+  for (const source of [
+    card('KKS', defaults),
+    card('KK', { ...defaults, version: '0.0.1' }),
+    card('KK', { ...defaults, eyebrowPtn: 17, mouthPtn: 40 }),
+    card('KK', { ...defaults, eyebrowPtn: 0.5, tongueState: 2 }),
+    card('KK', { mouthPtn: 0 }),
+    card('KK', { mouthPtn: 21, tongueState: 0 }),
+    card('KK', { mouthPtn: 0, tongueState: false }),
+  ]) {
+    const asset = await inspectFile(source, 'card.png')
+    expect(asset.fields.filter((f) => f.encoding === 'fixint')).toEqual([])
+  }
+})
+
+it('retains the active patterns on Maker replacement and keeps a mouth change atomic', async () => {
+  const w = new Workspace()
+  const original = await inspectFile(card('KK', defaults), 'original.png')
+  w.add([original])
+  w.commitFields([{ field: 'status.mouthPtn', value: 21 }])
+  expect(makerExpressionState(w)).toMatchObject({ mouthPattern: 21, browPattern: 0 })
+  expect(changes(w.selected!)).toEqual([{ field: 'status.mouthPtn', value: 21 }])
+  w.undo()
+  expect(makerExpressionState(w).mouthPattern).toBe(0)
+  w.redo()
+  const next = await inspectFile(card('KK', { ...defaults, eyebrowPtn: 11 }), 'next.png')
+  replaceMakerCard(w, next, w.capture())
+  expect(makerExpressionState(w)).toMatchObject({ mouthPattern: 21, browPattern: 0 })
+  const partial = await inspectFile(card('KK', { ...defaults, tongueState: 2 }), 'partial.png')
+  expect(() => replaceMakerCard(w, partial, w.capture())).toThrow()
+  expect(w.selected!.asset).toBe(next)
+  w.undo()
+  expect(w.selected!.asset).toBe(original)
+  expect(makerExpressionState(w).mouthPattern).toBe(21)
 })

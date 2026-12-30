@@ -9,6 +9,8 @@ export interface MakerExpression {
   readonly eyes: number
   readonly mouth: number
   readonly blink: boolean
+  readonly browPattern?: number
+  readonly mouthPattern?: number
   /** Changing the slider after disabling blinks also sets a forced open rate. */
   readonly eyesLast: boolean
 }

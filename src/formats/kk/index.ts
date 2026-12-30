@@ -1,5 +1,6 @@
 import { span, subspan, type ByteSource, type Span } from '../../io/source'
 import { bodyLabels, faceLabels } from './labels'
+import { browPatterns, mouthPatterns, tongueState } from './patterns'
 import { PackedReader } from './pack'
 import { editions, pngEnd } from './png'
 
@@ -20,6 +21,12 @@ interface ExpressionField extends ShapeField {
   readonly encoding: 'f32be' | 'bool'
 }
 
+interface PatternField extends ShapeField {
+  readonly encoding: 'fixint'
+  readonly choices: readonly string[]
+  readonly tongueOffset?: number
+}
+
 export interface CharacterCard {
   readonly version: string
   readonly sex?: 0 | 1
@@ -28,19 +35,25 @@ export interface CharacterCard {
   readonly fields: readonly ShapeField[]
   readonly scalars: readonly ShapeField[]
   readonly expressions: readonly ExpressionField[]
+  readonly patterns: readonly PatternField[]
 }
 
 /** Only expose the complete set of fixed-width controls. Preserve other
  * Status layouts and nonstandard numeric encodings as opaque card data. */
-async function expressionFields(
+const opaqueStatus = { expressions: [], patterns: [] } as const
+
+async function statusFields(
   source: ByteSource,
   block: CardBlock,
   signal?: AbortSignal,
-): Promise<ExpressionField[]> {
-  if (block.formatVersion !== '0.0.0' || block.length > 1024 * 1024) return []
+): Promise<Pick<CharacterCard, 'expressions' | 'patterns'>> {
+  if (block.formatVersion !== '0.0.0' || block.length > 1024 * 1024) return opaqueStatus
   const bytes = await source.read(block.offset, block.length, signal)
   const reader = new PackedReader(bytes, block.offset)
   const fields: ExpressionField[] = []
+  const patterns: PatternField[] = []
+  let mouth: PatternField | undefined
+  let tongue: { value: number; offset: number } | undefined
   let version = ''
   reader.map((key) => {
     if (key === 'version') {
@@ -49,7 +62,27 @@ async function expressionFields(
     }
     const offset = reader.offset
     const tag = bytes[offset - block.offset]
-    if (key === 'eyesBlink' && (tag === 0xc2 || tag === 0xc3)) {
+    if (key === 'eyebrowPtn' && tag !== undefined && tag < browPatterns.length) {
+      patterns.push({
+        id: 'status.eyebrowPtn',
+        label: 'Eyebrow pattern',
+        value: reader.natural(),
+        offset,
+        encoding: 'fixint',
+        choices: browPatterns,
+      })
+    } else if (key === 'mouthPtn' && tag !== undefined && tag < mouthPatterns.length) {
+      mouth = {
+        id: 'status.mouthPtn',
+        label: 'Mouth pattern',
+        value: reader.natural(),
+        offset,
+        encoding: 'fixint',
+        choices: mouthPatterns,
+      }
+    } else if (key === 'tongueState' && (tag === 0 || tag === 1)) {
+      tongue = { value: reader.natural(), offset }
+    } else if (key === 'eyesBlink' && (tag === 0xc2 || tag === 0xc3)) {
       fields.push({
         id: 'status.eyesBlink',
         label: 'Blinking',
@@ -72,7 +105,12 @@ async function expressionFields(
     } else reader.skip()
   })
   reader.finish()
-  return version === block.formatVersion && fields.length === 3 ? fields : []
+  if (version !== block.formatVersion) return opaqueStatus
+  // Keep independent or nonstandard tongue states opaque. A Maker mouth
+  // selection must update both bytes, even if they are far apart in the map.
+  if (mouth && tongue && tongue.value === tongueState(mouth.value))
+    patterns.push({ ...mouth, tongueOffset: tongue.offset })
+  return { expressions: fields.length === 3 ? fields : [], patterns }
 }
 
 /** Only the verified Parameter schema can choose a Maker default profile.
@@ -288,14 +326,13 @@ export async function readCard(source: ByteSource, signal?: AbortSignal): Promis
   return {
     version: edition + ' ' + version,
     ...customData,
-    expressions:
-      (edition === 'KK' || edition === 'KK SP') && version === '0.0.0'
-        ? await expressionFields(
-            source,
-            blocks.find((block) => block.name === 'Status')!,
-            signal,
-          )
-        : [],
+    ...((edition === 'KK' || edition === 'KK SP') && version === '0.0.0'
+      ? await statusFields(
+          source,
+          blocks.find((block) => block.name === 'Status')!,
+          signal,
+        )
+      : opaqueStatus),
     blocks,
     tail,
     ...(sex !== undefined && { sex }),

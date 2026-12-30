@@ -1,3 +1,4 @@
+import { patternPatches } from './patterns'
 import { readCard } from '../formats/kk'
 import { readZipDirectory } from '../assets/zip'
 import { readManifest } from '../assets/manifest'
@@ -108,7 +109,7 @@ async function parse(
         return {
           format: 'card',
           version: card.version,
-          fields: [...card.fields, ...card.scalars, ...card.expressions],
+          fields: [...card.fields, ...card.scalars, ...card.expressions, ...card.patterns],
           sections,
           ...(card.sex !== undefined && { makerSex: card.sex }),
         }
@@ -215,6 +216,10 @@ function fixedFields(asset: Asset, values: ReadonlyMap<string, Value>): Replacem
   for (const field of asset.fields) {
     const value = values.get(field.id)
     if (typeof value !== 'number' || field.unit === 'scale') continue
+    if (field.encoding === 'fixint') {
+      patches.push(...patternPatches(asset.source, field, value))
+      continue
+    }
     if (asset.format === 'studio' && !field.encoding)
       throw new Error('Missing Studio encoding at ' + field.id)
     const data = new Uint8Array(field.encoding === 'bool' ? 1 : 4)

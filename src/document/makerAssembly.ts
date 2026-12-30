@@ -1,3 +1,4 @@
+import { patternPatches } from './patterns'
 import { supportsMakerVersion } from './maker'
 import { readCard } from '../formats/kk'
 import { PatchMismatch, verifyPatch, type Snapshot, type Replacement } from '../io/patch'
@@ -28,6 +29,18 @@ export async function matchesMakerAssembly(
   const edits: Replacement[] = []
   if (liveFace) {
     if (before.expressions.length !== 3 || after.expressions.length !== 3) return false
+    if (before.patterns.length !== after.patterns.length) return false
+    for (const [index, field] of before.patterns.entries()) {
+      const current = after.patterns[index]!
+      if (
+        field.id !== current.id ||
+        field.offset !== current.offset ||
+        field.tongueOffset !== current.tongueOffset
+      )
+        return false
+      if (field.value !== current.value)
+        edits.push(...patternPatches(reference, field, current.value))
+    }
     for (const [index, field] of before.expressions.entries()) {
       const current = after.expressions[index]!
       if (

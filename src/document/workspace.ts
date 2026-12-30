@@ -24,7 +24,8 @@ export interface Field {
   readonly label: string
   readonly value: Value
   readonly offset: number
-  readonly encoding?: 'f32le' | 'f32be' | 'bool' | 'u32le'
+  readonly encoding?: 'f32le' | 'f32be' | 'bool' | 'u32le' | 'fixint'
+  readonly tongueOffset?: number
   readonly unit?: 'degrees' | 'weight' | 'flag' | 'scale'
   readonly choices?: readonly string[]
   readonly allowEmpty?: boolean
@@ -86,7 +87,11 @@ export function checkedValue(format: Format, value: Value, field?: Field): Value
     throw new Error('Enter a finite number.')
   if (field?.choices) {
     if (!Number.isInteger(value) || value < 0 || value >= field.choices.length)
-      throw new RangeError('Choose an available source slot.')
+      throw new RangeError(
+        field.encoding === 'fixint'
+          ? 'Choose an available pattern.'
+          : 'Choose an available source slot.',
+      )
     return value === 0 ? 0 : value
   }
   if (format === 'vmd') {
