@@ -18,6 +18,63 @@ async function motion(): Promise<Asset> {
   }
 }
 
+it('publishes coherent selections, previews and commits to independent views', async () => {
+  const w = new Workspace()
+  const asset = await motion()
+  const field = asset.fields[0]!
+  const seen: unknown[] = []
+  const detach = w.subscribe(() => {
+    seen.push([w.viewVersion(), w.revision, w.preview?.value, w.selected?.writes.length])
+  })
+  const selected: (string | undefined)[] = []
+  w.subscribe(() => selected.push(w.selected?.id))
+  w.add([asset, asset])
+  const first = w.selected!.id
+  const second = w.items[1]!.id
+  w.begin(field.id)
+  w.move(23)
+  w.finish()
+  w.begin(field.id)
+  w.select(second)
+  w.cancel()
+  w.select(second)
+  w.undo()
+  w.redo()
+  w.begin(field.id)
+  w.finish()
+  w.clear()
+  detach()
+  w.add([asset])
+  expect(seen).toEqual([
+    [1, 1, undefined, 0],
+    [2, 1, field.value, 0],
+    [3, 1, 23, 0],
+    [4, 2, undefined, 1],
+    [5, 2, 23, 1],
+    [6, 2, undefined, 0],
+    [7, 3, undefined, 0],
+    [8, 4, undefined, 1],
+    [9, 4, 23, 1],
+    [10, 4, undefined, 1],
+    [11, 0, undefined, undefined],
+  ])
+  expect(selected).toEqual([
+    first,
+    first,
+    first,
+    first,
+    first,
+    second,
+    first,
+    first,
+    first,
+    first,
+    undefined,
+    w.selected!.id,
+  ])
+  expect(w.viewVersion()).toBe(12)
+})
+
 it('keeps selection, identity and the last writer independent across duplicate instances', async () => {
   const workspace = new Workspace()
   const asset = await motion()

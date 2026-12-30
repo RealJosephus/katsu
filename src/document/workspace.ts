@@ -139,6 +139,23 @@ export class Workspace {
   #sequence = 0
   #selection: string | null = null
   #gesture: Gesture | undefined
+  #observers = new Set<() => void>()
+  #version = 0
+
+  /** Unlike a history revision, the view changes on selection and during
+   * previews. Its version stays monotonic when a document is cleared. */
+  readonly viewVersion = () => this.#version
+  readonly subscribe = (observer: () => void) => {
+    this.#observers.add(observer)
+    return () => {
+      this.#observers.delete(observer)
+    }
+  }
+  private publish() {
+    this.#version++
+    for (const observer of [...this.#observers]) observer()
+  }
+
   get items() {
     return this.#history.current.items
   }
@@ -181,9 +198,10 @@ export class Workspace {
       throw new Error('The active document changed. Retry with the intended selection.')
   }
   private commit(items: readonly Instance[], focus: string) {
-    this.cancel()
+    this.#gesture = undefined
     this.#history.commit({ items, focus })
     this.#selection = focus
+    this.publish()
   }
   private update(next: Instance) {
     this.commit(
@@ -210,9 +228,10 @@ export class Workspace {
   select(id: string) {
     if (!this.items.some((item) => item.id === id)) throw new Error('Unknown instance')
     if (id === this.#selection) return
-    this.cancel()
+    this.#gesture = undefined
     this.#sequence++
     this.#selection = id
+    this.publish()
   }
   rename(name: string) {
     const item = this.selected
@@ -263,6 +282,7 @@ export class Workspace {
     if (!item || !field) throw new Error('Select a field to edit.')
     this.#sequence++
     this.#gesture = { intent: this.capture(), field, value: currentValue(item, field) }
+    this.publish()
   }
   move(value: Value) {
     const gesture = this.#gesture
@@ -274,15 +294,15 @@ export class Workspace {
         ? gesture.field.value
         : checkedValue(this.selected!.asset.format, value, gesture.field),
     }
+    this.publish()
   }
   finish() {
     const gesture = this.#gesture
     if (!gesture) return
     this.assertCurrent(gesture.intent)
-    this.cancel()
     const item = this.selected!
     const { field, value } = gesture
-    if (Object.is(currentValue(item, field), value)) return
+    if (Object.is(currentValue(item, field), value)) return this.cancel()
     this.update({
       ...item,
       writes: [
@@ -292,25 +312,30 @@ export class Workspace {
     })
   }
   cancel() {
+    if (!this.#gesture) return
     this.#gesture = undefined
+    this.publish()
   }
 
   undo() {
-    this.cancel()
-    if (!this.canUndo) return
+    if (!this.canUndo) return this.cancel()
+    this.#gesture = undefined
     this.#history.undo()
     this.#selection = this.#history.current.focus
+    this.publish()
   }
   redo() {
-    this.cancel()
-    if (!this.canRedo) return
+    if (!this.canRedo) return this.cancel()
+    this.#gesture = undefined
     this.#history.redo()
     this.#selection = this.#history.current.focus
+    this.publish()
   }
   clear() {
-    this.cancel()
+    this.#gesture = undefined
     this.#scene++
     this.#selection = null
     this.#history = new History<State>({ items: [], focus: null })
+    this.publish()
   }
 }
