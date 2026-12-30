@@ -1,4 +1,5 @@
 import type { Point } from '../scene/camera'
+import type { PupilTransforms } from '../scene/makerPupils'
 import { skinVertexLayout } from './skin'
 import { eyeBlend, makerDepth } from './makerLayers'
 import { checkVector } from './skinInput'
@@ -133,6 +134,7 @@ export async function bindIris(
     world: Float32Array,
     position: Point | undefined,
     name: string | undefined,
+    pupil?: PupilTransforms,
   ) => {
     const group = groups.get(name)
     if (!group) throw new Error('Unbound Maker iris expression')
@@ -142,6 +144,11 @@ export async function bindIris(
     data.set(world, 16)
     if (position) data.set(position, 48)
     data[51] = Number(name !== undefined)
+    // The projected expression at 60 follows the camera independently.
+    data.set(pupil?.base ?? surface.scaleOffset, 56)
+    data.set(pupil?.upper ?? iris.upper.scaleOffset, 64)
+    data.set(pupil?.lower ?? iris.lower.scaleOffset, 68)
+    if (pupil) checkVector(data.subarray(56, 72), 16, 'pupil transforms')
     device.queue.writeBuffer(uniform, 0, data)
     pass.setPipeline(pipeline)
     pass.setBindGroup(0, group)

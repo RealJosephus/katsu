@@ -2,6 +2,8 @@ import { encode } from '@msgpack/msgpack'
 import { expect, it } from 'vitest'
 import { inspectFile, prepareCopy, verifyCopy } from '../../src/document/files'
 import { makerFields } from '../../src/document/maker'
+import { bindPupilControls } from '../../src/document/makerPupils'
+import { Workspace } from '../../src/document/workspace'
 import { matchesMakerAssembly } from '../../src/document/makerAssembly'
 import { pupilKeys } from '../../src/formats/kk/labels'
 import { snapshot } from '../../src/io/patch'
@@ -100,6 +102,40 @@ it('requires a verified stationary pupil state before reusing a live assembly', 
     const source = card('KK', full, shake)
     const asset = await inspectFile(source, 'source.png')
     expect(asset.eyesShaking).toBe(shake === true ? true : undefined)
+    expect(() => bindPupilControls(asset, [0, 1])).toThrow()
     expect(await matchesMakerAssembly(source, source, undefined, live)).toBe(false)
   }
+})
+
+it('binds per-side transforms to previews, history and the current eye rates', async () => {
+  const asset = await inspectFile(card('KK', full), 'eyes.png')
+  const workspace = new Workspace()
+  workspace.add([asset])
+  expect(() => bindPupilControls(asset, [2, 2])).toThrow()
+  const binding = bindPupilControls(asset, [7, 3])
+  const rates = { left: 0.1, right: 0.4, vertical: 0 }
+  const select = () => binding.select(workspace, rates)
+  const before = select()
+  expect(select()).toBe(before)
+  expect([...before.keys()]).toEqual([7, 3])
+  expect(before.get(7)!.base[2]).not.toBe(before.get(3)!.base[2])
+  workspace.begin('face.hlUpY')
+  workspace.move(0)
+  const drag = select()
+  for (const [slot, eye] of drag) {
+    expect(eye.base).toEqual(before.get(slot)!.base)
+    expect(eye.lower).toEqual(before.get(slot)!.lower)
+    expect(eye.upper).not.toEqual(before.get(slot)!.upper)
+  }
+  workspace.finish()
+  expect(select()).toBe(drag)
+  workspace.undo()
+  expect(select()).toEqual(before)
+  workspace.redo()
+  expect(select()).toEqual(drag)
+  rates.right = -0.8
+  expect(select().get(7)).toEqual(drag.get(7))
+  expect(select().get(3)).not.toEqual(drag.get(3))
+  workspace.clear()
+  expect(select).toThrow('Unbound')
 })

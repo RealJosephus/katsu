@@ -1,6 +1,7 @@
 import type { EyeTexture } from '../../../assets/makerEyes'
 import type { ForegroundSettings } from '../../../formats/kk/foreground'
 import { bindForegroundControls } from '../../../document/makerForeground'
+import { bindPupilControls } from '../../../document/makerPupils'
 import type { MakerPatternCatalog } from '../../../assets/makerPatterns'
 import { bindMakerEyes, type EyeSelection } from '../../../scene/makerEyes'
 import { mountCameraSlots, type MakerCamOptions } from './slots'
@@ -38,6 +39,8 @@ export type MakerModel = (
     readonly textures: ReadonlyMap<string, EyeTexture>
     /** Omit for a frozen assembly. Null means the host has no Etc object. */
     readonly foreground?: ForegroundSettings | null
+    /** Captured alongside the left and vertical rates in the face rig. */
+    readonly rightHorizontal?: number
   }
   readonly highlights?: {
     readonly settings: SliderHighlight
@@ -85,6 +88,19 @@ export async function mountMakerPreview(
   if (controls) eyes!.checkForeground(model.meshes.map((mesh) => mesh.surfaces))
   let foreground = controls?.select(workspace, patterns!.eye!.pattern)
   let lastForeground: typeof foreground
+  function bindPupils() {
+    if (model.eyes?.rightHorizontal === undefined || !eyes || !face) return
+    const binding = bindPupilControls(model.asset, eyes.iris)
+    const rates = {
+      left: face.gaze.horizontal,
+      right: model.eyes.rightHorizontal,
+      vertical: face.gaze.vertical,
+    }
+    return { fields: binding.fields, select: () => binding.select(workspace, rates) }
+  }
+  const pupilControls = bindPupils()
+  let pupils = pupilControls?.select()
+  let lastPupils: typeof pupils
   let blendTime = performance.now()
   const canvas = document.createElement('canvas')
   canvas.width = 1296
@@ -171,6 +187,7 @@ export async function mountMakerPreview(
       !eye?.animated &&
       eye === lastEye &&
       foreground === lastForeground &&
+      pupils === lastPupils &&
       unchanged &&
       lastHover === hover &&
       lastCamera === camera &&
@@ -187,12 +204,18 @@ export async function mountMakerPreview(
       deltas,
       patterns?.hidden,
       eye && camera
-        ? { selection: eye, seconds: blendTime / 1000, position: makerCameraPosition(camera) }
+        ? {
+            selection: eye,
+            seconds: blendTime / 1000,
+            position: makerCameraPosition(camera),
+            ...(pupils && { pupils }),
+          }
         : undefined,
       foreground,
     )
     lastEye = eye
     lastForeground = foreground
+    lastPupils = pupils
     lastFace = deltas
     lastCamera = camera
     lastHover = hover
@@ -215,6 +238,7 @@ export async function mountMakerPreview(
       if (!patterns.active) blendTime = performance.now()
       patterns.select(expression)
       foreground = controls?.select(workspace, patterns.eye!.pattern)
+      pupils = pupilControls?.select()
     }
     schedule()
   }
@@ -247,6 +271,7 @@ export async function mountMakerPreview(
     return {
       eyeMenu: model.eyes?.catalog.eyes,
       foreground: controls?.fields,
+      pupils: pupilControls?.fields,
       canvas,
       destroy,
       setCameraPanel(enabled: boolean) {

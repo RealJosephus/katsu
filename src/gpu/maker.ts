@@ -6,6 +6,7 @@ import {
   type MakerForeground,
 } from '../scene/makerForeground'
 import type { Point } from '../scene/camera'
+import type { PupilTransforms } from '../scene/makerPupils'
 import type { EyeTexture } from '../assets/makerEyes'
 import { eyeTransform, type EyeSelection } from '../scene/makerEyes'
 import { uploadEyeTexture } from './texture'
@@ -387,7 +388,12 @@ export async function createMakerRenderer(
       selection?: HighlightSelection,
       face?: ReadonlyMap<number, FaceDelta>,
       hidden?: ReadonlySet<number>,
-      eyes?: { selection: EyeSelection; seconds: number; position?: Point },
+      eyes?: {
+        selection: EyeSelection
+        seconds: number
+        position?: Point
+        pupils?: ReadonlyMap<number, PupilTransforms>
+      },
       foreground?: MakerForeground,
     ) {
       signal?.throwIfAborted()
@@ -492,7 +498,14 @@ export async function createMakerRenderer(
         pass.setVertexBuffer(0, streams.get(part)!)
         pass.setVertexBuffer(1, part.uv)
         if (typeof group === 'function') {
-          group(pass, clip, part.joints, eyes?.position, eye?.pattern.overlay?.name)
+          group(
+            pass,
+            clip,
+            part.joints,
+            eyes?.position,
+            eye?.pattern.overlay?.name,
+            eyes?.pupils?.get(part.slot),
+          )
           active = undefined
         } else {
           const pipeline = pipelines.pipeline(layer)

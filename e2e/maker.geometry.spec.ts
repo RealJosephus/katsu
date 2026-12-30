@@ -202,7 +202,7 @@ for (const level of ['core', 'compatibility'] as const) {
           strip.fill(0, 16, 32)
           const overlayPixels = Uint8Array.of(0, 255, 0, 255)
           const accent = {
-            map: await png('transparent', 'transparent'),
+            map: await png('transparent', '#fff'),
             color: base.tint,
             scaleOffset: base.scaleOffset,
           }
@@ -215,7 +215,7 @@ for (const level of ['core', 'compatibility'] as const) {
               rotation: 0.5,
               expressionST: [3, 3, -1, -0.8],
               upper: accent,
-              lower: accent,
+              lower: { ...accent, color: [1, 1, 0, 1] },
             },
           } as const
           const faceLayer = {
@@ -241,7 +241,18 @@ for (const level of ['core', 'compatibility'] as const) {
               ['tiles', { ...image, height: 12, pixels: strip }],
             ]),
           )
-          async function eyePixel(id: number, seconds: number, x = 16) {
+          async function eyePixel(
+            id: number,
+            seconds: number,
+            x = 16,
+            layer?: 'base' | 'upper' | 'lower',
+          ) {
+            const shifted = {
+              base: base.scaleOffset,
+              upper: base.scaleOffset,
+              lower: base.scaleOffset,
+              ...(layer && { [layer]: [1, 1, 0, layer === 'base' ? 0.5 : -0.5] as const }),
+            }
             eyeRenderer.draw(
               target,
               identity,
@@ -252,6 +263,7 @@ for (const level of ['core', 'compatibility'] as const) {
               {
                 position: [0, 0, -1],
                 selection: rig.select(id),
+                ...(layer && { pupils: new Map([[4, shifted]]) }),
                 seconds,
               },
             )
@@ -275,6 +287,11 @@ for (const level of ['core', 'compatibility'] as const) {
             await eyePixel(32, 0.34),
             await eyePixel(0, 0),
             await eyePixel(24, 0),
+            await eyePixel(0, 0),
+            await eyePixel(0, 0, 16, 'base'),
+            await eyePixel(24, 0, 16, 'base'),
+            await eyePixel(0, 0, 16, 'upper'),
+            await eyePixel(0, 0, 16, 'lower'),
             await eyePixel(0, 0),
           ]
           const makeupFrames = []
@@ -470,6 +487,11 @@ for (const level of ['core', 'compatibility'] as const) {
       [0, 0, 255, 255],
       [0, 0, 255, 255],
       [0, 255, 0, 255],
+      [0, 0, 255, 255],
+      [255, 0, 0, 255],
+      [0, 255, 0, 255],
+      [255, 255, 255, 255],
+      [255, 255, 0, 255],
       [0, 0, 255, 255],
     ])
     expect(result.makeupFrames).toEqual([
