@@ -1,4 +1,4 @@
-import { patternPatches } from './patterns'
+import { choicePatches } from './patterns'
 import { supportsMakerVersion } from './maker'
 import { readCard } from '../formats/kk'
 import { PatchMismatch, verifyPatch, type Snapshot, type Replacement } from '../io/patch'
@@ -41,7 +41,7 @@ export async function matchesMakerAssembly(
         return false
       if (field.value !== current.value) {
         if (field.id === 'status.eyesPtn' && !liveEyes) return false
-        edits.push(...patternPatches(reference, field, current.value))
+        edits.push(...choicePatches(reference, field, current.value))
       }
     }
     for (const [index, field] of before.expressions.entries()) {

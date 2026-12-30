@@ -30,6 +30,11 @@ export class PackedReader {
     return this.view.getUint8(this.take(1))
   }
 
+  peekTag() {
+    if (this.position === this.view.byteLength) this.fail('Truncated MessagePack data')
+    return this.view.getUint8(this.position)
+  }
+
   private unsigned(width: number) {
     const start = this.take(width)
     switch (width) {

@@ -89,7 +89,7 @@ export function checkedValue(format: Format, value: Value, field?: Field): Value
     if (!Number.isInteger(value) || value < 0 || value >= field.choices.length)
       throw new RangeError(
         field.encoding === 'fixint'
-          ? 'Choose an available pattern.'
+          ? 'Choose an available option.'
           : 'Choose an available source slot.',
       )
     return value === 0 ? 0 : value

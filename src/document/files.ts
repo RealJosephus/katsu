@@ -1,4 +1,4 @@
-import { patternPatches } from './patterns'
+import { choicePatches } from './patterns'
 import { readCard } from '../formats/kk'
 import { readZipDirectory } from '../assets/zip'
 import { readManifest } from '../assets/manifest'
@@ -109,7 +109,13 @@ async function parse(
         return {
           format: 'card',
           version: card.version,
-          fields: [...card.fields, ...card.scalars, ...card.expressions, ...card.patterns],
+          fields: [
+            ...card.fields,
+            ...card.scalars,
+            ...card.foreground,
+            ...card.expressions,
+            ...card.patterns,
+          ],
           sections,
           ...(card.sex !== undefined && { makerSex: card.sex }),
         }
@@ -217,7 +223,7 @@ function fixedFields(asset: Asset, values: ReadonlyMap<string, Value>): Replacem
     const value = values.get(field.id)
     if (typeof value !== 'number' || field.unit === 'scale') continue
     if (field.encoding === 'fixint') {
-      patches.push(...patternPatches(asset.source, field, value))
+      patches.push(...choicePatches(asset.source, field, value))
       continue
     }
     if (asset.format === 'studio' && !field.encoding)

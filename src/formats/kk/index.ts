@@ -21,9 +21,12 @@ interface ExpressionField extends ShapeField {
   readonly encoding: 'f32be' | 'bool'
 }
 
-interface PatternField extends ShapeField {
+interface ChoiceField extends ShapeField {
   readonly encoding: 'fixint'
   readonly choices: readonly string[]
+}
+
+interface PatternField extends ChoiceField {
   readonly tongueOffset?: number
 }
 
@@ -34,6 +37,7 @@ export interface CharacterCard {
   readonly tail: Span
   readonly fields: readonly ShapeField[]
   readonly scalars: readonly ShapeField[]
+  readonly foreground: readonly ChoiceField[]
   readonly expressions: readonly ExpressionField[]
   readonly patterns: readonly PatternField[]
 }
@@ -62,8 +66,8 @@ async function statusFields(
       return
     }
     const offset = reader.offset
-    const tag = bytes[offset - block.offset]
-    if (key === 'eyebrowPtn' && tag !== undefined && tag < browPatterns.length) {
+    const tag = reader.peekTag()
+    if (key === 'eyebrowPtn' && tag < browPatterns.length) {
       patterns.push({
         id: 'status.eyebrowPtn',
         label: 'Eyebrow pattern',
@@ -72,7 +76,7 @@ async function statusFields(
         encoding: 'fixint',
         choices: browPatterns,
       })
-    } else if (key === 'eyesPtn' && tag !== undefined && tag < eyePatterns.length) {
+    } else if (key === 'eyesPtn' && tag < eyePatterns.length) {
       eye = {
         id: 'status.eyesPtn',
         label: 'Eye pattern',
@@ -81,7 +85,7 @@ async function statusFields(
         encoding: 'fixint',
         choices: eyePatterns,
       }
-    } else if (key === 'mouthPtn' && tag !== undefined && tag < mouthPatterns.length) {
+    } else if (key === 'mouthPtn' && tag < mouthPatterns.length) {
       mouth = {
         id: 'status.mouthPtn',
         label: 'Mouth pattern',
@@ -215,10 +219,13 @@ const scalarLabels = new Map([
   ['body.skinGlossPower', 'Skin gloss'],
 ])
 
+const foregroundChoices = ['Use configuration', 'Off', 'On'] as const
+
 function shapeFields(reader: PackedReader, part: 'Face' | 'Body', scalars: ShapeField[]) {
   const labels = part === 'Body' ? bodyLabels : faceLabels
   const prefix = part === 'Body' ? 'b' : 'f'
   const fields: ShapeField[] = []
+  const foreground: ChoiceField[] = []
   let version = ''
   reader.map((key) => {
     if (key === 'version') version = reader.string()
@@ -228,6 +235,19 @@ function shapeFields(reader: PackedReader, part: 'Face' | 'Body', scalars: Shape
         const value = reader.float()
         fields.push({ id: prefix + i, label, value, offset: reader.offset - 4 })
       }
+    } else if (
+      part === 'Face' &&
+      (key === 'foregroundEyes' || key === 'foregroundEyebrow') &&
+      reader.peekTag() < foregroundChoices.length
+    ) {
+      foreground.push({
+        id: 'face.' + key,
+        label: key === 'foregroundEyes' ? 'Foreground eyes' : 'Foreground eyebrows',
+        offset: reader.offset,
+        value: reader.natural(),
+        encoding: 'fixint',
+        choices: foregroundChoices,
+      })
     } else {
       const id = part.toLowerCase() + '.' + key
       const label = scalarLabels.get(id)
@@ -240,7 +260,7 @@ function shapeFields(reader: PackedReader, part: 'Face' | 'Body', scalars: Shape
   const supported = part === 'Body' ? ['0.0.2'] : ['0.0.1', '0.0.2', '0.0.3']
   check(supported.includes(version), reader.offset, 'Unsupported ' + part + ' version')
   check(fields.length, reader.offset, 'Missing ' + part + ' shape array')
-  return fields
+  return { fields, foreground: version === '0.0.2' ? foreground : [] }
 }
 
 function customFields(bytes: Uint8Array, custom: Span) {
@@ -261,7 +281,7 @@ function customFields(bytes: Uint8Array, custom: Span) {
   hair.map(() => hair.skip())
   hair.finish()
   check(position === bytes.length, custom.offset + position, 'Unexpected data inside Custom')
-  return { fields: [...body, ...face], scalars }
+  return { fields: [...body.fields, ...face.fields], scalars, foreground: face.foreground }
 }
 
 async function checkTail(source: ByteSource, tail: Span, signal?: AbortSignal) {
@@ -335,10 +355,12 @@ export async function readCard(source: ByteSource, signal?: AbortSignal): Promis
     blocks.find((block) => block.name === 'Parameter')!,
     signal,
   )
+  const maker = (edition === 'KK' || edition === 'KK SP') && version === '0.0.0'
   return {
     version: edition + ' ' + version,
     ...customData,
-    ...((edition === 'KK' || edition === 'KK SP') && version === '0.0.0'
+    foreground: maker ? customData.foreground : [],
+    ...(maker
       ? await statusFields(
           source,
           blocks.find((block) => block.name === 'Status')!,

@@ -49,6 +49,7 @@ export function sampleCard(
   edition: 'KK' | 'KK SP' | 'KKS' = 'KK',
   withScalars = false,
   status?: Uint8Array,
+  faceFields?: Record<string, unknown>,
 ) {
   const preview = samplePreview()
   const sun = edition === 'KKS'
@@ -59,6 +60,7 @@ export function sampleCard(
         {
           version: sun ? '0.0.3' : '0.0.2',
           shapeValueFace: Array(52).fill(0.5),
+          ...faceFields,
           ...(withScalars && {
             detailPower: 0.25,
             cheekGlossPower: 0.31,
