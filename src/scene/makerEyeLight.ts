@@ -22,6 +22,23 @@ export interface EyeLightFrame {
   readonly gain: Point
 }
 
+/** Maker's forced quality mode raises positive levels below eight. A
+ * source level of zero opts out even when the scene forces filtering. */
+export function makerAnisotropy(source: number, mode: 'disabled' | 'enabled' | 'forced') {
+  if (!Number.isInteger(source) || source < 0 || source > 16)
+    throw new RangeError('Invalid Maker source anisotropy')
+  switch (mode) {
+    case 'disabled':
+      return 1
+    case 'enabled':
+      return Math.max(1, source)
+    case 'forced':
+      return source === 0 ? 1 : Math.max(8, source)
+    default:
+      throw new RangeError('Invalid Maker texture quality')
+  }
+}
+
 function check(values: readonly number[], size: number, label: string) {
   if (values.length !== size || values.some((v) => !Number.isFinite(Math.fround(v))))
     throw new RangeError('Invalid Maker ' + label)

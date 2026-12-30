@@ -56,13 +56,19 @@ for (const level of ['core', 'compatibility'] as const) {
           upper: { map, scaleOffset, color: [0, 0, 1, 1] },
           lower: { map, scaleOffset, color: [0, 0, 0, 0] },
         } as const
-        const parts = [
+        const parts: MakerMesh[] = [
           plane,
           ...[0, 0.25].map((highlightStrength): MakerMesh => ({
             ...plane,
             surfaces: [{ ...surface, layer: 'iris' }],
             iris: { ...iris, highlightStrength },
           })),
+          { ...plane, surfaces: [{ ...surface, maxAnisotropy: 8 }] },
+          {
+            ...plane,
+            surfaces: [{ ...surface, layer: 'iris', maxAnisotropy: 8 }],
+            iris: { ...iris, highlightStrength: 0.25 },
+          },
         ]
         const environment = {
           ambientShadow: [0.25, 0.25, 0.25, 0],
@@ -150,6 +156,8 @@ for (const level of ['core', 'compatibility'] as const) {
           await draw(2, back),
           await draw(2, back, true),
           await draw(2, back),
+          await draw(3, side),
+          await draw(4, back, true),
         ]
         let missing = ''
         try {
@@ -184,6 +192,8 @@ for (const level of ['core', 'compatibility'] as const) {
       blue,
       [0.609375, 0.3046875, 0.5078125, 1],
       blue,
+      gray(0.625),
+      [0.609375, 0.3046875, 0.5078125, 1],
     ]
     expect(result.frames).toHaveLength(expected.length)
     for (const [i, frame] of result.frames.entries()) {

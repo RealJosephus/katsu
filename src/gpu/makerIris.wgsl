@@ -50,9 +50,9 @@ fn baseColor(input: Vertex) -> @location(0) vec4f {
     let r = iris.rotation.xy;
     let uv = mat2x2f(r.x, r.y, -r.y, r.x) * (input.uv - 0.5) + 0.5;
     let mainUV = select(map(uv, iris.mainST), uv * iris.mainST.xy + iris.mainST.zw, iris.shade.w != 0.0);
-    let color = textureSampleLevel(base, filtering, mainUV, 0.0);
-    let a = textureSampleLevel(upper, filtering, map(input.uv, iris.upperST), 0.0).a;
-    let b = textureSampleLevel(lower, filtering, map(input.uv, iris.lowerST), 0.0).a;
+    let color = textureSample(base, filtering, mainUV);
+    let a = textureSample(upper, filtering, map(input.uv, iris.upperST)).a;
+    let b = textureSample(lower, filtering, map(input.uv, iris.lowerST)).a;
     var light = max(a * iris.upperColor, b * iris.lowerColor);
     light.a *= iris.rotation.w;
     var mark = vec4f(0.0);
@@ -62,7 +62,7 @@ fn baseColor(input: Vertex) -> @location(0) vec4f {
         let p = input.uv + 0.06 * shift;
         let st = iris.expressionST;
         // The archive stores rows starting at V=0, unlike the PNG layers.
-        mark = textureSampleLevel(expression, filtering, p * st.xy + st.zw, 0.0);
+        mark = textureSample(expression, filtering, p * st.xy + st.zw);
         mark.a *= iris.rotation.z;
     }
     let painted = mix(color.rgb, mark.rgb, mark.a);

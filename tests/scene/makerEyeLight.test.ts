@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { createEyeLighting, type MakerEyeEnvironment } from '../../src/scene/makerEyeLight'
+import {
+  createEyeLighting,
+  makerAnisotropy,
+  type MakerEyeEnvironment,
+} from '../../src/scene/makerEyeLight'
 
 const environment: MakerEyeEnvironment = {
   ambientShadow: [0.25, 0.75, 0, 0.5],
@@ -16,6 +20,14 @@ const environment: MakerEyeEnvironment = {
 }
 
 describe('Maker eye lighting', () => {
+  it('resolves quality overrides without enabling opted-out textures', () => {
+    const levels = [0, 1, 2, 4, 8, 12, 16]
+    expect(levels.map((v) => makerAnisotropy(v, 'disabled'))).toEqual([1, 1, 1, 1, 1, 1, 1])
+    expect(levels.map((v) => makerAnisotropy(v, 'enabled'))).toEqual([1, 1, 2, 4, 8, 12, 16])
+    expect(levels.map((v) => makerAnisotropy(v, 'forced'))).toEqual([1, 8, 8, 8, 8, 12, 16])
+    for (const v of [-1, 1.5, 17, NaN]) expect(() => makerAnisotropy(v, 'forced')).toThrow()
+  })
+
   it('applies the signed ambient adjustment before the material overlay', () => {
     const lighting = createEyeLighting(environment)
     expect(lighting.tint([0.25, 0.75, 0.5])).toEqual([0.3125, 0.9375, 0.5])

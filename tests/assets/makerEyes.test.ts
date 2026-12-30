@@ -31,6 +31,8 @@ type Fault =
   | 'external'
   | 'filter'
   | 'aniso'
+  | 'anisoOff'
+  | 'anisoHigh'
   | 'bias'
 
 function archive(fault?: Fault, image?: { type: number; count: number; pixels: Buffer }) {
@@ -81,7 +83,7 @@ function archive(fault?: Fault, image?: { type: number; count: number; pixels: B
         fault === 'space' ? 2 : 0,
         fault === 'wrap' ? 2 : 1,
         fault === 'filter' ? 0 : 1,
-        fault === 'aniso' ? 2 : 1,
+        fault === 'aniso' ? 2 : fault === 'anisoOff' ? 0 : fault === 'anisoHigh' ? 17 : 1,
         fault === 'bias' ? 0x3f800000 : 0,
         fault === 'length' ? 32 : pixels.length,
       ),
@@ -108,6 +110,14 @@ it('reads only referenced embedded images and preserves the source when transfer
   expect(expanded.get('Tint')?.pixels).toEqual(
     Uint8Array.from({ length: 64 }, (_, i) => (i % 4 === 0 || i % 4 === 3 ? 255 : 0)),
   )
+})
+
+it('preserves the source anisotropy even on images with a single level', async () => {
+  for (const fault of ['anisoOff', undefined, 'aniso'] as const) {
+    const images = await readMakerEyes(archive(fault), [row], block, undefined)
+    expect(images.get('Tint')?.anisotropy).toBe(fault === 'anisoOff' ? 0 : fault ? 2 : 1)
+  }
+  await expect(readMakerEyes(archive('anisoHigh'), [row], block, undefined)).rejects.toThrow()
 })
 
 it('retains independently authored BC tail blocks and expands each at its logical size', async () => {

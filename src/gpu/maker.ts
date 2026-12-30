@@ -10,7 +10,7 @@ import type { Point } from '../scene/camera'
 import type { PupilTransforms } from '../scene/makerPupils'
 import type { EyeTexture } from '../assets/makerEyes'
 import { eyeTransform, type EyeSelection } from '../scene/makerEyes'
-import { uploadEyeTexture, uploadMakerTexture } from './texture'
+import { makerSampler, uploadEyeTexture, uploadMakerTexture } from './texture'
 import type { MakerTexture } from '../assets/makerTextures'
 import { highlightWeights, type HighlightSelection } from '../scene/sliderHighlight'
 import type { FaceDelta } from '../scene/makerFace'
@@ -33,6 +33,8 @@ export interface MakerSurface {
   readonly scaleOffset: Color
   /** PNG in display row order or an archive texture starting at V=0. */
   readonly albedo?: Uint8Array | MakerTexture
+  /** Effective filter for the face material after the scene quality override. */
+  readonly maxAnisotropy?: number
   readonly palette?: { readonly map: Uint8Array; readonly second: Color; readonly third: Color }
   readonly mask?: Uint8Array
 }
@@ -290,12 +292,7 @@ export async function createMakerRenderer(
         layout: overlay.getBindGroupLayout(0),
         entries: [{ binding: 0, resource: { buffer: camera } }],
       })
-    const sampler = device.createSampler({
-      addressModeU: 'repeat',
-      addressModeV: 'repeat',
-      magFilter: 'linear',
-      minFilter: 'linear',
-    })
+    const sampler = makerSampler(device, true)
     function shadowGroup(color: Color, map: GPUTextureView, filter: GPUSampler) {
       const tint = Float32Array.from(color)
       checkVector(tint, 4, 'eye shadow color')
@@ -397,6 +394,7 @@ export async function createMakerRenderer(
         tint,
         shadowColor,
         albedo,
+        maxAnisotropy,
         scaleOffset,
         palette,
         mask,
@@ -409,6 +407,11 @@ export async function createMakerRenderer(
           throw new Error('Invalid Maker surface')
         if ((layer === 'nose' || layer === 'eyelineShadow') && (!albedo || mask || palette))
           throw new Error('Invalid Maker face layer')
+        if (
+          maxAnisotropy !== undefined &&
+          (!albedo || mask || palette || (layer !== 'nose' && passFor(layer) !== 'eye'))
+        )
+          throw new Error('Incompatible Maker face sampler')
         const shade = shadowColor && lighting?.tint(shadowColor)
         if (mesh.iris && irisPipeline) {
           const group = await bindIris(
@@ -450,10 +453,11 @@ export async function createMakerRenderer(
         let filtering = sampler
         if (!albedo || albedo instanceof Uint8Array) {
           color = await texture(albedo, false)
+          if (maxAnisotropy !== undefined) filtering = makerSampler(device, false, maxAnisotropy)
         } else {
           if (mask || palette || layer === 'special')
             throw new Error('Incompatible Maker archive texture')
-          const image = own(uploadMakerTexture(device, albedo))
+          const image = own(uploadMakerTexture(device, albedo, maxAnisotropy))
           flags[18] = 1
           color = image.view
           filtering = image.sampler

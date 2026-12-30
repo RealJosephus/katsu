@@ -14,6 +14,8 @@ export interface MakerTexture {
   /** Levels are contiguous, largest first, with V=0 at the first row. */
   readonly pixels: Uint8Array<ArrayBuffer>
   readonly mipCount?: number
+  /** Source setting. Zero prevents forced anisotropic filtering. */
+  readonly anisotropy?: number
 }
 
 type Expand = (...args: Parameters<TextureDecoder>) => Promise<Uint8Array<ArrayBuffer>>
@@ -53,6 +55,7 @@ function readImage(fields: ObjectFields, name: string, singleBC: boolean) {
   const type = fields.int('m_TextureFormat'),
     space = fields.int('m_ColorSpace')
   const mipCount = fields.int('m_MipCount')
+  const anisotropy = fields.int('m_TextureSettings.m_Aniso')
   const wrap = fields.int('m_TextureSettings.m_WrapMode')
   const streams = fields.links.streams,
     stream = streams[0]
@@ -61,9 +64,9 @@ function readImage(fields: ObjectFields, name: string, singleBC: boolean) {
     fields.int('m_ImageCount') !== 1 ||
     fields.int('m_TextureDimension') !== 2 ||
     fields.int('m_TextureSettings.m_FilterMode') !== 1 ||
-    (mipCount > 1 &&
-      (fields.float('m_TextureSettings.m_MipBias') !== 0 ||
-        fields.int('m_TextureSettings.m_Aniso') !== 1)) ||
+    anisotropy < 0 ||
+    anisotropy > 16 ||
+    (mipCount > 1 && (fields.float('m_TextureSettings.m_MipBias') !== 0 || anisotropy !== 1)) ||
     (space !== 0 && space !== 1) ||
     (wrap !== 0 && wrap !== 1) ||
     (type !== 3 && type !== 12 && type !== 25) ||
@@ -81,7 +84,7 @@ function readImage(fields: ObjectFields, name: string, singleBC: boolean) {
     pixels.byteLength !== (type === 3 ? layout.texels * 3 : layout.bytes)
   )
     throw new Error('Invalid Maker image length: ' + name)
-  const info = { width, height, srgb: space === 1, repeat: wrap === 0, mipCount }
+  const info = { width, height, srgb: space === 1, repeat: wrap === 0, mipCount, anisotropy }
   return { info, type, layout, pixels }
 }
 

@@ -4,7 +4,7 @@ import type { PupilTransforms } from '../scene/makerPupils'
 import { skinVertexLayout } from './skin'
 import { eyeBlend, makerDepth } from './makerLayers'
 import { checkVector } from './skinInput'
-import { uploadEyeTexture } from './texture'
+import { makerSampler, uploadEyeTexture } from './texture'
 import type { MakerMesh } from './maker'
 import source from './makerIris.wgsl?raw'
 
@@ -119,7 +119,7 @@ export async function bindIris(
   )
   new Float32Array(tangents.getMappedRange()).set(iris.tangents)
   tangents.unmap()
-  const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
+  const sampler = makerSampler(device, false, surface.maxAnisotropy)
   const base =
     surface.albedo instanceof Uint8Array
       ? await texture(surface.albedo, false)
