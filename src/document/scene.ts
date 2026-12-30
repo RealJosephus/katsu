@@ -1,5 +1,11 @@
 import { readStudio, type StudioScene } from '../formats/studio'
 import { locatePlugins } from '../formats/studio/plugins'
+import {
+  maxStudioResolverBytes,
+  studioReferences,
+  studioResolverPlugin,
+  type StudioReference,
+} from '../formats/studio/resolver'
 import { studioTargets, readConstraintPlugin } from '../timeline/targets'
 import {
   bindingPlugin,
@@ -49,9 +55,33 @@ async function loadTimeline(source: ByteSource, entry: Span, signal?: AbortSigna
 /** Load native records only on demand. A worker can return this data without the XML editor. */
 export async function readSceneAnimation(source: ByteSource, signal?: AbortSignal) {
   const scene = await readStudio(source, signal)
-  const plugins = await locatePlugins(source, scene, ['timeline', 'nodesConstraints'], signal)
+  const plugins = await locatePlugins(
+    source,
+    scene,
+    ['timeline', 'nodesConstraints', studioResolverPlugin],
+    signal,
+  )
   const entry = plugins.get('timeline')
   const sections: string[] = []
+  const resolver = plugins.get(studioResolverPlugin)
+  let references: ReadonlyMap<number, StudioReference> | null = new Map()
+  if (resolver) {
+    try {
+      if (resolver.length > maxStudioResolverBytes) throw new Error('Oversized Studio resolver')
+      references = studioReferences(
+        await source.read(resolver.offset, resolver.length, signal),
+        resolver.offset,
+      )
+    } catch (error) {
+      signal?.throwIfAborted()
+      // Unknown references cannot safely select a same-numbered base item.
+      references = null
+      sections.push(
+        'Studio resolver preserved only · ' +
+          (error instanceof Error ? error.message : String(error)),
+      )
+    }
+  }
   let timeline: Timeline | undefined
   if (entry) {
     try {
@@ -73,6 +103,7 @@ export async function readSceneAnimation(source: ByteSource, signal?: AbortSigna
     objects: scene.objects,
     controlIndex: scene.controlIndex,
     itemIndex: scene.itemIndex,
+    references,
     constraints,
     sections,
     tracks: timeline?.tracks ?? [],

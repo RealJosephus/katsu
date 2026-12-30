@@ -72,6 +72,14 @@ export class PackedReader {
     }
   }
 
+  binary() {
+    const tag = this.byte()
+    if (tag < 0xc4 || tag > 0xc6) this.fail('Expected a binary record')
+    const length = this.unsigned(1 << (tag - 0xc4))
+    const start = this.take(length)
+    return new Uint8Array(this.view.buffer, this.view.byteOffset + start, length)
+  }
+
   private count(tag: number, map: boolean) {
     let count: number
     if (tag >> 4 === (map ? 8 : 9)) count = tag & 15
