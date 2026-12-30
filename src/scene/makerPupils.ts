@@ -10,7 +10,8 @@ export interface PupilTransforms {
 
 const f = Math.fround
 function lerp(from: number, to: number, amount: number) {
-  return f(f(from) + f(f(f(to) - f(from)) * Math.min(1, Math.max(0, f(amount)))))
+  // Keep the intermediate product until Lerp returns the interpolated float.
+  return f(f(from) + (f(to) - f(from)) * Math.min(1, Math.max(0, f(amount))))
 }
 
 /** EyeLookMaterialControll consumes the last completed look update. Extended
@@ -27,13 +28,13 @@ export function makerPupils(values: Readonly<Record<PupilKey, number>>, rates: E
   const height = lerp(-0.5, 0.5, values['face.pupilY'])
   const sx = lerp(1.8, -0.2, values['face.pupilWidth'])
   const sy = lerp(1.8, -0.2, values['face.pupilHeight'])
-  const gainX = f(f(0.001) * lerp(1, 5, sx))
-  const gainY = f(f(0.001) * lerp(1, 5, sy))
+  const gainX = f(0.001) * lerp(1, 5, sx)
+  const gainY = f(0.001) * lerp(1, 5, sy)
 
   function eye(horizontal: number, offset: number): PupilTransforms {
     let x = f(f(horizontal) + offset)
     let y = f(f(rates.vertical) + height)
-    const length = f(Math.sqrt(f(f(x * x) + f(y * y))))
+    const length = f(Math.sqrt(f(x * x + y * y)))
     if (length > 1) {
       x = f(x / length)
       y = f(y / length)

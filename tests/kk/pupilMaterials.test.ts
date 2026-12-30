@@ -58,3 +58,16 @@ it('rejects invalid controller inputs', () => {
   expect(() => makerPupils({ ...standard, 'face.hlUpY': NaN }, rates)).toThrow()
   expect(() => makerPupils(standard, { ...rates, right: Infinity })).toThrow()
 })
+
+it('rounds the interpolated scale before centering each texture', () => {
+  const values = { ...standard, 'face.pupilX': 0.25, 'face.hlUpY': 0.5, 'face.hlDownY': 0.5 }
+  const [eye] = makerPupils(values, { left: 0, right: 0, vertical: 0 })
+  const f = Math.fround
+  const t = f(0.9)
+  const scale = f((1 - t) * f(1.8) + t * f(-0.2))
+  // The scale rounds away in 1 + scale but still affects the texture origin.
+  expect(scale).toBeGreaterThan(0)
+  expect(eye.base).toEqual([1, 1, -scale / 2, -scale / 2])
+  expect(eye.upper).toEqual(eye.base)
+  expect(eye.lower).toEqual(eye.base)
+})
