@@ -14,19 +14,24 @@ export interface Constraint {
   readonly transform?: (value: Property) => Property
 }
 
-interface Conflict {
-  readonly link: Constraint
+interface Edge {
+  readonly source: string
+  readonly target: string
+}
+
+interface Conflict<T> {
+  readonly link: T
   readonly path: readonly string[]
 }
 
 /** Links arrive in increasing priority and then source order. Keep the strongest
  * edges first. A back edge disables just that constraint, not the entire component. */
-export function orderConstraints(links: readonly Constraint[]) {
-  const edges = new Map<string, Constraint[]>()
+export function orderConstraints<T extends Edge>(links: readonly T[]) {
+  const edges = new Map<string, T[]>()
   const incoming = new Map<string, number>()
-  const conflicts: Conflict[] = []
+  const conflicts: Conflict<T>[] = []
 
-  function cycle({ source, target }: Constraint) {
+  function cycle({ source, target }: Edge) {
     if (source === target) return [source, source]
     if (!edges.has(target) || !incoming.has(source)) return
     const queue = [target]
@@ -64,9 +69,9 @@ export function orderConstraints(links: readonly Constraint[]) {
   // Group by destination so competing writes always run in declared order,
   // independent of the order in which the source nodes become ready.
   const rank = new Map(links.map((link, index) => [link, index]))
-  const groups = new Map<string, Constraint[]>()
+  const groups = new Map<string, T[]>()
   const ready = [...edges.keys()].filter((id) => !incoming.has(id))
-  const ordered: Constraint[] = []
+  const ordered: T[] = []
   for (const id of ready) {
     for (const edge of edges.get(id) ?? []) {
       const group = groups.get(edge.target) ?? []
@@ -80,5 +85,5 @@ export function orderConstraints(links: readonly Constraint[]) {
       }
     }
   }
-  return { ordered, conflicts }
+  return { ordered, conflicts, nodes: ready, groups }
 }

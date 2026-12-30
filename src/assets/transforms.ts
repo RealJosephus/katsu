@@ -20,7 +20,10 @@ export interface TransformNode {
 }
 
 /** T * R * S in the original local axes. Preserve signed scales and parent shear. */
-function matrix(node: TransformNode, parent?: Float64Array) {
+export function transformMatrix(
+  node: Pick<TransformNode, 'position' | 'rotation' | 'scale'> & { readonly id: string | bigint },
+  parent?: Float64Array,
+) {
   const [x, y, z, w] = node.rotation
   const [sx, sy, sz] = node.scale
   const [px, py, pz] = node.position
@@ -73,7 +76,10 @@ export function jointPalette(
   for (const node of nodes.values()) {
     if (matrices.has(node.id)) continue
     const local = transform ? transform(node) : node
-    matrices.set(node.id, matrix(local, node.parent === null ? undefined : get(node.parent)))
+    matrices.set(
+      node.id,
+      transformMatrix(local, node.parent === null ? undefined : get(node.parent)),
+    )
   }
   const world = new Float32Array(bones.length * 16)
   bones.forEach((id, i) => {

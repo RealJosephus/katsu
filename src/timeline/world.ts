@@ -1,0 +1,216 @@
+import {
+  multiplyRotation,
+  transformMatrix,
+  type Quaternion,
+  type Vector,
+} from '../assets/transforms'
+import { orderConstraints } from './constraints'
+import { property, unit, type Property } from './property'
+
+/** Property IDs name local TRS channels in the motion program. Parent IDs name nodes. */
+export interface TransformBinding {
+  readonly id: string
+  readonly parent: string | null
+  readonly position: string
+  readonly rotation: string
+  readonly scale: string
+}
+
+export interface WorldLink {
+  readonly id: string
+  readonly owner: string
+  readonly priority: number
+  readonly source: string
+  readonly target: string
+  /** An animated switch supersedes the stored enabled state while it has a value. */
+  readonly gate?: string
+  readonly enabled: boolean
+  readonly positionOffset?: Vector
+  readonly rotationOffset?: Quaternion
+  readonly scaleOffset?: Vector
+}
+
+export interface WorldGraph {
+  readonly nodes: readonly TransformBinding[]
+  readonly links: readonly WorldLink[]
+}
+
+export interface WorldIssue {
+  readonly id: string
+  readonly target: string
+  readonly reason: 'cycle' | 'missing-input' | 'singular-parent' | 'ambiguous-scale'
+  readonly path?: readonly string[]
+}
+
+interface World {
+  matrix: Float64Array
+  rotation: Quaternion
+}
+
+function vector(v: Property | undefined): Vector | undefined {
+  if (v === undefined) return
+  if (typeof v !== 'object' || v.length !== 3) throw new TypeError('Expected a transform vector')
+  return v
+}
+function quaternion(v: Property | undefined): Quaternion | undefined {
+  if (v === undefined) return
+  if (typeof v !== 'object' || v.length !== 4) throw new TypeError('Expected a transform rotation')
+  return v
+}
+
+function point(m: Float64Array, [x, y, z]: Vector): Vector {
+  const axis = (i: number) => m[i]! * x + m[i + 4]! * y + m[i + 8]! * z + m[i + 12]!
+  return [axis(0), axis(1), axis(2)]
+}
+function column(m: Float64Array, i: number): Vector {
+  return [m[i]!, m[i + 1]!, m[i + 2]!]
+}
+function cross([x, y, z]: Vector, [a, b, c]: Vector): Vector {
+  return [y * c - z * b, z * a - x * c, x * b - y * a]
+}
+function dot([x, y, z]: Vector, [a, b, c]: Vector) {
+  return x * a + y * b + z * c
+}
+
+/** Invert the full linear part, including shear inherited from non-uniform scale. */
+function localPoint(m: Float64Array, [x, y, z]: Vector): Vector | undefined {
+  const a = column(m, 0),
+    b = column(m, 4),
+    c = column(m, 8)
+  const u = cross(b, c),
+    v = cross(c, a),
+    w = cross(a, b)
+  const det = dot(a, u)
+  const norm = Math.max(...a.map(Math.abs), ...b.map(Math.abs), ...c.map(Math.abs))
+  const cof = Math.max(...u.map(Math.abs), ...v.map(Math.abs), ...w.map(Math.abs))
+  if (Math.abs(det) <= norm * cof * 2 ** -23) return
+  const p: Vector = [x - m[12]!, y - m[13]!, z - m[14]!]
+  return [dot(u, p) / det, dot(v, p) / det, dot(w, p) / det]
+}
+
+const ones: Vector = [1, 1, 1]
+// A sheared basis has no unique per-axis scale. Position and rotation remain solvable.
+function alignedScale({ matrix, rotation }: World): Vector | undefined {
+  const basis = transformMatrix({ id: 'axes', position: [0, 0, 0], rotation, scale: ones })
+  const scale: number[] = []
+  for (const i of [0, 4, 8]) {
+    const axis = column(basis, i),
+      actual = column(matrix, i)
+    if (Math.hypot(...cross(axis, actual)) > Math.hypot(...actual) * 2 ** -23) return
+    scale.push(dot(axis, actual))
+  }
+  return [scale[0]!, scale[1]!, scale[2]!]
+}
+
+function prepare(link: WorldLink): WorldLink {
+  const { positionOffset, rotationOffset, scaleOffset } = link
+  if (!positionOffset && !rotationOffset && !scaleOffset)
+    throw new Error('Empty world constraint ' + link.id)
+  return {
+    ...link,
+    ...(positionOffset && { positionOffset: vector(property(positionOffset))! }),
+    ...(rotationOffset && { rotationOffset: quaternion(property(rotationOffset))! }),
+    ...(scaleOffset && { scaleOffset: vector(property(scaleOffset))! }),
+  }
+}
+
+type Parent = { source: string; target: string }
+type Write = (link: WorldLink, target: string, value: Property) => void
+
+/** Hierarchy edges always outrank constraints. Build world matrices after all incoming writes. */
+export function worldSolver(graph: WorldGraph) {
+  const nodes = new Map<string, TransformBinding>()
+  const hierarchy: Parent[] = []
+  const channels = new Set<string>()
+  for (const node of graph.nodes) {
+    if (!node.id || nodes.has(node.id)) throw new Error('Invalid transform ID ' + node.id)
+    nodes.set(node.id, { ...node })
+    if (node.parent !== null) hierarchy.push({ source: node.parent, target: node.id })
+    for (const id of [node.position, node.rotation, node.scale]) {
+      if (!id || channels.has(id)) throw new Error('Invalid transform channel ' + id)
+      channels.add(id)
+    }
+  }
+  const links = graph.links.map(prepare).sort((a, b) => a.priority - b.priority)
+  for (const edge of [...hierarchy, ...links])
+    if (!nodes.has(edge.source) || !nodes.has(edge.target))
+      throw new Error('Missing world constraint endpoint')
+  function plan(active: readonly WorldLink[]) {
+    const order = orderConstraints<WorldLink | Parent>([...active, ...hierarchy])
+    const conflicts = order.conflicts.map(({ link, path }): WorldIssue => {
+      if (!('id' in link)) throw new Error('Cyclic transform hierarchy')
+      return { id: link.id, target: link.target, reason: 'cycle', path }
+    })
+    return { ...order, conflicts }
+  }
+  let previous: WorldLink[] = []
+  let order = plan(previous)
+  return (values: ReadonlyMap<string, Property>, write: Write) => {
+    const active = links.filter((link) => {
+      const flag = link.gate === undefined ? undefined : values.get(link.gate)
+      if (flag === undefined) return link.enabled
+      if (typeof flag !== 'boolean') throw new Error('Invalid constraint switch ' + link.gate)
+      return flag
+    })
+    if (previous.length !== active.length || active.some((link, i) => link !== previous[i])) {
+      order = plan(active)
+      previous = active
+    }
+    const worlds = new Map<string, World>()
+    const issues = [...order.conflicts]
+    for (const id of order.nodes) {
+      const node = nodes.get(id)!
+      const parent = node.parent === null ? undefined : worlds.get(node.parent)
+      if (node.parent !== null && !parent) {
+        issues.push({ id, target: id, reason: 'missing-input' })
+        continue
+      }
+      for (const link of order.groups.get(id) ?? []) {
+        if (!('id' in link)) continue
+        const source = worlds.get(link.source)
+        if (!source) {
+          issues.push({ id: link.id, target: id, reason: 'missing-input' })
+          continue
+        }
+        if (link.positionOffset) {
+          const world = point(source.matrix, link.positionOffset)
+          const local = parent ? localPoint(parent.matrix, world) : world
+          if (local) write(link, node.position, local)
+          else issues.push({ id: link.id, target: node.position, reason: 'singular-parent' })
+        }
+        if (link.rotationOffset) {
+          let rotation = multiplyRotation(source.rotation, link.rotationOffset)
+          if (parent) {
+            const [x, y, z, w] = parent.rotation
+            rotation = multiplyRotation([-x, -y, -z, w], rotation)
+          }
+          write(link, node.rotation, rotation)
+        }
+        if (link.scaleOffset) {
+          const a = alignedScale(source)
+          const b = parent ? alignedScale(parent) : ones
+          if (!a || !b) issues.push({ id: link.id, target: node.scale, reason: 'ambiguous-scale' })
+          else if (b.includes(0))
+            issues.push({ id: link.id, target: node.scale, reason: 'singular-parent' })
+          else {
+            const offset = link.scaleOffset
+            const axis = (i: 0 | 1 | 2) => (a[i] * offset[i]) / b[i]
+            write(link, node.scale, [axis(0), axis(1), axis(2)])
+          }
+        }
+      }
+      const position = vector(values.get(node.position)),
+        rotation = quaternion(values.get(node.rotation)),
+        scale = vector(values.get(node.scale))
+      if (!position || !rotation || !scale) {
+        issues.push({ id, target: id, reason: 'missing-input' })
+        continue
+      }
+      worlds.set(id, {
+        matrix: transformMatrix({ id, position, rotation, scale }, parent?.matrix),
+        rotation: parent ? unit(...multiplyRotation(parent.rotation, rotation)) : rotation,
+      })
+    }
+    return issues
+  }
+}

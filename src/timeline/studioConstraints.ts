@@ -1,0 +1,95 @@
+import type { studioMotion } from './studio'
+import type { StudioTarget } from './targets'
+import type { WorldLink } from './world'
+import { checkedFloat, numberText, type Attributes } from './xml'
+import type { Vector } from '../assets/transforms'
+
+function decode(attributes: Attributes) {
+  function flag(key: string) {
+    const value = attributes[key]
+    if (value === 'true' || value === '1') return true
+    if (value === 'false' || value === '0') return false
+    throw new Error('Invalid constraint flag ' + key)
+  }
+  function component(key: string) {
+    const value = numberText(attributes[key] ?? '')
+    if (value === null) throw new Error('Invalid constraint offset ' + key)
+    return checkedFloat(value)
+  }
+  function vector(key: string): Vector {
+    return [component(key + 'X'), component(key + 'Y'), component(key + 'Z')]
+  }
+  const position = flag('position'),
+    rotation = flag('rotation'),
+    scale = flag('scale')
+  if (!position && !rotation && !scale) throw new Error('No constraint channels')
+  const result = {
+    enabled: flag('enabled'),
+    ...(position && { positionOffset: vector('positionOffset') }),
+    ...(rotation && {
+      rotationOffset: [...vector('rotationOffset'), component('rotationOffsetW')] as const,
+    }),
+    ...(scale && { scaleOffset: vector('scaleOffset') }),
+  }
+  if (result.rotationOffset && !Math.hypot(...result.rotationOffset))
+    throw new Error('Invalid constraint rotation')
+  return result
+}
+
+/** Use the actual mounted transform for each endpoint, including work and gaze controls. */
+export function studioConstraints(
+  { endpoints, targets }: Pick<ReturnType<typeof studioMotion>, 'endpoints' | 'targets'>,
+  resolve: (target: StudioTarget) => string | undefined,
+) {
+  const ids = new Map<number, number>()
+  const gates = new Map<string, string>()
+  for (const { loadId } of endpoints)
+    if (loadId !== null) ids.set(loadId, (ids.get(loadId) ?? 0) + 1)
+  for (const target of targets.values())
+    if (target.kind === 'constraint') gates.set(target.path, target.id)
+  const links: WorldLink[] = []
+  const issues: { index: number; loadId: number | null; reason: string }[] = []
+  for (const [index, row] of endpoints.entries()) {
+    const { loadId, parent, child, attributes } = row
+    function issue(reason: string) {
+      issues.push({ index, loadId, reason })
+    }
+    if (loadId === null) {
+      issue('Invalid constraint ID')
+      continue
+    }
+    if (ids.get(loadId) !== 1) {
+      issue('Duplicate constraint ID')
+      continue
+    }
+    if (parent.status === 'unbound') {
+      issue(parent.message)
+      continue
+    }
+    if (child.status === 'unbound') {
+      issue(child.message)
+      continue
+    }
+    const source = resolve(parent.target),
+      target = resolve(child.target)
+    if (!source || !target) {
+      issue(!source ? 'Unbound parent transform' : 'Unbound child transform')
+      continue
+    }
+    const gate = gates.get(String(loadId))
+    try {
+      links.push({
+        id: 'nodesConstraints/' + loadId,
+        owner: 'NodesConstraints',
+        source,
+        target,
+        priority: index,
+        ...decode(attributes),
+        ...(gate && { gate }),
+      })
+    } catch (error) {
+      issue(error instanceof Error ? error.message : String(error))
+    }
+  }
+  return { links, issues }
+}

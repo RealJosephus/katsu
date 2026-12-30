@@ -2,6 +2,7 @@ import { orderConstraints, type Constraint } from './constraints'
 import { progress } from './curve'
 import { trackSelection, type Mix, type PlaybackFrame } from './playback'
 import { combine, property, type Property } from './property'
+import { worldSolver, type WorldGraph, type WorldIssue } from './world'
 import {
   addTime,
   compareTime,
@@ -41,6 +42,7 @@ export interface Motion {
   readonly base?: ReadonlyMap<string, Property>
   readonly tracks: readonly MotionTrack[]
   readonly constraints?: readonly Constraint[]
+  readonly world?: WorldGraph
 }
 
 export interface Contribution {
@@ -56,7 +58,7 @@ export interface Contribution {
 export interface MotionIssue {
   readonly id: string
   readonly target: string
-  readonly reason: 'cycle' | 'missing-input' | 'missing-base' | 'missing-motion' | 'missing-switch'
+  readonly reason: WorldIssue['reason'] | 'missing-base' | 'missing-motion' | 'missing-switch'
   readonly path?: readonly string[]
 }
 
@@ -117,6 +119,8 @@ export function createMotion(input: Motion, mix: Mix = {}) {
     validate(link)
     if (!link.source) throw new Error('Missing constraint source')
   }
+  for (const link of input.world?.links ?? []) validate(link)
+  const solve = input.world && worldSolver(input.world)
 
   let previous: readonly Constraint[] = []
   let order = orderConstraints(previous)
@@ -201,6 +205,12 @@ export function createMotion(input: Motion, mix: Mix = {}) {
         continue
       }
       apply(link, frame.time, link.transform ? link.transform(value) : value, link.weight ?? 1)
+    }
+    if (solve) {
+      for (const issue of solve(values, (link, target, value) =>
+        apply({ ...link, target }, frame.time, value, 1),
+      ))
+        issues.push(issue)
     }
     sample('override')
     for (const list of writes.values()) Object.freeze(list)

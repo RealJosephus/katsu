@@ -1,0 +1,200 @@
+import { expect, it } from 'vitest'
+import { createMotion } from '../../src/timeline/motion'
+import { createPlayback } from '../../src/timeline/playback'
+import type { Property } from '../../src/timeline/property'
+import { readTimeline, rational } from '../../src/timeline'
+import { studioMotion } from '../../src/timeline/studio'
+import { studioConstraints } from '../../src/timeline/studioConstraints'
+import type { WorldLink } from '../../src/timeline/world'
+
+const quarter = [0, 0, Math.SQRT1_2, Math.SQRT1_2] as const
+function hierarchy() {
+  const base = new Map<string, Property>()
+  function node(id: string, parent: string | null = null) {
+    const position = id + '/pos',
+      rotation = id + '/rot',
+      scale = id + '/scale'
+    base.set(position, [0, 0, 0])
+    base.set(rotation, [0, 0, 0, 1])
+    base.set(scale, [1, 1, 1])
+    return { id, parent, position, rotation, scale }
+  }
+  const nodes = [node('receiver', 'anchor'), node('result'), node('anchor'), node('sender')]
+  base.set('sender/pos', [10, 3, -2])
+  base.set('sender/rot', quarter)
+  base.set('sender/scale', [2, 3, 4])
+  base.set('anchor/pos', [1, 1, 2])
+  base.set('anchor/rot', quarter)
+  base.set('anchor/scale', [2, 1, 4])
+  return { base, nodes }
+}
+function link(source: string, target: string, priority = 0): WorldLink {
+  return {
+    source,
+    target,
+    priority,
+    enabled: true,
+    owner: 'constraint',
+    id: source + '->' + target,
+    positionOffset: [0, 0, 0],
+  }
+}
+function close(value: Property | undefined, expected: number[]) {
+  expect(value).toHaveLength(expected.length)
+  expected.forEach((v, i) => expect((value as readonly number[])[i]).toBeCloseTo(v, 12))
+}
+it('maps TRS to a different parent and propagates the result before direct overrides', () => {
+  const { base, nodes } = hierarchy()
+  const links: WorldLink[] = [
+    link('receiver', 'result'),
+    {
+      ...link('sender', 'receiver'),
+      positionOffset: [1, 2, -1],
+      rotationOffset: [0, 0, 1, 0],
+      scaleOffset: [0.5, 2, 1],
+    },
+  ]
+  const sample = createMotion({
+    base,
+    world: { nodes, links },
+    tracks: [
+      {
+        id: 'direct',
+        owner: 'editor',
+        stage: 'override',
+        priority: 0,
+        group: 'body',
+        target: 'receiver/pos',
+        sample: () => [9, 9, 9],
+      },
+    ],
+  }).sample(createPlayback().current)
+  expect(sample.issues).toEqual([])
+  close(sample.contributions('receiver/pos')[0]!.value, [2, -3, -2])
+  close(sample.value('receiver/rot'), [0, 0, 1, 0])
+  close(sample.value('receiver/scale'), [0.5, 6, 1])
+  close(sample.value('result/pos'), [4, 5, -6])
+  expect(sample.writer('receiver/pos')!.stage).toBe('override')
+  expect(sample.writer('result/pos')!.id).toBe('receiver->result')
+})
+
+it('preserves hierarchy edges, reports the exact cycle and rejects invalid topology', () => {
+  const { base, nodes } = hierarchy()
+  const links = [
+    link('receiver', 'anchor', 10),
+    link('sender', 'receiver'),
+    link('receiver', 'sender', -1),
+    link('sender', 'result'),
+  ]
+  const sample = createMotion({ base, world: { nodes, links }, tracks: [] }).sample(
+    createPlayback().current,
+  )
+  expect(sample.issues).toEqual([
+    {
+      id: 'receiver->anchor',
+      target: 'anchor',
+      reason: 'cycle',
+      path: ['receiver', 'anchor', 'receiver'],
+    },
+    {
+      id: 'receiver->sender',
+      target: 'sender',
+      reason: 'cycle',
+      path: ['receiver', 'sender', 'receiver'],
+    },
+  ])
+  close(sample.value('result/pos'), [10, 3, -2])
+  const loop = nodes.map((n) => (n.id === 'anchor' ? { ...n, parent: 'receiver' } : n))
+  expect(() => createMotion({ base, world: { nodes: loop, links }, tracks: [] })).toThrow(
+    'Cyclic transform hierarchy',
+  )
+  expect(() =>
+    createMotion({ base, world: { nodes: nodes.slice(0, 3), links }, tracks: [] }),
+  ).toThrow('Missing world constraint endpoint')
+})
+
+it('inverts shear for positions and diagnoses only the indeterminate scales or singular channels', () => {
+  const { base, nodes } = hierarchy()
+  const graph = nodes.map((n) => (n.id === 'anchor' ? { ...n, parent: 'result' } : n))
+  base.set('result/scale', [2, 1, 1])
+  base.set('anchor/rot', [0, 0, Math.sin(Math.PI / 8), Math.cos(Math.PI / 8)])
+  const links: WorldLink[] = [
+    { ...link('sender', 'receiver'), rotationOffset: [0, 0, 0, 1], scaleOffset: [1, 1, 1] },
+  ]
+  const run = () =>
+    createMotion({ base, world: { nodes: graph, links }, tracks: [] }).sample(
+      createPlayback().current,
+    )
+  const skewed = run()
+  close(skewed.value('receiver/pos'), [3 * Math.SQRT1_2, -2 * Math.SQRT1_2, -1])
+  expect(skewed.issues).toEqual([
+    { id: 'sender->receiver', target: 'receiver/scale', reason: 'ambiguous-scale' },
+  ])
+  base.set('anchor/rot', quarter)
+  base.set('anchor/scale', [0, 1, 1])
+  const singular = run()
+  expect(singular.issues.map((i) => i.reason)).toEqual(['singular-parent', 'singular-parent'])
+  expect(singular.writer('receiver/pos')).toBeUndefined()
+  close(singular.value('receiver/rot'), [0, 0, 0, 1])
+})
+
+it('uses native load IDs and animated flags with random access, mute and malformed neighbors', () => {
+  const data = readTimeline(
+    new TextEncoder().encode(
+      '<root>' +
+        '<interpolable owner="NodesConstraints" id="constraintEnabled" parameter="45">' +
+        '<keyframe time="0" value="false"/><keyframe time="1" value="true"/></interpolable></root>',
+    ),
+  )
+  const constraint = {
+    uniqueLoadId: '45',
+    enabled: 'false',
+    parentObjectIndex: '1',
+    childObjectIndex: '0',
+    parentPath: '',
+    childPath: '',
+    position: 'true',
+    positionOffsetX: '1',
+    positionOffsetY: '2',
+    positionOffsetZ: '-1',
+    rotation: 'true',
+    rotationOffsetX: '0',
+    rotationOffsetY: '0',
+    rotationOffsetZ: '1',
+    rotationOffsetW: '0',
+    scale: 'true',
+    scaleOffsetX: '0.5',
+    scaleOffsetY: '2',
+    scaleOffsetZ: '1',
+  }
+  const input = {
+    sceneId: 'stage',
+    objects: [
+      { key: 25, kind: 1 },
+      { key: 10, kind: 1 },
+    ],
+    constraints: [
+      { ...constraint, uniqueLoadId: '123', positionOffsetX: 'broken' },
+      constraint,
+      { ...constraint, uniqueLoadId: '8' },
+      { ...constraint, uniqueLoadId: '8' },
+      { ...constraint, uniqueLoadId: '9', parentObjectIndex: '3' },
+    ],
+  }
+  const bound = studioMotion(data.tracks, input)
+  const mapped = studioConstraints(bound, (t) => (t.objectKey === 25 ? 'sender' : 'receiver'))
+  expect(mapped.issues.map((i) => i.index)).toEqual([0, 2, 3, 4])
+  expect(mapped.links).toHaveLength(1)
+  const { base, nodes } = hierarchy()
+  const program = { tracks: bound.tracks, base, world: { nodes, links: mapped.links } }
+  const motion = createMotion(program)
+  const player = createPlayback()
+  for (const n of [10n, 0n, 1n, 0n]) {
+    const sample = motion.sample(player.seek(rational(n)))
+    expect(sample.issues).toEqual([])
+    close(sample.value('receiver/pos'), n ? [2, -3, -2] : [0, 0, 0])
+    expect(sample.writer('receiver/pos')?.id).toBe(n ? 'nodesConstraints/45' : undefined)
+  }
+  const off = createMotion(program, { muted: ['track/0'] }).sample(player.seek(rational(1n)))
+  expect(off.writer('receiver/rot')).toBeUndefined()
+})

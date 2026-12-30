@@ -9,7 +9,7 @@ export interface PropertyKey extends TimedRecord {
   readonly curve?: readonly CurvePoint[]
 }
 
-function unit(x: number, y: number, z: number, w: number): Quaternion {
+export function unit(x: number, y: number, z: number, w: number): Quaternion {
   const size = Math.hypot(x, y, z, w)
   if (!Number.isFinite(size) || !size) throw new RangeError('Invalid rotation quaternion')
   return [x / size, y / size, z / size, w / size]
