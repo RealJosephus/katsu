@@ -1,10 +1,101 @@
 import { test, expect } from '@playwright/test'
 import { encode } from '@msgpack/msgpack'
+import { writeStudio } from '../src/formats/studio/extension'
+import { snapshot } from '../src/io/patch'
 import { sampleTimeline } from '../tests/fixtures/timeline'
 import { sampleControls } from '../tests/fixtures/controls'
 import { sampleStudioWithFolders } from '../tests/fixtures/studio'
 import { routeScene } from '../tests/fixtures/route'
 import { openRuntime } from './browser'
+
+test('cold starts route motion before the native constraints and clock restore', async ({
+  page,
+}) => {
+  const file = await routeScene('1.0.4.2')
+  const constraints =
+    '<constraints version="1.2.1.5"><constraint enabled="true" uniqueLoadId="0" ' +
+    'parentObjectIndex="1" parentPath="" childObjectIndex="2" childPath="" position="true" ' +
+    'positionOffsetX="0" positionOffsetY="0" positionOffsetZ="0" rotation="false" scale="false"/></constraints>'
+  const sceneInfo =
+    '<root duration="2" timeScale="0.5"><interpolable owner="Timeline" id="timeScale">' +
+    '<keyframe time="0" value="0.25"/></interpolable>' +
+    '<interpolable owner="NodesConstraints" id="constraintEnabled" parameter="0">' +
+    '<keyframe time="0" value="true"/><keyframe time="0.75" value="false"/>' +
+    '<keyframe time="1.25" value="true"/></interpolable></root>'
+  const linked = await writeStudio(snapshot(new Blob([Uint8Array.from(file)])), {
+    folders: [{ key: 903, name: 'Follow' }],
+    plugin: { name: 'nodesConstraints', value: encode([0, { constraints }]) },
+  })
+  const data = await writeStudio(snapshot(linked), {
+    plugin: { name: 'timeline', value: encode([0, { sceneInfo }]) },
+  })
+  await openRuntime(page)
+  const result = await page.evaluate(
+    async (bytes) => {
+      const { snapshot, run } = window.runtime
+      const source = snapshot(new File([Uint8Array.from(bytes)], 'Loaded.png'))
+      const signal = new AbortController().signal
+      const { asset } = await run({ kind: 'open', source, name: 'Loaded.png' }, signal)
+      const input = { source, inspection: asset.inspection }
+      const { animation } = await run({ kind: 'sceneAnimation', ...input }, signal)
+      const index = animation.routeIndex.get(10)!
+      const { controls } = await run({ kind: 'routeControls', ...input, index }, signal)
+      const rig = '/timeline/studioRig.js',
+        route = '/timeline/studioRouteMotion.js',
+        studio = '/timeline/studio.js',
+        playback = '/timeline/studioScenePlayback.js'
+      const { studioHierarchy, mountStudioMotion }: typeof import('../src/timeline/studioRig') =
+        await import(rig)
+      const { studioRouteMotion }: typeof import('../src/timeline/studioRouteMotion') =
+        await import(route)
+      const { studioMotion }: typeof import('../src/timeline/studio') = await import(studio)
+      const { studioScenePlayback }: typeof import('../src/timeline/studioScenePlayback') =
+        await import(playback)
+      const ticks: import('../src/timeline/studioScenePlayback').StudioSceneTick[] = Array.from(
+        { length: 26 },
+        (_, j) => ({
+          time: { numerator: BigInt(j), denominator: 1n },
+          unscaledSeconds: 1,
+        }),
+      )
+      ticks[21] = { ...ticks[21]!, timeline: 'play' }
+      ticks[23] = { ...ticks[23]!, timeline: { seek: 0.875 } }
+      ticks[24] = { ...ticks[24]!, timeline: { seek: 1.25 } }
+      const sequence = studioScenePlayback(animation, ticks)
+      const tree = studioHierarchy(
+        animation.objects,
+        () => ['position', 'rotation'],
+        undefined,
+        (m, o) => (o.kind === 4 ? studioRouteMotion(m, controls, sequence.steps) : undefined),
+      )
+      const motion = studioMotion(animation.tracks, { ...animation, sceneId: 'loaded' })
+      const program = mountStudioMotion(motion, 'loaded', tree.mounts)
+      const target = program.channels.get('object/903')!.position
+      const path = program.channels.get('object/10/route/children')!.position
+      return Array.from(sequence.replay(program), (s) => ({
+        writer: s.frame.writer(target)?.id ?? null,
+        held: s.frame.value(target),
+        path: s.frame.value(path),
+        seconds: s.step.seconds,
+        registered: !!s.constraints,
+        issues: [...s.update.issues, ...s.frame.issues],
+      }))
+    },
+    Array.from(new Uint8Array(await data.arrayBuffer())),
+  )
+  expect(result.flatMap((r) => r.issues)).toEqual([])
+  expect(result.findIndex((r) => r.registered)).toBe(8)
+  expect(result.findIndex((r) => r.writer)).toBe(9)
+  expect(result[9]!.held).toEqual(result[8]!.path)
+  expect(result[9]!.held).not.toEqual(result[9]!.path)
+  expect(result.slice(20).map((r) => r.seconds)).toEqual([1, 0.5, 0.5, 0.25, 0.25, 0.25])
+  expect(result.slice(22).map((r) => r.writer)).toEqual([
+    'nodesConstraints/0',
+    null,
+    null,
+    'nodesConstraints/0',
+  ])
+})
 
 test('plays a worker-loaded route and rejects indices from a previous snapshot', async ({
   page,
