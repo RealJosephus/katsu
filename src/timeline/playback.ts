@@ -43,6 +43,8 @@ export interface ClockSource {
 
 export interface PlaybackFrame {
   readonly time: Rational
+  /** Omitted for project sampling. Null until the first native interpolation. */
+  readonly timelineTime?: Rational | null
   readonly revision: number
   readonly scale: number
   readonly writer: string | null

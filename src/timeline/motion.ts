@@ -32,6 +32,8 @@ export interface MotionTrack {
   readonly stage: 'motion' | 'target' | 'override'
   readonly priority: number
   readonly sample: (time: Rational) => Property | undefined
+  /** Native Timeline records use the plugin cursor and binary32 key instants. */
+  readonly timelineSample?: (time: Rational) => Property | undefined
   /** Absolute integral of a speed track. The last active replacement supplies elapsed time. */
   readonly integral?: (time: Rational) => Rational
   readonly clock?: { readonly target: string | null; readonly fallback: Rational }
@@ -192,14 +194,16 @@ export function createMotion(input: Motion, mix: Mix = {}) {
     function sample(stage: MotionTrack['stage']) {
       for (const { track, clip, status } of tracks) {
         if (track.stage !== stage || status !== 'active') continue
-        const time = track.clock ? localTime(track.clock) : frame.time
+        const native = frame.timelineTime === undefined ? undefined : track.timelineSample
+        const time = native ? frame.timelineTime : track.clock ? localTime(track.clock) : frame.time
+        if (time == null) continue
         const local = clip ? clip(time) : { time, weight: 1 }
         if (!local) continue
         // A switch changes on the cut, independently of fades on continuous channels.
         const weight =
           track.mode === 'step' && track.weight !== 0 ? 1 : (track.weight ?? 1) * local.weight
         if (!weight) continue
-        const value = track.sample(local.time)
+        const value = (native ?? track.sample)(local.time)
         if (value === undefined) {
           issues.push({ id: track.id, target: track.target, reason: 'missing-motion' })
           continue
