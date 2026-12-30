@@ -23,6 +23,8 @@ import { cachedUnityFile, unityFile, type UnityDirectory } from '../assets/unity
 import { readSerializedFile } from '../assets/serialized'
 import { createRigReader } from '../assets/rig'
 import { readObjectLinks } from '../assets/objectLinks'
+import { readAnimatorState } from '../assets/animator'
+import { readTransformClip } from '../assets/animationClip'
 import { decodeUnityBlock } from '../assets/decoder'
 import { readRiggedScene } from '../scene/unity'
 import { readVrmScene } from '../scene/vrm'
@@ -42,6 +44,7 @@ export type Request =
   | { kind: 'open'; source: Snapshot; name: string }
   | ({ kind: 'objects' } & BundleInput)
   | ({ kind: 'hierarchy' } & BundleInput)
+  | ({ kind: 'transformAnimation'; gameObjectId: bigint } & BundleInput)
   | ({ kind: 'studioSkeleton' } & BundleInput)
   | ({ kind: 'studioTable'; name: string } & BundleInput)
   | ({ kind: 'studioItemLists' } & BundleInput)
@@ -111,6 +114,7 @@ export async function execute(request: Request) {
     case 'links':
     case 'objects':
     case 'hierarchy':
+    case 'transformAnimation':
     case 'studioSkeleton':
     case 'studioTable':
     case 'studioItemLists':
@@ -122,6 +126,11 @@ export async function execute(request: Request) {
         const file = cachedUnityFile(input, request.directory, request.ordinal, decodeUnityBlock)
         try {
           const data = await readSerializedFile(file)
+          if (request.kind === 'transformAnimation') {
+            const state = await readAnimatorState(file, data, request.gameObjectId)
+            const clip = await readTransformClip(file, data, state)
+            return { kind: request.kind, state, clip }
+          }
           if (request.kind === 'studioItemBones') {
             return { kind: request.kind, bones: await readStudioItemBones(file, data) }
           }

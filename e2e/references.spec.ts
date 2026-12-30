@@ -4,6 +4,44 @@ import { child, parent, rigFixture } from '../tests/assets/rigFixture'
 import { studioTables, tableId } from '../tests/fixtures/studioTable'
 import { openRuntime } from './browser'
 import { archive } from '../tests/assets/archive'
+import { animationId, animatorFile } from '../tests/fixtures/animator'
+
+test('transfers the selected Animator state and runtime curves through the worker', async ({
+  page,
+}) => {
+  await openRuntime(page)
+  const result = await page.evaluate(
+    async (data) => {
+      const { run, snapshot } = window.runtime
+      const signal = new AbortController().signal
+      const file = new File([Uint8Array.from(data)], 'moving.unity3d')
+      const { asset } = await run({ kind: 'open', source: snapshot(file), name: file.name }, signal)
+      const { state, clip } = await run(
+        {
+          kind: 'transformAnimation',
+          source: asset.source,
+          inspection: asset.inspection,
+          directory: asset.bundle!,
+          ordinal: 0,
+          gameObjectId: 10n,
+        },
+        signal,
+      )
+      return [
+        String(state.clipId),
+        state.paths.get(456),
+        state.speed,
+        clip.name,
+        clip.bindings.length,
+        clip.dense.values[5],
+        clip.constant[1],
+        clip.stream[2]?.[0]?.d,
+      ]
+    },
+    [...serializedBundle(animatorFile())],
+  )
+  expect(result).toEqual([String(animationId), 'Arm/Tip', 0.5, 'Lift', 3, 1, 2, 4])
+})
 
 test('opens the exact Studio package member and its prefab in workers', async ({ page }) => {
   await openRuntime(page)
