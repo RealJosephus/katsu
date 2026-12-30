@@ -10,6 +10,8 @@ interface KeyPair {
 export interface StudioRouteSession {
   readonly reserved: readonly number[]
   readonly starts: ReadonlyMap<number, KeyPair>
+  /** Opaque plugins survived byte-for-byte, but may have private point references. */
+  readonly unverifiedPlugins: readonly string[]
 }
 
 export class RouteKeys {
@@ -85,7 +87,7 @@ export class RouteKeys {
     if (aidKey !== null) this.reserved.add(aidKey)
   }
 
-  session(): StudioRouteSession {
-    return { reserved: [...this.reserved], starts: this.starts }
+  session(unverifiedPlugins: readonly string[]): StudioRouteSession {
+    return { reserved: [...this.reserved], starts: this.starts, unverifiedPlugins }
   }
 }

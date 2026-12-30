@@ -42,10 +42,14 @@ export async function editStudioRoutes(
     throw new Error('Select a committed Studio scene to edit routes.')
   const intent = workspace.capture()
   const { source, name } = item.asset
-  const result = await run({ kind: 'editRoutes', source, name, routes }, signal)
+  const { routeSession } = item
+  const result = await run(
+    { kind: 'editRoutes', source, name, routes, ...(routeSession && { routeSession }) },
+    signal,
+  )
   signal.throwIfAborted()
   if (!workspace.accepts(intent)) throw new Error('Document changed. Retry the route edit.')
-  if (result.changed) workspace.commitStudioRoutes(result.asset, intent)
+  if (result.changed) workspace.commitStudioRoutes(result.asset, intent, result.session)
   return result.changed
 }
 

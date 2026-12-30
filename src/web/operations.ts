@@ -13,7 +13,11 @@ import { readStudioItemLists } from '../formats/studio/items'
 import { readStudioItemPackage } from '../formats/studio/itemPackages'
 import { readStudioItemBones } from '../formats/studio/itemBones'
 import { readRouteControls, type StudioRouteIndex } from '../formats/studio/routes'
-import { writeStudio, type StudioRouteEdit } from '../formats/studio/extension'
+import {
+  stageStudio,
+  type StudioRouteEdit,
+  type StudioRouteSession,
+} from '../formats/studio/extension'
 import type { Asset, Edit } from '../document/workspace'
 import { inspectionReader } from '../document/inspection'
 import { sha256 } from '../io/digest'
@@ -59,7 +63,13 @@ export type Request =
   | ({ kind: 'actorControls'; index: ControlIndex } & FileInput)
   | ({ kind: 'itemControls'; index: ItemControlIndex } & FileInput)
   | ({ kind: 'routeControls'; index: StudioRouteIndex } & FileInput)
-  | { kind: 'editRoutes'; source: Snapshot; name: string; routes: readonly StudioRouteEdit[] }
+  | {
+      kind: 'editRoutes'
+      source: Snapshot
+      name: string
+      routes: readonly StudioRouteEdit[]
+      routeSession?: StudioRouteSession
+    }
   | ({ kind: 'actorRigControls'; index: ControlIndex } & FileInput)
   | ({ kind: 'links'; pathId: bigint; offset: number; length: number } & BundleInput)
   | ({ kind: 'logical'; range: Span } & BundleInput)
@@ -84,13 +94,27 @@ export async function execute(request: Request) {
   const { source } = request
   switch (request.kind) {
     case 'editRoutes': {
-      const copy = await writeStudio(source, { routes: request.routes })
+      const { routes, routeSession } = request
+      const { copy, session } = await stageStudio(source, {
+        routes,
+        ...(routeSession && { routeSession }),
+      })
       if (copy === source.blob) return { kind: request.kind, changed: false as const }
       const next = { ...snapshot(copy), token: source.token }
+      const asset = await inspectFile(next, request.name, undefined, true)
       return {
         kind: request.kind,
         changed: true as const,
-        asset: await inspectFile(next, request.name, undefined, true),
+        session,
+        asset: session?.unverifiedPlugins.length
+          ? {
+              ...asset,
+              sections: [
+                ...asset.sections,
+                ...session.unverifiedPlugins.map((id) => 'Route references unverified · ' + id),
+              ],
+            }
+          : asset,
       }
     }
     case 'routeControls': {

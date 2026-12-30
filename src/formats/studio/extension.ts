@@ -124,7 +124,18 @@ async function plan(source: Snapshot, edit: StudioEdit, signal?: AbortSignal) {
     keys.add(folder.key)
     return rootFolder(folder)
   })
-  const index = await pluginIndex(original, scene, plugin?.name ?? null, signal)
+  const unverifiedPlugins: string[] = []
+  const index = await pluginIndex(
+    original,
+    scene,
+    plugin?.name ?? null,
+    signal,
+    controls &&
+      ((id) => {
+        if (id !== plugin?.name || plugin.value !== null) unverifiedPlugins.push(id)
+      }),
+  )
+  if (controls && plugin?.value && !index.match) unverifiedPlugins.push(plugin.name)
   if (plugin) {
     if (!index.match) {
       if (plugin.previous || !plugin.value) throw new Error('Missing KKEx plugin ' + plugin.name)
@@ -144,7 +155,7 @@ async function plan(source: Snapshot, edit: StudioEdit, signal?: AbortSignal) {
     routes,
     changes,
     tables,
-    session: controls?.session() ?? session,
+    session: controls?.session(unverifiedPlugins) ?? session,
   }
 }
 

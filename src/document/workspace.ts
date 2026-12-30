@@ -5,6 +5,7 @@ import type { UnityDirectory } from '../assets/unity'
 import type { ZipManifest } from '../assets/manifest'
 import type { Timeline, TimelineTrack } from '../timeline'
 import type { SceneBindings } from '../formats/studio/bindings'
+import type { StudioRouteSession } from '../formats/studio/extension'
 import { History } from './history'
 import type { Avatar } from '../formats/vrm/avatar'
 import { validName } from '../formats/vrm'
@@ -68,6 +69,7 @@ export interface Instance {
   readonly asset: Asset
   /** Original scene before the first structural route revision. */
   readonly routeBase?: Snapshot
+  readonly routeSession?: StudioRouteSession
   /** Ordered by last write, including explicit writes back to the original value. */
   readonly writes: readonly Edit[]
 }
@@ -227,7 +229,7 @@ export class Workspace {
 
   /** A verified route revision can move field offsets but cannot replace
    * the document, change its field values, or discard pending scalar edits. */
-  commitStudioRoutes(asset: Asset, intent: Intent) {
+  commitStudioRoutes(asset: Asset, intent: Intent, session?: StudioRouteSession) {
     this.assertCurrent(intent)
     const item = this.selected
     const prior = item?.asset
@@ -247,7 +249,12 @@ export class Workspace {
       )
     )
       throw new Error('Invalid Studio route revision')
-    this.update({ ...item, asset, routeBase: item.routeBase ?? prior.source })
+    this.update({
+      ...item,
+      asset,
+      routeBase: item.routeBase ?? prior.source,
+      ...(session && { routeSession: session }),
+    })
   }
 
   begin(id: string) {
