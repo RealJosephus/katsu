@@ -29,7 +29,7 @@ function decode(attributes: Attributes) {
     ...(rotation && {
       rotationOffset: [...vector('rotationOffset'), component('rotationOffsetW')] as const,
     }),
-    ...(scale && { scaleOffset: vector('scaleOffset') }),
+    ...(scale && { scaleOffset: vector('scaleOffset'), scaleMode: 'projected' as const }),
   }
   if (result.rotationOffset && !Math.hypot(...result.rotationOffset))
     throw new Error('Invalid constraint rotation')

@@ -28,6 +28,8 @@ export interface WorldLink {
   readonly positionOffset?: Vector
   readonly rotationOffset?: Quaternion
   readonly scaleOffset?: Vector
+  /** Unity projects the world basis onto its rotation axes even under shear. */
+  readonly scaleMode?: 'aligned' | 'projected'
 }
 
 export interface WorldGraph {
@@ -89,17 +91,27 @@ function localPoint(m: Float64Array, [x, y, z]: Vector): Vector | undefined {
 }
 
 const ones: Vector = [1, 1, 1]
-// A sheared basis has no unique per-axis scale. Position and rotation remain solvable.
-function alignedScale({ matrix, rotation }: World): Vector | undefined {
+// diag(R^T M) keeps the sign of each axis. A generic scale constraint still
+// requires an aligned basis unless its source format specifies a projection.
+function worldScale({ matrix, rotation }: World, mode: WorldLink['scaleMode']): Vector | undefined {
   const basis = transformMatrix({ id: 'axes', position: [0, 0, 0], rotation, scale: ones })
   const scale: number[] = []
   for (const i of [0, 4, 8]) {
     const axis = column(basis, i),
       actual = column(matrix, i)
-    if (Math.hypot(...cross(axis, actual)) > Math.hypot(...actual) * 2 ** -23) return
+    if (
+      mode !== 'projected' &&
+      Math.hypot(...cross(axis, actual)) > Math.hypot(...actual) * 2 ** -23
+    )
+      return
     scale.push(dot(axis, actual))
   }
   return [scale[0]!, scale[1]!, scale[2]!]
+}
+
+// Reflection and rotation can cancel a projection even for an invertible matrix.
+function singularScale(scale: Vector, matrix: Float64Array) {
+  return scale.some((v, i) => Math.abs(v) <= Math.hypot(...column(matrix, i * 4)) * 2 ** -23)
 }
 
 function prepare(link: WorldLink): WorldLink {
@@ -187,10 +199,10 @@ export function worldSolver(graph: WorldGraph) {
           write(link, node.rotation, rotation)
         }
         if (link.scaleOffset) {
-          const a = alignedScale(source)
-          const b = parent ? alignedScale(parent) : ones
+          const a = worldScale(source, link.scaleMode)
+          const b = parent ? worldScale(parent, link.scaleMode) : ones
           if (!a || !b) issues.push({ id: link.id, target: node.scale, reason: 'ambiguous-scale' })
-          else if (b.includes(0))
+          else if (parent && singularScale(b, parent.matrix))
             issues.push({ id: link.id, target: node.scale, reason: 'singular-parent' })
           else {
             const offset = link.scaleOffset

@@ -138,6 +138,35 @@ it('inverts shear for positions and diagnoses only the indeterminate scales or s
   close(singular.value('receiver/rot'), [0, 0, 0, 1])
 })
 
+it('projects both signed bases for native scale links and isolates vanishing divisors', () => {
+  const { base, nodes } = hierarchy()
+  const graph = nodes.map((n) => (n.id === 'anchor' ? { ...n, parent: 'result' } : n))
+  base.set('result/scale', [-5, 1, 3])
+  base.set('anchor/rot', [0, 0, Math.sin(Math.PI / 8), Math.cos(Math.PI / 8)])
+  base.set('receiver/rot', [0, 0, -Math.sin(Math.PI / 8), Math.cos(Math.PI / 8)])
+  const links: WorldLink[] = [
+    { ...link('sender', 'receiver'), scaleOffset: [1, 2, 3], scaleMode: 'projected' },
+  ]
+  const sample = () =>
+    createMotion({ base, world: { nodes: graph, links }, tracks: [] }).sample(
+      createPlayback().current,
+    )
+  // Rotating the reflected basis by 45 degrees gives (-2,-2,3) before anchor scale.
+  const forward = sample()
+  expect(forward.issues).toEqual([])
+  close(forward.value('receiver/scale'), [-0.5, -3, 1])
+  links[0] = { ...link('anchor', 'sender'), scaleOffset: [1, 2, 3], scaleMode: 'projected' }
+  close(sample().value('sender/scale'), [-4, -4, 36])
+  links[0] = { ...link('sender', 'receiver'), scaleOffset: [1, 2, 3], scaleMode: 'projected' }
+  base.set('result/scale', [-1, 1, 1])
+  const failed = sample()
+  expect(failed.issues).toEqual([
+    { id: 'sender->receiver', target: 'receiver/scale', reason: 'singular-parent' },
+  ])
+  expect(failed.writer('receiver/scale')).toBeUndefined()
+  expect(failed.writer('receiver/pos')?.id).toBe('sender->receiver')
+})
+
 it('uses native load IDs and animated flags with random access, mute and malformed neighbors', () => {
   const data = readTimeline(
     new TextEncoder().encode(
@@ -185,6 +214,7 @@ it('uses native load IDs and animated flags with random access, mute and malform
   const mapped = studioConstraints(bound, (t) => (t.objectKey === 25 ? 'sender' : 'receiver'))
   expect(mapped.issues.map((i) => i.index)).toEqual([0, 2, 3, 4])
   expect(mapped.links).toHaveLength(1)
+  expect(mapped.links[0]!.scaleMode).toBe('projected')
   const { base, nodes } = hierarchy()
   const program = { tracks: bound.tracks, base, world: { nodes, links: mapped.links } }
   const motion = createMotion(program)
