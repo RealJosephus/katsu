@@ -12,6 +12,7 @@ export async function matchesMakerAssembly(
   signal?: AbortSignal,
   liveFace = false,
   liveEyes = false,
+  liveForeground = false,
 ) {
   signal?.throwIfAborted()
   if (reference.size !== candidate.size) return false
@@ -28,6 +29,16 @@ export async function matchesMakerAssembly(
     return false
 
   const edits: Replacement[] = []
+  if (liveForeground) {
+    if (!liveFace || !liveEyes || before.foreground.length !== 2 || after.foreground.length !== 2)
+      return false
+    for (const [index, field] of before.foreground.entries()) {
+      const current = after.foreground[index]!
+      if (field.id !== current.id || field.offset !== current.offset) return false
+      if (field.value !== current.value)
+        edits.push(...choicePatches(reference, field, current.value))
+    }
+  }
   if (liveFace) {
     if (before.expressions.length !== 3 || after.expressions.length !== 3) return false
     if (before.patterns.length !== after.patterns.length) return false

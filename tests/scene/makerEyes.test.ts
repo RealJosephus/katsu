@@ -78,3 +78,34 @@ it('rotates about the center, pulses and advances a bottom-up atlas on shader ti
     expect(eyeTransform(special, clock).slice(2)).toEqual([1 / 6, frame / 6])
   expect(() => eyeTransform(spin, NaN)).toThrow(/clock/)
 })
+
+it('requires matching materials for every live foreground renderer and front hair', () => {
+  const full = [...meshes, { name: 'cf_O_mayuge' }, { name: 'fringe' }]
+  const eyes = bindMakerEyes(full, [normal])
+  const layers = [
+    [],
+    [{ layer: 'special' }],
+    [{ layer: 'iris' }],
+    [{ layer: 'eyeline' }],
+    [{ layer: 'sclera' }],
+    [{ layer: 'special' }],
+    [{ layer: 'sclera' }],
+    [{ layer: 'special' }],
+    [{ layer: 'eyeline' }],
+    [{ layer: 'iris' }],
+    [{ layer: 'brow' }],
+    [{ layer: 'frontHair' }],
+  ] as const
+  eyes.checkForeground(layers)
+  expect(() => eyes.checkForeground(layers.slice(0, -1))).toThrow(/Incomplete/)
+  expect(() => eyes.checkForeground(layers.map((x, i) => (i === 11 ? [] : x)))).toThrow(
+    /Incomplete/,
+  )
+  expect(() => eyes.checkForeground(layers.map((x, i) => (i === 1 ? layers[3] : x)))).toThrow(
+    /Unbound/,
+  )
+  expect(() => eyes.checkForeground(layers.map((x, i) => (i === 0 ? layers[2] : x)))).toThrow(
+    /Unexpected/,
+  )
+  expect(() => bindMakerEyes(meshes, [normal]).checkForeground(layers)).toThrow(/renderer/)
+})

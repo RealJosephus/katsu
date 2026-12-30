@@ -1,4 +1,5 @@
 import type { EyePattern } from '../formats/kk/eyePatterns'
+import type { ForegroundLayer } from './makerForeground'
 
 type Special = NonNullable<EyePattern['special']>
 
@@ -62,6 +63,36 @@ export function bindMakerEyes(
   return {
     iris,
     special,
+    /** A live foreground binding requires all layers of this head. Neither a
+     * matching renderer name nor a queue alone identifies the material. */
+    checkForeground(surfaces: readonly (readonly { layer?: ForegroundLayer }[])[]) {
+      const brow = slot('cf_O_mayuge')
+      const expected = new Map<number, ForegroundLayer>([
+        [brow, 'brow'],
+        [base[0]!, 'eyeline'],
+        [base[1]!, 'eyeline'],
+        [base[2]!, 'sclera'],
+        [base[3]!, 'sclera'],
+      ])
+      for (const index of iris) expected.set(index, 'iris')
+      for (const index of special) expected.set(index, 'special')
+      let hair = false
+      for (const [index, list] of surfaces.entries()) {
+        const role = expected.get(index)
+        if (role) {
+          if (list.length !== 1 || list[0]!.layer !== role)
+            throw new Error('Unbound Maker foreground layer: ' + role)
+          expected.delete(index)
+        } else {
+          for (const { layer } of list) {
+            if (layer === 'frontHair') hair = true
+            else if (layer) throw new Error('Unexpected Maker foreground layer: ' + layer)
+          }
+        }
+      }
+      if (expected.size || surfaces.length !== meshes.length || !hair)
+        throw new Error('Incomplete Maker foreground assembly')
+    },
     select(id: number) {
       const choice = choices.get(id)
       if (!choice) throw new RangeError('Missing Maker eye pattern: ' + id)

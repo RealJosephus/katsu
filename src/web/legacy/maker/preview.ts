@@ -1,4 +1,6 @@
 import type { EyeTexture } from '../../../assets/makerEyes'
+import type { ForegroundSettings } from '../../../formats/kk/foreground'
+import { bindForegroundControls } from '../../../document/makerForeground'
 import type { MakerPatternCatalog } from '../../../assets/makerPatterns'
 import { bindMakerEyes, type EyeSelection } from '../../../scene/makerEyes'
 import { mountCameraSlots, type MakerCamOptions } from './slots'
@@ -34,6 +36,8 @@ export type MakerModel = (
   readonly eyes?: {
     readonly catalog: MakerPatternCatalog
     readonly textures: ReadonlyMap<string, EyeTexture>
+    /** Omit for a frozen assembly. Null means the host has no Etc object. */
+    readonly foreground?: ForegroundSettings | null
   }
   readonly highlights?: {
     readonly settings: SliderHighlight
@@ -74,6 +78,13 @@ export async function mountMakerPreview(
   let lastEye: EyeSelection | undefined
   const patterns =
     face && expression && bindMakerPatterns(face, model.meshes.length, expression, eyes)
+  const controls =
+    model.eyes?.foreground !== undefined
+      ? bindForegroundControls(model.asset, model.eyes.foreground)
+      : undefined
+  if (controls) eyes!.checkForeground(model.meshes.map((mesh) => mesh.surfaces))
+  let foreground = controls?.select(workspace, patterns!.eye!.pattern)
+  let lastForeground: typeof foreground
   let blendTime = performance.now()
   const canvas = document.createElement('canvas')
   canvas.width = 1296
@@ -159,6 +170,7 @@ export async function mountMakerPreview(
     if (
       !eye?.animated &&
       eye === lastEye &&
+      foreground === lastForeground &&
       unchanged &&
       lastHover === hover &&
       lastCamera === camera &&
@@ -177,8 +189,10 @@ export async function mountMakerPreview(
       eye && camera
         ? { selection: eye, seconds: blendTime / 1000, position: makerCameraPosition(camera) }
         : undefined,
+      foreground,
     )
     lastEye = eye
+    lastForeground = foreground
     lastFace = deltas
     lastCamera = camera
     lastHover = hover
@@ -200,6 +214,7 @@ export async function mountMakerPreview(
       expression = makerExpressionState(workspace)
       if (!patterns.active) blendTime = performance.now()
       patterns.select(expression)
+      foreground = controls?.select(workspace, patterns.eye!.pattern)
     }
     schedule()
   }
@@ -231,6 +246,7 @@ export async function mountMakerPreview(
     void device.lost.then((info) => fail(new Error('Maker device lost: ' + info.message)))
     return {
       eyeMenu: model.eyes?.catalog.eyes,
+      foreground: controls?.fields,
       canvas,
       destroy,
       setCameraPanel(enabled: boolean) {

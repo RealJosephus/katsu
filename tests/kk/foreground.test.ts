@@ -2,6 +2,7 @@ import { encode } from '@msgpack/msgpack'
 import { expect, it } from 'vitest'
 import { inspectFile, prepareCopy, verifyCopy } from '../../src/document/files'
 import { makerFields, replaceMakerCard } from '../../src/document/maker'
+import { bindForegroundControls } from '../../src/document/makerForeground'
 import { matchesMakerAssembly } from '../../src/document/makerAssembly'
 import { Workspace, changes } from '../../src/document/workspace'
 import { snapshot } from '../../src/io/patch'
@@ -53,6 +54,9 @@ for (const edition of ['KK', 'KK SP'] as const) {
           await verifyCopy(asset, copy, edits)
           expect(await matchesMakerAssembly(source, expected, undefined, true, true)).toBe(
             e === 0 && b === 2,
+          )
+          expect(await matchesMakerAssembly(source, expected, undefined, true, true, true)).toBe(
+            true,
           )
         }
       for (const value of [-1, 0.5, 3, 128, NaN]) {
@@ -114,4 +118,69 @@ it('keeps foreground settings on their own card through replacement, undo and re
   expect(changes(w.selected!)).toEqual([])
   w.redo()
   expect(changes(w.selected!)).toEqual(edits)
+})
+
+it('restores material switches with the edit history of each instance', async () => {
+  const w = new Workspace()
+  const asset = await inspectFile(
+    card('KK', { foregroundEyes: 2, foregroundEyebrow: 0 }),
+    'head.png',
+  )
+  const binding = bindForegroundControls(asset, { eyes: false, brows: false })
+  const pattern = (id: number) => ({
+    id,
+    morph: 0,
+    showBase: false,
+    showIris: false,
+    special: {
+      slot: 2,
+      texture: { name: 'mark' + id, archive: 'eyes' },
+      tiles: [1, 1, 1],
+      sizeWidth: 0,
+      sizeSpeed: 0,
+      angleSpeed: 0,
+      sway: 0,
+    },
+  })
+  w.add([asset])
+  const first = w.selected!.id
+  const on = binding.select(w, pattern(27))
+  expect(on).toMatchObject({ eyes: true, brows: false, special: true })
+  w.commitFields([{ field: 'status.eyesPtn', value: 28 }])
+  const swapped = binding.select(w, pattern(28))
+  expect(swapped.special).toBe(false)
+  w.undo()
+  expect(binding.select(w, pattern(27))).toBe(on)
+  w.redo()
+  expect(binding.select(w, pattern(28))).toBe(swapped)
+  w.duplicate()
+  expect(binding.select(w, pattern(28))).toBe(swapped)
+  w.begin(eyes)
+  w.move(1)
+  expect(binding.select(w, pattern(28)).eyes).toBe(false)
+  w.cancel()
+  expect(binding.select(w, pattern(28))).toBe(swapped)
+  for (const value of [1, 2]) {
+    w.commitFields([{ field: eyes, value }])
+    expect(binding.select(w, pattern(28)).special).toBe(value === 2)
+  }
+  w.select(first)
+  expect(binding.select(w, pattern(28))).toBe(swapped)
+  w.clear()
+  expect(() => binding.select(w, pattern(28))).toThrow('Unbound')
+})
+
+it('only reuses complete live assemblies with proven edits', async () => {
+  const source = card('KK', { foregroundEyes: 0, foregroundEyebrow: 2 })
+  const other = card('KK', { foregroundEyes: 1, foregroundEyebrow: 0 })
+  const bytes = new Uint8Array(await other.blob.arrayBuffer())
+  bytes[bytes.length - 1] = 0
+  expect(
+    await matchesMakerAssembly(source, snapshot(new Blob([bytes])), undefined, true, true, true),
+  ).toBe(false)
+  expect(await matchesMakerAssembly(source, other, undefined, true, false, true)).toBe(false)
+  const missing = card('KK', { foregroundEyes: 1 })
+  expect(await matchesMakerAssembly(missing, missing, undefined, true, true, true)).toBe(false)
+  const asset = await inspectFile(missing, 'partial.png')
+  expect(() => bindForegroundControls(asset, null)).toThrow('Missing')
 })

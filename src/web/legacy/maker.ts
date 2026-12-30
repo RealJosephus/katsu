@@ -103,6 +103,7 @@ export async function sharesMakerAssembly(
   signal: AbortSignal,
   liveFace = false,
   liveEyes = false,
+  liveForeground = false,
 ) {
   signal.throwIfAborted()
   if (
@@ -121,6 +122,7 @@ export async function sharesMakerAssembly(
       candidate: reopened.source,
       liveFace,
       liveEyes,
+      liveForeground,
     },
     signal,
   )

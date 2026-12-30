@@ -64,6 +64,7 @@ export type Request =
       candidate: Snapshot
       liveFace?: boolean
       liveEyes?: boolean
+      liveForeground?: boolean
     }
   | { kind: 'makerCurves'; source: Snapshot; base: Snapshot; head: Snapshot }
   | { kind: 'makerEyes'; source: Snapshot; eyes: readonly EyePattern[]; compressed: boolean }
@@ -135,6 +136,7 @@ export async function execute(request: Request) {
           undefined,
           request.liveFace,
           request.liveEyes,
+          request.liveForeground,
         ),
       }
     case 'makerPatterns': {
