@@ -7,7 +7,9 @@ import { studioMotion } from '../../src/timeline/studio'
 import {
   beginStudioConstraints,
   editStudioConstraint,
+  updateStudioExpressions,
 } from '../../src/timeline/studioConstraintEdits'
+import { studioConstraintPass } from '../../src/timeline/studioConstraints'
 import { mountStudioMotion, studioRoot } from '../../src/timeline/studioRig'
 
 const link = {
@@ -205,4 +207,52 @@ it('does not capture the competing scale writer when disabling a lower priority 
   const off = editStudioConstraint(start, id, 'disable', first)
   expect(off.base.get(target.scale)).toEqual([3, 5, 7])
   expect(sample(off).value(target.scale)).toEqual([2, 2, 2])
+})
+
+const active = { enabled: true, activeInHierarchy: true }
+
+it('counts active registrations at Update and all callbacks at LateUpdate', () => {
+  const registered = [
+    active,
+    { ...active, enabled: false },
+    { ...active, activeInHierarchy: false },
+    active,
+  ]
+  expect(studioConstraintPass({ registered: [], completed: 1 })).toBe('guides')
+  expect(studioConstraintPass({ registered, completed: 0 })).toBe('guides')
+  expect(studioConstraintPass({ registered, completed: 1 })).toBe('guides')
+  expect(studioConstraintPass({ registered, completed: 2 })).toBe('expressions')
+  expect(studioConstraintPass({ registered, completed: 3 })).toBe('expressions')
+  for (const completed of [-1, 0.5, Infinity, NaN]) {
+    expect(() => studioConstraintPass({ registered, completed })).toThrow('callback count')
+  }
+})
+
+it('retains the last detached guide write across expression changes without resetting edit history', () => {
+  const start = scene({ fixed: true, nested: true })
+  const target = start.channels.get('object/2')!
+  const full = { registered: [active], completed: 2 }
+  const partial = { registered: [active, active], completed: 1 }
+  const late = updateStudioExpressions(start, full, sample(start))
+  const frame = sample(late)
+  expect(late.suppressed).toEqual([])
+  expect(late.originals).toBe(start.originals)
+  expect(frame.writer(target.scale)?.id).toBe(id)
+  expect(updateStudioExpressions(late, full, frame)).toBe(late)
+  const early = updateStudioExpressions(late, partial, frame)
+  expect(early.suppressed).toEqual([{ id, axis: 'scale', reason: 'disabled-axis' }])
+  expect(early.constraintTargets.get(target.id)?.guideOnly?.scale).toEqual([3, 4, 1])
+  expect(start.constraintTargets.get(target.id)?.guideOnly?.scale).toEqual([3, 5, 7])
+  expect(sample(early).value(target.scale)).toEqual([0.5, 0.5, 0.5])
+  expect(sample(early).writer(target.position)?.id).toBe(id)
+  expect(() => updateStudioExpressions(early, full, frame)).toThrow('Stale')
+  const paused = editStudioConstraint(early, id, 'disable', sample(early))
+  const resumed = updateStudioExpressions(paused, full, sample(paused))
+  expect(resumed.world.links[0]?.enabled).toBe(false)
+  expect(sample(resumed).writer(target.scale)?.owner).toBe('GuideObject')
+  const removed = editStudioConstraint(resumed, id, 'remove', sample(resumed))
+  expect(removed.restored?.local.scale).toEqual([0.5, 0.5, 0.5])
+  const without = updateStudioExpressions(removed, partial, sample(removed))
+  expect(without.world.links).toHaveLength(0)
+  expect(without.suppressed).toHaveLength(0)
 })

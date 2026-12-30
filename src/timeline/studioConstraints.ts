@@ -96,6 +96,26 @@ export function studioConstraints(
 
 type Channel = 'position' | 'rotation' | 'scale'
 
+export interface StudioExpressions {
+  /** Registry snapshot when Update counted active expression components. */
+  readonly registered: Iterable<{ readonly enabled: boolean; readonly activeInHierarchy: boolean }>
+  /** All completed LateUpdate callbacks, including unregistered components. */
+  readonly completed: number
+}
+
+/** The native postfix increments before comparing. Once the count is reached,
+ * further callbacks do not undo or repeat the expression pass. */
+export function studioConstraintPass({
+  registered,
+  completed,
+}: StudioExpressions): 'expressions' | 'guides' {
+  if (!Number.isSafeInteger(completed) || completed < 0)
+    throw new RangeError('Invalid expression callback count')
+  let count = 0
+  for (const component of registered) if (component.enabled && component.activeInHierarchy) count++
+  return count > 0 && completed >= count ? 'expressions' : 'guides'
+}
+
 /** Before expressions, a link needs at least one registered guide. Transform-only
  * targets accept all channels, while a target guide filters its disabled axes. */
 export function studioGuideLinks(

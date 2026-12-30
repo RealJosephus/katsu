@@ -1,5 +1,6 @@
 import { createMotion, type MotionFrame } from './motion'
 import type { Mix, PlaybackFrame } from './playback'
+import { studioConstraintPass, studioGuideLinks, type StudioExpressions } from './studioConstraints'
 import type { mountStudioMotion, StudioMount } from './studioRig'
 import type { TransformBinding, WorldLink } from './world'
 
@@ -37,6 +38,35 @@ function heldScale(node: TransformBinding, frame: MotionFrame, id: string) {
   return value
 }
 
+// Keep inactive guide fields separate from the effective Transform. A fixed
+// root, for example, requests unit world scale regardless of its saved scale.
+function writePose(
+  state: StudioConstraintState,
+  base: Mounted['base'],
+  targets: Mounted['constraintTargets'],
+  target: string,
+  { position, rotation, scale }: Partial<Pose>,
+) {
+  const node = state.channels.get(target)!
+  const mount = targets.get(target)!
+  if (position) base.set(node.position, position)
+  if (rotation) base.set(node.rotation, rotation)
+  if (scale && (mount.address?.kind !== 'root' || !mount.guideOnly?.scale))
+    base.set(node.scaleGuide?.source ?? node.scale, scale)
+  const saved = mount.guideOnly
+  if (!saved) return
+  const changes = {
+    ...(saved.position && position && { position }),
+    ...(saved.rotation && rotation && { rotation }),
+    ...(saved.scale && scale && { scale }),
+  }
+  targets.set(target, { ...mount, guideOnly: { ...saved, ...changes } })
+  for (const control of state.guideOnly) {
+    const value = changes[control.axis]
+    if (control.mount === target && value) base.set(control.target, value)
+  }
+}
+
 /** Capture the target locals at creation, before the first constraint pass. */
 export function beginStudioConstraints(
   program: Mounted,
@@ -72,11 +102,10 @@ export function editStudioConstraint(
 
   const target = link.target
   const node = state.channels.get(target)!
-  const mount = state.constraintTargets.get(target)!
   const originals = new Map(state.originals)
   const base = enabled ? state.base : new Map(state.base)
   let restored: StudioConstraintState['restored'] = null
-  let constraintTargets = state.constraintTargets
+  const constraintTargets = enabled ? state.constraintTargets : new Map(state.constraintTargets)
   if (enabled) {
     const { position, rotation } = localPose(node, before)
     originals.set(id, Object.freeze({ position, rotation, scale: original.scale }))
@@ -88,30 +117,10 @@ export function editStudioConstraint(
       ...(remove && link.scaleOffset && { scale: original.scale }),
     })
     restored = { target, local }
-    if (local.position) base.set(node.position, local.position)
-    if (local.rotation) base.set(node.rotation, local.rotation)
-
     // Disable leaves the last scale in place. Retain the requested guide value
     // when it was written before compensation, never bake another driver's output.
     const scale = local.scale ?? heldScale(node, before, id)
-    if (scale && (mount.address?.kind !== 'root' || !mount.guideOnly?.scale))
-      base.set(node.scaleGuide?.source ?? node.scale, scale)
-
-    // Some saved guide axes are detached from the effective Transform.
-    if (mount.guideOnly) {
-      const saved = mount.guideOnly
-      const changes = {
-        ...(saved.position && local.position && { position: local.position }),
-        ...(saved.rotation && local.rotation && { rotation: local.rotation }),
-        ...(saved.scale && scale && { scale }),
-      }
-      constraintTargets = new Map(state.constraintTargets)
-      constraintTargets.set(target, { ...mount, guideOnly: { ...saved, ...changes } })
-      for (const control of state.guideOnly) {
-        const value = changes[control.axis]
-        if (control.mount === target && value) base.set(control.target, value)
-      }
-    }
+    writePose(state, base, constraintTargets, target, scale ? { ...local, scale } : local)
   }
 
   function update(links: readonly WorldLink[]) {
@@ -135,5 +144,46 @@ export function editStudioConstraint(
       ...state.unbound,
       ...orphaned.map((track) => ({ id: track.id, reason: 'Removed constraint ' + id })),
     ],
+  }
+}
+
+/** Change the active pass without remounting or resetting the creation poses.
+ * The previous frame supplies only the axes that lose their final writer. */
+export function updateStudioExpressions(
+  state: StudioConstraintState,
+  activity: StudioExpressions,
+  before: MotionFrame,
+): StudioConstraintState {
+  if (!before.usesProgram(state)) throw new Error('Stale Studio constraint frame')
+  const pass = studioConstraintPass(activity)
+  if (pass === state.constraintPass) return state
+  const selected =
+    pass === 'guides'
+      ? studioGuideLinks(state.constraintLinks, state.constraintGuides)
+      : { links: state.constraintLinks, suppressed: [] }
+  let base = state.base
+  let constraintTargets = state.constraintTargets
+  if (selected.suppressed.length) {
+    const targets = new Map(state.constraintLinks.map((link) => [link.id, link.target]))
+    for (const { id, axis } of selected.suppressed) {
+      const target = targets.get(id)!
+      const node = state.channels.get(target)!
+      if (before.writer(node[axis])?.id !== id) continue
+      if (base === state.base) {
+        base = new Map(base)
+        constraintTargets = new Map(constraintTargets)
+      }
+      const local = localPose(node, before)
+      writePose(state, base, constraintTargets, target, { [axis]: local[axis] })
+    }
+  }
+  return {
+    ...state,
+    base,
+    constraintTargets,
+    constraintPass: pass,
+    suppressed: selected.suppressed,
+    world: { ...state.world, links: selected.links },
+    restored: null,
   }
 }

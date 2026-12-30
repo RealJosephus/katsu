@@ -304,9 +304,10 @@ export function mountStudioMotion(
   const constraintTargets = new Map<string, StudioMount>()
   if (links.length) {
     const targets = new Set(links.map((link) => link.target))
+    const sources = new Set(links.map((link) => link.source))
     for (const mount of byAddress.values()) {
       if (targets.has(mount.id)) constraintTargets.set(mount.id, mount)
-      if (pass !== 'guides') continue
+      else if (!sources.has(mount.id)) continue
       if (mount.address!.kind === 'root')
         guides.set(
           mount.id,
@@ -323,6 +324,7 @@ export function mountStudioMotion(
     // Commands act on the original records even if this pass suppresses an axis.
     constraintLinks: links,
     constraintTargets,
+    constraintGuides: guides,
     constraintPass: pass,
     suppressed: selected.suppressed,
     channels,
