@@ -19,10 +19,8 @@ import {
 } from '../timeline/plugin'
 import type { Field, Value, TrackLink } from './workspace'
 
-async function links(
+async function loadConstraints(
   source: ByteSource,
-  scene: StudioScene,
-  tracks: readonly TimelineTrack[],
   entry: Span | undefined,
   sections: string[],
   signal?: AbortSignal,
@@ -40,6 +38,42 @@ async function links(
       )
     }
   }
+  return constraints
+}
+
+/** Load native records only on demand. A worker can return this data without the XML editor. */
+export async function readSceneAnimation(source: ByteSource, signal?: AbortSignal) {
+  const scene = await readStudio(source, signal)
+  const plugins = await locatePlugins(source, scene, ['timeline', 'nodesConstraints'], signal)
+  const entry = plugins.get('timeline')
+  if (!entry || entry.length > maxTimelinePluginBytes)
+    throw new Error('Missing or oversized Timeline plugin')
+  const { timeline } = readTimelinePlugin(await source.read(entry.offset, entry.length, signal))
+  const sections: string[] = []
+  const constraints = await loadConstraints(
+    source,
+    plugins.get('nodesConstraints'),
+    sections,
+    signal,
+  )
+  return {
+    objects: scene.objects,
+    constraints,
+    sections,
+    tracks: timeline.tracks,
+    root: timeline.root,
+  }
+}
+
+async function links(
+  source: ByteSource,
+  scene: StudioScene,
+  tracks: readonly TimelineTrack[],
+  entry: Span | undefined,
+  sections: string[],
+  signal?: AbortSignal,
+) {
+  const constraints = await loadConstraints(source, entry, sections, signal)
   const lookup = studioTargets({ sceneId: source.token, objects: scene.objects, constraints })
   return tracks.map((track): TrackLink => {
     const result = lookup.resolve(track)

@@ -1,4 +1,5 @@
 import { inspectFile, inspectMember, prepareCopy } from '../document/files'
+import { readSceneAnimation } from '../document/scene'
 import type { Asset, Edit } from '../document/workspace'
 import { inspectionReader } from '../document/inspection'
 import { sha256 } from '../io/digest'
@@ -14,7 +15,7 @@ import { readRiggedScene } from '../scene/unity'
 import { readVrmScene } from '../scene/vrm'
 import { readPmxScene } from '../scene/pmx'
 
-export type AvatarInput = { source: Snapshot; inspection: Asset['inspection'] }
+export type FileInput = { source: Snapshot; inspection: Asset['inspection'] }
 
 export interface BundleInput {
   source: Snapshot
@@ -28,8 +29,9 @@ export type Request =
   | { kind: 'open'; source: Snapshot; name: string }
   | ({ kind: 'objects' } & BundleInput)
   | ({ kind: 'geometry' } & BundleInput)
-  | ({ kind: 'avatarGeometry' } & AvatarInput)
-  | ({ kind: 'modelGeometry' } & AvatarInput)
+  | ({ kind: 'avatarGeometry' } & FileInput)
+  | ({ kind: 'modelGeometry' } & FileInput)
+  | ({ kind: 'sceneAnimation' } & FileInput)
   | ({ kind: 'links'; pathId: bigint; offset: number; length: number } & BundleInput)
   | ({ kind: 'logical'; range: Span } & BundleInput)
   | {
@@ -51,6 +53,10 @@ export async function execute(request: Request) {
   }
   const { source } = request
   switch (request.kind) {
+    case 'sceneAnimation': {
+      const input = await inspectionReader(source, request.inspection)
+      return { kind: request.kind, animation: await readSceneAnimation(input) }
+    }
     case 'modelGeometry': {
       const input = await inspectionReader(source, request.inspection)
       const scene = readPmxScene(await input.read(0, input.size))

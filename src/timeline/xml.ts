@@ -65,7 +65,7 @@ export function checkedFloat(value: number) {
   return value
 }
 
-function numberText(value: string) {
+export function numberText(value: string) {
   if (value.length > 128 || !/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(value)) return null
   const n = Number(value)
   if (!Number.isFinite(n) || (n === 0 && /[1-9]/.test(value.split(/[eE]/)[0]!))) return null
