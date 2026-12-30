@@ -90,7 +90,7 @@ function euler([a, b, c, d]: Quaternion) {
 
 /** Maker's directional light is attached to the camera. Slider changes
  * affect its local orientation immediately, independently of the card. */
-export function createMakerLight() {
+export function createMakerLight(onChange?: () => void) {
   let x = 0.5,
     y = 0.5
   let local = identity
@@ -114,10 +114,13 @@ export function createMakerLight() {
         y = next
         local = orientation(euler(local).pitch, f(360 * y - 180))
       }
+      onChange?.()
     },
     reset() {
+      if (local === identity) return
       x = y = 0.5
       local = identity
+      onChange?.()
     },
     frame({ pitch, yaw }: Pick<MakerCamera, 'pitch' | 'yaw'>) {
       if (!Number.isFinite(f(pitch)) || !Number.isFinite(f(yaw)))

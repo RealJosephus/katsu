@@ -9,6 +9,27 @@ import { createMakerLight } from '../../src/scene/makerLight'
 
 const front = { pitch: 0, yaw: 0 }
 
+it('invalidates the preview only after a new local orientation is available', () => {
+  const updates: number[][] = []
+  const light = createMakerLight(() => {
+    updates.push([light.x, light.y, ...light.frame(front).toLight])
+  })
+  light.reset()
+  light.set('x', 0.5)
+  light.set('y', 0.75)
+  light.set('y', 0.75 + Number.EPSILON)
+  expect(() => light.set('x', -1)).toThrow()
+  light.frame({ pitch: 36, yaw: 12 })
+  expect(updates).toHaveLength(1)
+  expect(updates[0]).toEqual([0.5, 0.75, ...light.frame(front).toLight])
+  light.set('x', 0.25)
+  light.reset()
+  light.reset()
+  expect(updates).toHaveLength(3)
+  expect(updates[1]!.slice(0, 2)).toEqual([0.25, 0.75])
+  expect(updates[2]).toEqual([0.5, 0.5, ...createMakerLight().frame(front).toLight])
+})
+
 it('points toward the camera after reset even beyond the pitch poles', () => {
   const light = createMakerLight()
   light.set('x', 0.125)

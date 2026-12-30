@@ -5,6 +5,8 @@ import { bindPupilControls } from '../../../document/makerPupils'
 import type { PupilTransforms } from '../../../scene/makerPupils'
 import type { MakerPatternCatalog } from '../../../assets/makerPatterns'
 import { bindMakerEyes, type EyeSelection } from '../../../scene/makerEyes'
+import { createMakerLight } from '../../../scene/makerLight'
+import type { MakerEyeEnvironment, MakerDirectLight } from '../../../scene/makerEyeLight'
 import { mountCameraSlots, type MakerCamOptions } from './slots'
 import { makerClip, makerCameraPosition, type MakerCamera } from '../../../scene/makerCamera'
 import { bindMakerCamera } from './camera'
@@ -39,6 +41,7 @@ export type MakerModel = (
   readonly eyes?: {
     readonly catalog: MakerPatternCatalog
     readonly textures: ReadonlyMap<string, EyeTexture>
+    readonly lighting?: MakerEyeEnvironment & { readonly color: MakerDirectLight['color'] }
     /** Omit for a frozen assembly. Null means the host has no Etc object. */
     readonly foreground?: ForegroundSettings | null
     /** Captured alongside the left and vertical rates in the face rig. */
@@ -89,7 +92,8 @@ export async function mountMakerPreview(
     model.eyes?.foreground !== undefined
       ? bindForegroundControls(model.asset, model.eyes.foreground)
       : undefined
-  if (controls) eyes!.checkForeground(model.meshes.map((mesh) => mesh.surfaces))
+  const lighting = model.eyes?.lighting
+  if (controls || lighting) eyes!.checkForeground(model.meshes.map((mesh) => mesh.surfaces))
   let foreground = controls?.select(workspace, patterns!.eye!.pattern)
   let lastForeground: typeof foreground
   const look =
@@ -132,10 +136,18 @@ export async function mountMakerPreview(
     model.meshes,
     signal,
     model.eyes?.textures,
+    lighting,
   )
   const settings = model.highlights?.settings
   let camera = model.camera
   let lastCamera: MakerCamera | undefined
+  let direct: MakerDirectLight | undefined
+  const eyeLight =
+    lighting &&
+    createMakerLight(() => {
+      direct = undefined
+      schedule()
+    })
   let navigation: ReturnType<typeof bindMakerCamera> | undefined
   let slots: ReturnType<typeof mountCameraSlots> | undefined
   let hover: string | undefined
@@ -216,10 +228,14 @@ export async function mountMakerPreview(
       world === lastWorld &&
       lastHover === hover &&
       lastCamera === camera &&
+      (!lighting || direct) &&
       lastFace === deltas
     )
       return
     const targets = hover && model.highlights?.bindings.get(hover)
+    if (eyeLight && lighting && camera && (!direct || lastCamera !== camera)) {
+      direct = { color: lighting.color, toLight: eyeLight.frame(camera).toLight }
+    }
     renderer.draw(
       context!.getCurrentTexture(),
       camera ? makerClip(camera) : model.clip!,
@@ -236,6 +252,7 @@ export async function mountMakerPreview(
           }
         : undefined,
       foreground,
+      direct,
     )
     lastEye = eye
     lastWorld = world
@@ -296,6 +313,7 @@ export async function mountMakerPreview(
     signal.addEventListener('abort', destroy, { once: true })
     void device.lost.then((info) => fail(new Error('Maker device lost: ' + info.message)))
     return {
+      eyeLight,
       eyeMenu: model.eyes?.catalog.eyes,
       foreground: controls?.fields,
       pupils: pupilControls?.fields,
