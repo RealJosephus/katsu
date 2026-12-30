@@ -97,6 +97,16 @@ it('requires matching materials for every live foreground renderer and front hai
     [{ layer: 'frontHair' }],
   ] as const
   eyes.checkForeground(layers)
+  const shadow = { layer: 'eyelineShadow' } as const
+  const paired = [...layers[3], shadow]
+  eyes.checkForeground(layers.map((x, i) => (i === 3 ? paired : x)))
+  for (const index of [0, 4, 8, 10])
+    expect(() =>
+      eyes.checkForeground(layers.map((x, i) => (i === index ? [...x, shadow] : x))),
+    ).toThrow()
+  expect(() =>
+    eyes.checkForeground(layers.map((x, i) => (i === 3 ? paired.toReversed() : x))),
+  ).toThrow(/Unbound/)
   expect(() => eyes.checkForeground(layers.slice(0, -1))).toThrow(/Incomplete/)
   expect(() => eyes.checkForeground(layers.map((x, i) => (i === 11 ? [] : x)))).toThrow(
     /Incomplete/,

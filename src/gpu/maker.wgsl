@@ -1,6 +1,8 @@
 override encodeOutput: bool = true;
+override halfOutput: bool = false;
 override frontHair: bool = false;
 override eyeLayer: bool = false;
+override noseLine: bool = false;
 
 struct Surface {
     tint: vec4f,
@@ -9,6 +11,7 @@ struct Surface {
     scaleOffset: vec4f,
     usePalette: u32,
     specialEye: u32,
+    archiveRows: u32,
 }
 
 @group(0) @binding(0) var<uniform> clip: mat4x4f;
@@ -45,7 +48,11 @@ fn baseColor(input: Vertex) -> @location(0) vec4f {
         return vec4f(sample.rgb, 1.0);
     }
     let source = input.uv * surface.scaleOffset.xy + surface.scaleOffset.zw;
-    let color = textureSample(albedo, filtering, vec2f(source.x, 1.0 - source.y));
+    let mainUV = select(vec2f(source.x, 1.0 - source.y), source, surface.archiveRows != 0u);
+    let color = textureSample(albedo, filtering, mainUV);
+    if noseLine {
+        return vec4f(surface.tint.rgb * (1.0 - color.r) + color.g, surface.tint.a * color.a);
+    }
     let uv = vec2f(input.uv.x, 1.0 - input.uv.y);
     let mask = textureSample(coverage, filtering, uv);
     let weights = textureSample(palette, filtering, uv);
@@ -92,6 +99,12 @@ fn present(@builtin(position) p: vec4f) -> @location(0) vec4f {
     if !encodeOutput { return result; }
     let encoded = select(1.055 * pow(max(result.rgb, vec3f(0.0)), vec3f(1.0/2.4)) - 0.055,
                          12.92 * result.rgb, result.rgb <= vec3f(0.0031308));
+    if halfOutput {
+        // Some render targets truncate on store. Round the display transfer
+        // to the nearest half first, including the fixed subnormal spacing.
+        let exponent = max(frexp(encoded).exp, vec3i(-13)) - vec3i(11);
+        return vec4f(ldexp(round(ldexp(encoded, -exponent)), exponent), result.a);
+    }
     return vec4f(encoded, result.a);
 }
 

@@ -1,15 +1,12 @@
 import { bindIris, createIrisPipeline, type MakerIris } from './makerIris'
 import { createMakerLayers, eyeStencil, makerDepthFormat } from './makerLayers'
-import {
-  foregroundQueue,
-  type ForegroundLayer,
-  type MakerForeground,
-} from '../scene/makerForeground'
+import { foregroundQueue, type MakerLayer, type MakerForeground } from '../scene/makerForeground'
 import type { Point } from '../scene/camera'
 import type { PupilTransforms } from '../scene/makerPupils'
 import type { EyeTexture } from '../assets/makerEyes'
 import { eyeTransform, type EyeSelection } from '../scene/makerEyes'
-import { uploadEyeTexture } from './texture'
+import { uploadEyeTexture, uploadMakerTexture } from './texture'
+import type { MakerTexture } from '../assets/makerTextures'
 import { highlightWeights, type HighlightSelection } from '../scene/sliderHighlight'
 import type { FaceDelta } from '../scene/makerFace'
 import { createSkinPipeline, skinVertexLayout, type SkinSource, type SkinPart } from './skin'
@@ -24,10 +21,11 @@ export interface MakerSurface {
   readonly indices: Uint32Array
   readonly queue: number
   /** Resolved from the material and its renderer, never from queue number alone. */
-  readonly layer?: ForegroundLayer
+  readonly layer?: MakerLayer
   readonly tint: Color
   readonly scaleOffset: Color
-  readonly albedo?: Uint8Array
+  /** PNG in display row order or an archive texture starting at V=0. */
+  readonly albedo?: Uint8Array | MakerTexture
   readonly palette?: { readonly map: Uint8Array; readonly second: Color; readonly third: Color }
   readonly mask?: Uint8Array
 }
@@ -67,7 +65,7 @@ interface Command {
   indices: GPUBuffer
   count: number
   queue: number
-  layer: ForegroundLayer | undefined
+  layer: MakerLayer | undefined
 }
 
 /** A turn can replace the whole world array while moving only the eyes.
@@ -113,14 +111,26 @@ export async function createMakerRenderer(
   signal?.throwIfAborted()
   if (!meshes.length) throw new Error('Empty Maker model')
   const module = device.createShaderModule({ code: source, label: 'Maker base color' })
-  const layers = new Set<ForegroundLayer>()
-  for (const mesh of meshes)
+  const layers = new Set<MakerLayer>()
+  for (const mesh of meshes) {
+    if (mesh.surfaces.some((surface) => surface.layer === 'eyelineShadow')) {
+      const [line, shadow] = mesh.surfaces
+      if (
+        mesh.surfaces.length !== 2 ||
+        line?.layer !== 'eyeline' ||
+        shadow?.layer !== 'eyelineShadow' ||
+        line.indices.length !== shadow.indices.length ||
+        line.indices.some((value, i) => value !== shadow.indices[i])
+      )
+        throw new Error('Unmatched Maker eyeline shadow')
+    }
     for (const { layer } of mesh.surfaces) {
       if (!layer) continue
       if ((layer === 'iris') !== !!mesh.iris || mesh.eyeShadow)
         throw new Error('Incompatible Maker foreground material')
       layers.add(layer)
     }
+  }
   const [skin, pipelines, overlay, display, irisPipeline] = await Promise.all([
     createSkinPipeline(device),
     createMakerLayers(device, module, layers),
@@ -167,7 +177,10 @@ export async function createMakerRenderer(
       fragment: {
         module,
         entryPoint: 'present',
-        constants: { encodeOutput: format.endsWith('-srgb') ? 0 : 1 },
+        constants: {
+          encodeOutput: format.endsWith('-srgb') ? 0 : 1,
+          halfOutput: Number(format === 'rgba16float'),
+        },
         targets: [{ format }],
       },
     }),
@@ -367,6 +380,8 @@ export async function createMakerRenderer(
           throw new Error('Invalid Maker triangles')
         if (!Number.isFinite(queue) || (palette && albedo && layer !== 'frontHair'))
           throw new Error('Invalid Maker surface')
+        if ((layer === 'nose' || layer === 'eyelineShadow') && (!albedo || mask || palette))
+          throw new Error('Invalid Maker face layer')
         if (mesh.iris && irisPipeline) {
           const group = await bindIris(device, irisPipeline, mesh, mesh.iris, texture, marks, own)
           commands.push({
@@ -390,15 +405,27 @@ export async function createMakerRenderer(
           0,
         ])
         checkVector(params, 20, 'material parameters')
-        new Uint32Array(params.buffer)[16] = palette ? 1 : 0
-        const color = await texture(albedo, false)
+        const flags = new Uint32Array(params.buffer)
+        flags[16] = palette ? 1 : 0
+        let color: GPUTextureView
+        let filtering = sampler
+        if (!albedo || albedo instanceof Uint8Array) {
+          color = await texture(albedo, false)
+        } else {
+          if (mask || palette || layer === 'special')
+            throw new Error('Incompatible Maker archive texture')
+          const image = own(uploadMakerTexture(device, albedo))
+          flags[18] = 1
+          color = image.view
+          filtering = image.sampler
+        }
         const coverage = await texture(mask, true)
         const colors = await texture(palette?.map, true)
         const group = device.createBindGroup({
           layout: pipelines.surface,
           entries: [
             { binding: 0, resource: { buffer: buffer(params, GPUBufferUsage.UNIFORM) } },
-            { binding: 1, resource: sampler },
+            { binding: 1, resource: filtering },
             { binding: 2, resource: color },
             { binding: 3, resource: coverage },
             { binding: 4, resource: colors },
@@ -438,8 +465,10 @@ export async function createMakerRenderer(
       if (foreground && eye && foreground.pattern !== eye.pattern.id)
         throw new Error('Stale Maker foreground state')
       if (foreground !== lastForeground) {
-        const priority = (command: Command) =>
-          foreground && command.layer ? foregroundQueue(command.layer, foreground) : command.queue
+        const priority = ({ layer, queue }: Command) =>
+          foreground && layer && layer !== 'eyelineShadow' && layer !== 'nose'
+            ? foregroundQueue(layer, foreground)
+            : queue
         order = commands.toSorted((a, b) => priority(a) - priority(b))
         lastForeground = foreground
       }

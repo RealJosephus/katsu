@@ -59,7 +59,7 @@ export async function bindIris(
 ) {
   const surface = mesh.surfaces[0]
   if (
-    !surface?.albedo ||
+    !(surface?.albedo instanceof Uint8Array) ||
     surface.mask ||
     surface.palette ||
     mesh.surfaces.length !== 1 ||

@@ -1,4 +1,4 @@
-import type { ForegroundLayer } from '../scene/makerForeground'
+import type { MakerLayer } from '../scene/makerForeground'
 import { skinVertexLayout } from './skin'
 
 export const makerDepthFormat = 'depth24plus-stencil8'
@@ -6,19 +6,23 @@ export const eyeStencil = 2
 const component: GPUBlendComponent = { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' }
 export const eyeBlend = { color: component, alpha: component }
 
-type Pass = 'opaque' | 'eye' | 'special' | 'frontHair'
+type Pass = 'opaque' | 'eye' | 'special' | 'frontHair' | 'nose'
 
-function passFor(layer: ForegroundLayer | undefined): Pass {
+function passFor(layer: MakerLayer | undefined): Pass {
   if (!layer) return 'opaque'
-  return layer === 'frontHair' || layer === 'special' ? layer : 'eye'
+  return layer === 'frontHair' || layer === 'special' || layer === 'nose' ? layer : 'eye'
 }
 
 export function makerDepth(pass: Pass): GPUDepthStencilState {
   const stencil: GPUStencilFaceState =
-    pass === 'frontHair' ? { compare: 'not-equal' } : pass === 'opaque' ? {} : { passOp: 'replace' }
+    pass === 'frontHair'
+      ? { compare: 'not-equal' }
+      : pass === 'eye' || pass === 'special'
+        ? { passOp: 'replace' }
+        : {}
   return {
     format: makerDepthFormat,
-    depthWriteEnabled: pass !== 'eye',
+    depthWriteEnabled: pass !== 'eye' && pass !== 'nose',
     depthCompare: 'less-equal',
     stencilFront: stencil,
     stencilBack: stencil,
@@ -30,7 +34,7 @@ export function makerDepth(pass: Pass): GPUDepthStencilState {
 export async function createMakerLayers(
   device: GPUDevice,
   module: GPUShaderModule,
-  layers: ReadonlySet<ForegroundLayer>,
+  layers: ReadonlySet<MakerLayer>,
 ) {
   const vertex = GPUShaderStage.VERTEX
   const fragment = GPUShaderStage.FRAGMENT
@@ -48,7 +52,7 @@ export async function createMakerLayers(
   const pipelines = new Map<Pass, GPURenderPipeline>()
   await Promise.all(
     Array.from(passes, async (pass) => {
-      const blend = pass === 'frontHair' || pass === 'eye'
+      const blend = pass === 'frontHair' || pass === 'eye' || pass === 'nose'
       const pipeline = await device.createRenderPipelineAsync({
         label: 'Maker base color: ' + pass,
         layout,
@@ -64,12 +68,16 @@ export async function createMakerLayers(
         fragment: {
           module,
           entryPoint: 'baseColor',
-          constants: { frontHair: Number(pass === 'frontHair'), eyeLayer: Number(pass === 'eye') },
+          constants: {
+            frontHair: Number(pass === 'frontHair'),
+            eyeLayer: Number(pass === 'eye'),
+            noseLine: Number(pass === 'nose'),
+          },
           targets: [{ format: 'rgba16float', ...(blend && { blend: eyeBlend }) }],
         },
         primitive: {
           frontFace: 'cw',
-          cullMode: pass === 'eye' || pass === 'special' ? 'back' : 'none',
+          cullMode: pass === 'eye' || pass === 'special' || pass === 'nose' ? 'back' : 'none',
         },
         depthStencil: makerDepth(pass),
       })
@@ -80,6 +88,6 @@ export async function createMakerLayers(
     camera,
     surface,
     shadow,
-    pipeline: (layer: ForegroundLayer | undefined) => pipelines.get(passFor(layer))!,
+    pipeline: (layer: MakerLayer | undefined) => pipelines.get(passFor(layer))!,
   }
 }

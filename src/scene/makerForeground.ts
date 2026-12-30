@@ -2,6 +2,9 @@ import type { EyePattern } from '../formats/kk/eyePatterns'
 import type { ForegroundSettings } from '../formats/kk/foreground'
 
 export type ForegroundLayer = 'brow' | 'sclera' | 'iris' | 'eyeline' | 'special' | 'frontHair'
+/** The second upper eyeline material shares the mesh and visibility but
+ * retains its source queue when the primary line moves in front of hair. */
+export type MakerLayer = ForegroundLayer | 'eyelineShadow' | 'nose'
 
 export interface MakerForeground extends ForegroundSettings {
   readonly pattern: number
