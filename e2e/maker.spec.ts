@@ -17,8 +17,11 @@ async function openMaker(page: Page, unlock = false) {
   await page.evaluate(
     async ({ index, stream, card, unlock }) => {
       const path = '/web/legacy/maker.js'
-      const { loadMakerSkin, mountMakerShapes }: typeof import('../src/web/legacy/maker') =
-        await import(path)
+      const {
+        loadMakerProfile,
+        loadMakerSkin,
+        mountMakerShapes,
+      }: typeof import('../src/web/legacy/maker') = await import(path)
       const controller = new AbortController()
       const { signal } = controller
       const name = 'sharedassets2.assets'
@@ -38,10 +41,28 @@ async function openMaker(page: Page, unlock = false) {
         { kind: 'open', source: window.runtime.snapshot(new Blob([copy])), name: 'Default.png' },
         signal,
       )
+      const plugin = {
+        Name: 'Slider Unlocker',
+        GUID: 'com.bepis.bepinex.sliderunlocker',
+        Version: '18.2',
+        Path: 'BepInEx/plugins/SliderUnlocker.dll',
+      }
+      const profile =
+        unlock &&
+        (await loadMakerProfile(
+          [
+            {
+              path: 'BepInEx/Koikatu_PluginList.json',
+              file: new File([JSON.stringify([plugin])], 'Koikatu_PluginList.json'),
+            },
+            { path: plugin.Path, file: new File(['test'], 'SliderUnlocker.dll') },
+          ],
+          signal,
+        ))
       mountMakerShapes(document.body.appendChild(document.createElement('main')), w, {
         defaults: [asset],
         skin,
-        ...(unlock && { sliderUnlocker: { minimum: -1, maximum: 2 } }),
+        ...(profile && profile.sliderUnlocker && { sliderUnlocker: profile.sliderUnlocker }),
       })
     },
     {

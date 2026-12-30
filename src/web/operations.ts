@@ -1,3 +1,5 @@
+import { readKKProfile, type PluginHost } from '../assets/kkProfile'
+import type { PackageInput } from '../assets/catalog'
 import { inspectFile, inspectMember, prepareCopy } from '../document/files'
 import { readSceneAnimation } from '../document/scene'
 import {
@@ -47,6 +49,7 @@ export interface BundleInput {
 }
 
 export type Request =
+  | { kind: 'kkProfile'; host: PluginHost; files: readonly PackageInput[] }
   | { kind: 'digest'; file: Blob }
   | { kind: 'makerSkin'; source: Snapshot; resource: Snapshot }
   | { kind: 'open'; source: Snapshot; name: string }
@@ -88,6 +91,9 @@ export type Request =
   | { kind: 'read'; source: Snapshot; range: Span }
 
 export async function execute(request: Request) {
+  if (request.kind === 'kkProfile') {
+    return { kind: request.kind, profile: await readKKProfile(request.host, request.files) }
+  }
   if (request.kind === 'digest') {
     if (request.file.size > 64 * 1024 * 1024) throw new RangeError('Link files up to 64 MiB.')
     const bytes = await request.file.arrayBuffer()
