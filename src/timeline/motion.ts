@@ -136,6 +136,8 @@ export function createMotion(input: Motion, mix: Mix = {}) {
     if (!link.source) throw new Error('Missing constraint source')
   }
   for (const link of input.world?.links ?? []) validate(link)
+  for (const node of input.world?.nodes ?? [])
+    if (node.scaleGuide) validate({ ...node.scaleGuide, target: node.scale })
   const solve = input.world && worldSolver(input.world)
 
   let previous: readonly Constraint[] = []

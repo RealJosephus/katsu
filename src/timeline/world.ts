@@ -7,6 +7,8 @@ import {
 import { orderConstraints } from './constraints'
 import { property, unit, type Property } from './property'
 
+type WorldWriter = Pick<WorldLink, 'id' | 'owner' | 'source' | 'priority'>
+
 /** Property IDs name local TRS channels in the motion program. Parent IDs name nodes. */
 export interface TransformBinding {
   readonly id: string
@@ -14,6 +16,8 @@ export interface TransformBinding {
   readonly position: string
   readonly rotation: string
   readonly scale: string
+  /** For a parented transform, convert this projected world scale to local scale. */
+  readonly scaleGuide?: WorldWriter
 }
 
 export interface WorldLink {
@@ -114,6 +118,23 @@ function singularScale(scale: Vector, matrix: Float64Array) {
   return scale.some((v, i) => Math.abs(v) <= Math.hypot(...column(matrix, i * 4)) * 2 ** -23)
 }
 
+// Each projected column is linear in its own local scale. Solving with unit
+// columns avoids feeding the previous frame back into a seek or a paused pose.
+function guideScale(
+  parent: World,
+  rotation: Quaternion,
+  worldRotation: Quaternion,
+  goal: Vector,
+): Vector | undefined {
+  const matrix = transformMatrix(
+    { id: 'guide', position: [0, 0, 0], rotation, scale: ones },
+    parent.matrix,
+  )
+  const divisor = worldScale({ matrix, rotation: worldRotation }, 'projected')!
+  if (singularScale(divisor, matrix)) return
+  return [goal[0] / divisor[0], goal[1] / divisor[1], goal[2] / divisor[2]]
+}
+
 function prepare(link: WorldLink): WorldLink {
   const { positionOffset, rotationOffset, scaleOffset } = link
   if (!positionOffset && !rotationOffset && !scaleOffset)
@@ -127,7 +148,7 @@ function prepare(link: WorldLink): WorldLink {
 }
 
 type Parent = { source: string; target: string }
-type Write = (link: WorldLink, target: string, value: Property) => void
+type Write = (link: WorldWriter, target: string, value: Property) => void
 
 /** Hierarchy edges always outrank constraints. Build world matrices after all incoming writes. */
 export function worldSolver(graph: WorldGraph) {
@@ -136,9 +157,16 @@ export function worldSolver(graph: WorldGraph) {
   const channels = new Set<string>()
   for (const node of graph.nodes) {
     if (!node.id || nodes.has(node.id)) throw new Error('Invalid transform ID ' + node.id)
-    nodes.set(node.id, { ...node })
+    const binding = { ...node }
+    const fields = [node.position, node.rotation, node.scale]
+    if (node.scaleGuide) {
+      if (node.parent === null) throw new Error('Unparented scale guide ' + node.id)
+      binding.scaleGuide = { ...node.scaleGuide }
+      fields.push(node.scaleGuide.source)
+    }
+    nodes.set(node.id, binding)
     if (node.parent !== null) hierarchy.push({ source: node.parent, target: node.id })
-    for (const id of [node.position, node.rotation, node.scale]) {
+    for (const id of fields) {
       if (!id || channels.has(id)) throw new Error('Invalid transform channel ' + id)
       channels.add(id)
     }
@@ -177,6 +205,7 @@ export function worldSolver(graph: WorldGraph) {
         issues.push({ id, target: id, reason: 'missing-input' })
         continue
       }
+      let scaleWritten = false
       for (const link of order.groups.get(id) ?? []) {
         if (!('id' in link)) continue
         const source = worlds.get(link.source)
@@ -208,19 +237,38 @@ export function worldSolver(graph: WorldGraph) {
             const offset = link.scaleOffset
             const axis = (i: 0 | 1 | 2) => (a[i] * offset[i]) / b[i]
             write(link, node.scale, [axis(0), axis(1), axis(2)])
+            scaleWritten = true
           }
         }
       }
-      const position = vector(values.get(node.position)),
-        rotation = quaternion(values.get(node.rotation)),
-        scale = vector(values.get(node.scale))
-      if (!position || !rotation || !scale) {
+      const position = vector(values.get(node.position))
+      const rotation = quaternion(values.get(node.rotation))
+      if (!position || !rotation) {
+        issues.push({ id, target: id, reason: 'missing-input' })
+        continue
+      }
+      const worldRotation = parent ? unit(...multiplyRotation(parent.rotation, rotation)) : rotation
+      // An explicit constraint has already supplied the final local scale.
+      if (node.scaleGuide && parent && !scaleWritten) {
+        const guide = node.scaleGuide
+        const goal = vector(values.get(guide.source))
+        const local = goal && guideScale(parent, rotation, worldRotation, goal)
+        if (local) write(guide, node.scale, local)
+        else
+          issues.push({
+            id: guide.id,
+            target: node.scale,
+            reason: goal ? 'singular-parent' : 'missing-input',
+          })
+      }
+      const scale = vector(values.get(node.scale))
+      if (!scale) {
         issues.push({ id, target: id, reason: 'missing-input' })
         continue
       }
       worlds.set(id, {
         matrix: transformMatrix({ id, position, rotation, scale }, parent?.matrix),
-        rotation: parent ? unit(...multiplyRotation(parent.rotation, rotation)) : rotation,
+        rotation: worldRotation,
       })
     }
     return issues

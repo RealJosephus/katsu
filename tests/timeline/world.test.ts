@@ -167,6 +167,30 @@ it('projects both signed bases for native scale links and isolates vanishing div
   expect(failed.writer('receiver/pos')?.id).toBe('sender->receiver')
 })
 
+it('validates a guide writer and diagnoses missing or singular scale inputs per channel', () => {
+  const { base, nodes } = hierarchy()
+  const guide = { id: 'scale', owner: 'guide', priority: 0, source: 'requested' }
+  const graph = nodes.map((n) => (n.id === 'receiver' ? { ...n, scaleGuide: guide } : n))
+  const program = { base, world: { nodes: graph, links: [link('sender', 'receiver')] }, tracks: [] }
+  const sample = () => createMotion(program).sample(createPlayback().current)
+  expect(sample().issues).toEqual([
+    { id: 'scale', target: 'receiver/scale', reason: 'missing-input' },
+  ])
+  base.set('requested', [3, 2, 1])
+  base.set('anchor/scale', [-1, 1, 1])
+  base.set('receiver/rot', [0, 0, Math.sin(Math.PI / 8), Math.cos(Math.PI / 8)])
+  const frame = sample()
+  expect(frame.issues).toEqual([
+    { id: 'scale', target: 'receiver/scale', reason: 'singular-parent' },
+  ])
+  expect(frame.writer('receiver/scale')).toBeUndefined()
+  expect(frame.writer('receiver/pos')?.id).toBe('sender->receiver')
+  guide.source = 'anchor/scale'
+  expect(sample).toThrow('Invalid transform channel')
+  guide.id = 'sender->receiver'
+  expect(sample).toThrow('duplicate writer')
+})
+
 it('uses native load IDs and animated flags with random access, mute and malformed neighbors', () => {
   const data = readTimeline(
     new TextEncoder().encode(

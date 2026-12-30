@@ -16,6 +16,8 @@ export interface StudioMount {
   readonly position: Vector
   readonly rotation: Quaternion
   readonly scale: Vector
+  /** Requested world scale for a nested GuideObject with calcScale enabled. */
+  readonly worldScale?: Vector
   /** Unaddressed ancestors still participate in world-space evaluation. */
   readonly address?: Pick<StudioTarget, 'objectKey' | 'kind' | 'path' | 'slot' | 'generation'>
   /** Only axes known to drive this local transform. Detached guides use their own mount. */
@@ -38,32 +40,57 @@ export function studioRotation([x, y, z]: Vector): Quaternion {
   return multiplyRotation(qy, multiplyRotation(qx, qz))
 }
 
-type ObjectTransform = Pick<StudioObject, 'parent' | 'key' | 'position' | 'rotation' | 'scale'>
+type ObjectTransform = Pick<StudioObject, 'parent' | 'key' | 'position' | 'rotation' | 'scale'> &
+  Partial<Pick<StudioObject, 'kind'>>
+interface RootRig {
+  readonly generation: number
+  readonly definition?: { readonly scalable: boolean }
+}
+
+function scaleEnabled(kind: number | undefined, rig: RootRig | number | null) {
+  switch (kind) {
+    case 0:
+      return true
+    case 1:
+      return typeof rig === 'number' ? undefined : rig?.definition?.scalable
+    case 2: // Light
+    case 3: // Folder
+    case 4: // Route
+    case 5: // Camera
+      return false
+  }
+}
 
 function objectMount(
   object: ObjectTransform,
   parent: string | null,
   localGuide: readonly Channel[],
-  generation: number | null = null,
+  rig: RootRig | number | null = null,
 ): StudioMount {
+  const generation = typeof rig === 'number' ? rig : (rig?.generation ?? null)
+  const enabled = scaleEnabled(object.kind, rig)
+  const requested: Vector = enabled === false ? [1, 1, 1] : object.scale
+  const compensate = parent !== null && enabled !== undefined
   return {
     id: 'object/' + object.key,
     parent,
     position: object.position,
     rotation: studioRotation(object.rotation),
-    scale: object.scale,
+    scale: compensate ? [1, 1, 1] : requested,
+    ...(compensate && { worldScale: requested }),
     address: { objectKey: object.key, generation, kind: 'root', path: '', slot: null },
-    localGuide,
+    localGuide: enabled === false ? localGuide.filter((axis) => axis !== 'scale') : localGuide,
+    ...(enabled === false && { guideOnly: { scale: object.scale } }),
   }
 }
 
 export function studioRoot(
   object: ObjectTransform,
   localGuide: readonly Channel[],
-  generation: number | null = null,
+  rig: RootRig | number | null = null,
 ) {
   if (object.parent !== null) throw new Error('Expected a Studio root')
-  return objectMount(object, null, localGuide, generation)
+  return objectMount(object, null, localGuide, rig)
 }
 
 export type HierarchyObject = ObjectTransform & Pick<StudioObject, 'kind' | 'attachment'>
@@ -79,7 +106,7 @@ export interface StudioBranch {
 export function studioHierarchy(
   objects: readonly HierarchyObject[],
   axes: (object: HierarchyObject) => readonly Channel[],
-  rigs?: ReadonlyMap<number, { readonly generation: number }>,
+  rigs?: ReadonlyMap<number, RootRig>,
   assemble?: (root: StudioMount, object: HierarchyObject) => StudioBranch | undefined,
 ) {
   const children = new Map<number | null, HierarchyObject[]>()
@@ -98,9 +125,8 @@ export function studioHierarchy(
   const unavailable: { key: number; parent: number; attachment: number | null }[] = []
   const ids = new Set<string>()
   for (const { object, parent } of queue) {
-    const generation =
-      object.kind === 0 || object.kind === 1 ? rigs?.get(object.key)?.generation : null
-    const root = objectMount(object, parent, axes(object), generation)
+    const rig = object.kind === 0 || object.kind === 1 ? rigs?.get(object.key) : null
+    const root = objectMount(object, parent, axes(object), rig)
     if (ids.has(root.id)) throw new Error('Duplicate Studio root ' + root.id)
     ids.add(root.id)
     mounts.push(root)
@@ -177,9 +203,9 @@ export function mountStudioMotion(
       if (byAddress.has(key)) throw new Error('Ambiguous Studio mount ' + id)
       byAddress.set(key, mount)
     }
-    function bind(key: Channel) {
+    function bind(key: Channel | 'worldScale') {
       const target = JSON.stringify([sceneId, id, key])
-      base.set(target, mount[key])
+      base.set(target, mount[key]!)
       return target
     }
     const node = {
@@ -188,6 +214,14 @@ export function mountStudioMotion(
       position: bind('position'),
       rotation: bind('rotation'),
       scale: bind('scale'),
+      ...(mount.worldScale && {
+        scaleGuide: {
+          id: 'GuideObject/' + id,
+          owner: 'GuideObject',
+          source: bind('worldScale'),
+          priority: 0,
+        },
+      }),
     }
     channels.set(id, node)
     return node
@@ -227,9 +261,10 @@ export function mountStudioMotion(
       unbound.push({ id: track.id, reason: 'Missing local guide for ' + axis })
       continue
     }
+    const node = channels.get(mount.id)!
     tracks.push({
       ...track,
-      target: channels.get(mount.id)![axis],
+      target: guide && axis === 'scale' && node.scaleGuide ? node.scaleGuide.source : node[axis],
       stage: guide ? 'target' : 'override',
     })
   }

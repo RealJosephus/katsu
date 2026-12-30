@@ -180,6 +180,100 @@ it('mounts saved children and constraint endpoints on the selected prefab before
   ])
 })
 
+it('solves animated scale guides through rotated parents and keeps disabled guide data separate', async () => {
+  const file = await prefab()
+  const source = { ...definition, childRoot: '' }
+  const rig = studioItemRig(source, file, 3)
+  const fixed = studioItemRig({ ...source, scalable: false, number: 9 }, file, 3)
+  const rigs = new Map([
+    [10, rig],
+    [20, rig],
+    [40, fixed],
+  ])
+  const items = new Map([
+    [10, item],
+    [20, item],
+    [40, { ...item, number: 9 }],
+  ])
+  const objects = [
+    { ...object, scale: [4, 2, -1] },
+    { ...object, key: 20, parent: 10, rotation: [0, 0, 45], scale: [6, 3, 1] },
+    { ...nested, key: 30, parent: 20, scale: [7, 8, 9] },
+    { ...object, key: 40, parent: 10, scale: [2, 3, 4] },
+  ] as const
+  const tree = studioHierarchy(
+    objects,
+    () => ['scale'],
+    rigs,
+    (root, obj) => {
+      if (obj.kind === 1) return studioItemBaseBranch(root, rigs.get(obj.key)!, items)
+    },
+  )
+  expect(tree.unmounted).toEqual([])
+  const xml =
+    '<root>' +
+    [1, 2, 3]
+      .map(
+        (i) =>
+          '<interpolable owner="Timeline" id="guideObjectScale" guideObjectPath="" objectIndex="' +
+          i +
+          '">' +
+          '<keyframe time="0" valueX="3" valueY="6" valueZ="2"/></interpolable>',
+      )
+      .join('') +
+    '</root>'
+  const sceneId = 'guide'
+  const bound = studioMotion(readTimeline(new TextEncoder().encode(xml)).tracks, {
+    objects,
+    rigs,
+    sceneId,
+  })
+  const p = mountStudioMotion(bound, sceneId, tree.mounts)
+  expect(p.unbound).toEqual([])
+  expect(p.guideOnly.map((g) => g.mount)).toEqual(['object/30', 'object/40'])
+  const child = p.channels.get('object/20')!
+  const folder = p.channels.get('object/30')!
+  const locked = p.channels.get('object/40')!
+  const tick = createPlayback().current
+  const frame = createMotion(p).sample(tick)
+  expect(frame.issues).toEqual([])
+  expect(frame.writer(child.scaleGuide!.source)?.id).toBe('track/0')
+  expect(frame.writer(child.scale)?.owner).toBe('GuideObject')
+  expect(frame.value(child.scale)).toEqual([expect.closeTo(1, 12), expect.closeTo(2, 12), -2])
+  expect(frame.value(folder.scale)).toEqual([
+    expect.closeTo(1 / 3, 12),
+    expect.closeTo(1 / 6, 12),
+    0.5,
+  ])
+  expect(frame.value(locked.scale)).toEqual([0.25, 0.5, -1])
+  for (const guide of p.guideOnly) expect(frame.value(guide.target)).toEqual([3, 6, 2])
+  const muted = createMotion(p, { muted: ['track/0', 'track/1', 'track/2'] }).sample(tick)
+  expect(muted.value(child.scaleGuide!.source)).toEqual([6, 3, 1])
+  expect(muted.value(child.scale)).toEqual([expect.closeTo(2, 12), expect.closeTo(1, 12), -1])
+  expect(p.guideOnly.map((g) => muted.value(g.target))).toEqual([
+    [7, 8, 9],
+    [2, 3, 4],
+  ])
+  const link = {
+    id: 'pin',
+    owner: 'NodesConstraints',
+    source: 'object/10',
+    target: child.id,
+    priority: 0,
+    enabled: true,
+    rotationOffset: [0, 0, 0, 1],
+  } as const
+  const rotated = createMotion({ ...p, world: { ...p.world, links: [link] } }).sample(tick)
+  expect(rotated.value(child.scale)).toEqual([0.75, 3, -2])
+  const constrained = createMotion({
+    ...p,
+    world: { ...p.world, links: [{ ...link, scaleMode: 'projected', scaleOffset: [2, 3, 4] }] },
+  }).sample(tick)
+  expect(constrained.value(child.scale)).toEqual([2, 3, 4])
+  expect(constrained.writer(child.scale)?.id).toBe('pin')
+  expect(constrained.value(folder.scale)).toEqual([0.125, 1 / 6, -0.25])
+})
+
 it('distinguishes a root attachment from an unresolved declaration or missing asset', async () => {
   const file = await prefab()
   const rig = studioItemRig({ ...definition, childRoot: '' }, file, 1)
