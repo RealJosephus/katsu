@@ -83,68 +83,112 @@ export function beginStudioConstraints(
   return { ...program, originals, restored: null }
 }
 
-/** An explicit Studio edit creates a new motion program. Seeking or sampling never
- * updates the saved pose. An animated switch still takes priority during playback. */
-export function editStudioConstraint(
-  state: StudioConstraintState,
-  id: string,
-  action: 'enable' | 'disable' | 'remove',
-  before: MotionFrame,
-): StudioConstraintState {
-  const link = state.constraintLinks.find((item) => item.id === id)
-  const original = state.originals.get(id)
-  if (!link || !original) throw new Error('Unknown Studio constraint ' + id)
-  if (!before.usesProgram(state)) throw new Error('Stale Studio constraint frame')
-  const remove = action === 'remove'
-  const enabled = action === 'enable'
-  if (!remove && !enabled && action !== 'disable') throw new Error('Invalid constraint action')
-  if (!remove && enabled === link.enabled) return state
+export interface StudioSwitchChange {
+  readonly id: string
+  readonly target: string
+  readonly enabled: boolean
+  readonly restored: Partial<Pose> | null
+}
 
-  const target = link.target
-  const node = state.channels.get(target)!
+type Action = 'enable' | 'disable' | 'remove'
+
+// A handoff can disable one constraint and enable another on the same target.
+// The second command must see the first restoration before the next world solve.
+function commit(
+  state: StudioConstraintState,
+  before: MotionFrame,
+  actions: ReadonlyMap<string, Action>,
+) {
+  if (!before.usesProgram(state)) throw new Error('Stale Studio constraint frame')
+  const changes: StudioSwitchChange[] = []
+  if (!actions.size) return { state, changes }
+  const links = new Map(state.constraintLinks.map((link) => [link.id, link]))
   const originals = new Map(state.originals)
-  const base = enabled ? state.base : new Map(state.base)
-  let restored: StudioConstraintState['restored'] = null
-  const constraintTargets = enabled ? state.constraintTargets : new Map(state.constraintTargets)
-  if (enabled) {
-    const { position, rotation } = localPose(node, before)
-    originals.set(id, Object.freeze({ position, rotation, scale: original.scale }))
-  } else {
-    if (remove) originals.delete(id)
+  const pending = new Map<string, Pose>()
+  let base = state.base
+  let constraintTargets = state.constraintTargets
+  const removedGates = new Map<string, string>()
+  for (const [id, action] of actions) {
+    const link = links.get(id)
+    const original = originals.get(id)
+    if (!link || !original) throw new Error('Unknown Studio constraint ' + id)
+    const remove = action === 'remove'
+    const enabled = action === 'enable'
+    if (!remove && !enabled && action !== 'disable') throw new Error('Invalid constraint action')
+    if (!remove && enabled === link.enabled) continue
+
+    const target = link.target
+    const node = state.channels.get(target)!
+    const current = pending.get(target) ?? localPose(node, before)
+    if (enabled) {
+      originals.set(id, Object.freeze({ ...current, scale: original.scale }))
+      changes.push({ id, target, enabled, restored: null })
+      continue
+    }
+    if (remove) {
+      originals.delete(id)
+      if (link.gate) removedGates.set(link.gate, id)
+    }
     const local = Object.freeze({
       ...(link.positionOffset && { position: original.position }),
       ...(link.rotationOffset && { rotation: original.rotation }),
       ...(remove && link.scaleOffset && { scale: original.scale }),
     })
-    restored = { target, local }
-    // Disable leaves the last scale in place. Retain the requested guide value
-    // when it was written before compensation, never bake another driver's output.
+    pending.set(target, { ...current, ...local })
+    changes.push({ id, target, enabled, restored: local })
+    if (base === state.base) {
+      base = new Map(base)
+      constraintTargets = new Map(constraintTargets)
+    }
+    // Disable retains only this constraint's last scale write. A prior guide
+    // request and its compensated local value are different quantities.
     const scale = local.scale ?? heldScale(node, before, id)
     writePose(state, base, constraintTargets, target, scale ? { ...local, scale } : local)
   }
-
-  function update(links: readonly WorldLink[]) {
-    return remove
-      ? links.filter((item) => item.id !== id)
-      : links.map((item) => (item.id === id ? { ...item, enabled } : item))
+  if (!changes.length) return { state, changes }
+  function update(records: readonly WorldLink[]) {
+    const result: WorldLink[] = []
+    for (const item of records) {
+      const action = actions.get(item.id)
+      if (action !== 'remove')
+        result.push(action ? { ...item, enabled: action === 'enable' } : item)
+    }
+    return result
   }
-  const gate = remove ? link.gate : undefined
-  const orphaned = gate ? state.tracks.filter((track) => track.target === gate) : []
-  return {
+  const orphaned = state.tracks.filter((track) => removedGates.has(track.target))
+  const last = changes.at(-1)!
+  const next: StudioConstraintState = {
     ...state,
     base,
     originals,
-    restored,
+    restored: last.restored && { target: last.target, local: last.restored },
     constraintTargets,
     constraintLinks: update(state.constraintLinks),
     world: { ...state.world, links: update(state.world.links) },
-    suppressed: remove ? state.suppressed.filter((row) => row.id !== id) : state.suppressed,
-    tracks: gate ? state.tracks.filter((track) => track.target !== gate) : state.tracks,
+    suppressed: state.suppressed.filter((row) => actions.get(row.id) !== 'remove'),
+    tracks: orphaned.length
+      ? state.tracks.filter((track) => !removedGates.has(track.target))
+      : state.tracks,
     unbound: [
       ...state.unbound,
-      ...orphaned.map((track) => ({ id: track.id, reason: 'Removed constraint ' + id })),
+      ...orphaned.map((track) => ({
+        id: track.id,
+        reason: 'Removed constraint ' + removedGates.get(track.target),
+      })),
     ],
   }
+  return { state: next, changes }
+}
+
+/** An explicit Studio edit creates a new motion program. Seeking or sampling never
+ * updates the saved pose. An animated switch still takes priority during playback. */
+export function editStudioConstraint(
+  state: StudioConstraintState,
+  id: string,
+  action: Action,
+  before: MotionFrame,
+): StudioConstraintState {
+  return commit(state, before, new Map([[id, action]])).state
 }
 
 /** Change the active pass without remounting or resetting the creation poses.
@@ -186,4 +230,67 @@ export function updateStudioExpressions(
     world: { ...state.world, links: selected.links },
     restored: null,
   }
+}
+
+export interface StudioSwitchStep {
+  readonly state: StudioConstraintState
+  /** Before the first interpolation only the saved enabled flags are in effect. */
+  readonly switches: MotionFrame | null
+  readonly changes: readonly StudioSwitchChange[]
+  readonly frame: MotionFrame
+  advance(at: PlaybackFrame): StudioSwitchStep
+}
+
+/** Replay an explicit sequence of native interpolation calls. Each returned
+ * step can be retained as a checkpoint or used to start a different sequence.
+ * The ordinary createMotion sampler remains independent of visit order. */
+export function studioSwitchPlayback(
+  initial: StudioConstraintState,
+  start: PlaybackFrame,
+  mix: Mix = {},
+): StudioSwitchStep {
+  const gates = new Set(initial.constraintLinks.map((link) => link.gate))
+  const tracks = initial.tracks
+    .filter((t) => gates.has(t.target))
+    .sort((a, b) => a.priority - b.priority)
+  const controls = createMotion({ tracks }, mix)
+  // Sample each switch once, separately from the solved pose. Otherwise
+  // the switch would override the very enabled flag just set by its command.
+  const poseMix = { ...mix, muted: [...(mix.muted ?? []), ...tracks.map((t) => t.id)] }
+  function compile(state: StudioConstraintState) {
+    const motion = createMotion(state, poseMix)
+    const links = new Map<string, WorldLink>()
+    for (const link of state.constraintLinks) if (link.gate) links.set(link.gate, link)
+    function step(
+      at: PlaybackFrame,
+      switches: MotionFrame | null,
+      changes: readonly StudioSwitchChange[],
+    ): StudioSwitchStep {
+      const frame = motion.sample(at)
+      return {
+        state,
+        frame,
+        switches,
+        changes,
+        advance(next) {
+          const flags = controls.sample(next)
+          const actions = new Map<string, Action>()
+          for (const track of tracks) {
+            const writer = flags.writer(track.target)
+            if (writer?.id !== track.id) continue
+            if (typeof writer.value !== 'boolean')
+              throw new Error('Invalid Studio constraint switch')
+            const link = links.get(track.target)!
+            if (link.enabled !== writer.value)
+              actions.set(link.id, writer.value ? 'enable' : 'disable')
+          }
+          const update = commit(state, frame, actions)
+          const evaluate = update.state === state ? step : compile(update.state)
+          return evaluate(next, flags, update.changes)
+        },
+      }
+    }
+    return step
+  }
+  return compile(initial)(start, null, [])
 }

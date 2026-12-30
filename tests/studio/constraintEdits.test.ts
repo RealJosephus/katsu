@@ -7,6 +7,7 @@ import { studioMotion } from '../../src/timeline/studio'
 import {
   beginStudioConstraints,
   editStudioConstraint,
+  studioSwitchPlayback,
   updateStudioExpressions,
 } from '../../src/timeline/studioConstraintEdits'
 import { studioConstraintPass } from '../../src/timeline/studioConstraints'
@@ -41,7 +42,7 @@ function scene(
     fixed?: boolean
     pass?: 'expressions' | 'guides'
     constraints?: (typeof link)[]
-    gate?: boolean
+    switches?: readonly { id: number; values: boolean[] }[]
   } = {},
 ) {
   const source = {
@@ -60,13 +61,18 @@ function scene(
     scale: [3, 5, 7],
   } as const
   const anchor = { ...source, key: 3, position: [0, 0, 0], scale: [2, 2, 2] } as const
-  const tracks = options.gate
-    ? readTimeline(
-        new TextEncoder().encode(
-          '<root><interpolable owner="NodesConstraints" id="constraintEnabled" parameter="4">' +
-            '<keyframe time="0" value="false"/><keyframe time="1" value="true"/></interpolable></root>',
-        ),
-      ).tracks
+  const xml = options.switches
+    ?.map(
+      ({ id, values }) =>
+        '<interpolable owner="NodesConstraints" id="constraintEnabled" parameter="' +
+        id +
+        '">' +
+        values.map((value, i) => '<keyframe time="' + i + '" value="' + value + '"/>').join('') +
+        '</interpolable>',
+    )
+    .join('')
+  const tracks = xml
+    ? readTimeline(new TextEncoder().encode('<root>' + xml + '</root>')).tracks
     : []
   const bound = studioMotion(tracks, {
     sceneId: 'scene',
@@ -175,7 +181,10 @@ it('retains the detached scale and removes even a fully suppressed link', () => 
 })
 
 it('keeps animated switches independent of edits and diagnoses orphaned tracks', () => {
-  const start = scene({ gate: true, constraints: [{ ...link, enabled: 'false' }] })
+  const start = scene({
+    switches: [{ id: 4, values: [false, true] }],
+    constraints: [{ ...link, enabled: 'false' }],
+  })
   const target = start.channels.get('object/2')!
   const active = editStudioConstraint(start, id, 'enable', sample(start))
   const motion = createMotion(active)
@@ -255,4 +264,78 @@ it('retains the last detached guide write across expression changes without rese
   const without = updateStudioExpressions(removed, partial, sample(removed))
   expect(without.world.links).toHaveLength(0)
   expect(without.suppressed).toHaveLength(0)
+})
+
+it('captures a shared receiver in switch track order before the world pass', () => {
+  const first = { id: 4, values: [true, false, false] }
+  const second = { id: 5, values: [false, true, false] }
+  const one = createPlayback().seek(rational(1n))
+  const two = createPlayback().seek(rational(2n))
+  for (const reversed of [true, false]) {
+    const state = scene({
+      constraints: [
+        { ...link, scale: 'false' },
+        { ...link, uniqueLoadId: '5', parentObjectIndex: '2', enabled: 'false', scale: 'false' },
+      ],
+      switches: reversed ? [second, first] : [first, second],
+    })
+    const target = state.channels.get('object/2')!.position
+    const start = studioSwitchPlayback(state, tick)
+    expect(start.switches).toBeNull()
+    expect(start.frame.value(target)).toEqual([4, 0, 0])
+    const prior = start.advance(tick)
+    expect(prior.changes).toEqual([])
+    expect(prior.state).toBe(state)
+    const handoff = prior.advance(one)
+    const order = [id, 'nodesConstraints/5']
+    expect(handoff.changes.map((c) => c.id)).toEqual(reversed ? order.toReversed() : order)
+    expect(handoff.frame.writer(target)?.id).toBe('nodesConstraints/5')
+    expect(handoff.frame.value(target)).toEqual([0, 0, 0])
+    const restored = reversed ? [4, 0, 0] : [1, 2, 3]
+    expect(handoff.state.originals.get('nodesConstraints/5')?.position).toEqual(restored)
+    expect(handoff.advance(one).changes).toEqual([])
+    const stopped = handoff.advance(two)
+    expect(stopped.frame.value(target)).toEqual(restored)
+    expect(stopped.frame.writer(target)).toBeUndefined()
+    expect(stopped.advance(tick).frame.writer(target)?.id).toBe(id)
+    expect(prior.advance(two).frame.value(target)).toEqual([1, 2, 3])
+    expect(handoff.advance(two).frame.value(target)).toEqual(restored)
+    expect(createMotion(state).sample(two).value(target)).toEqual([1, 2, 3])
+  }
+})
+
+it('samples each switch once and respects mute, solo and the initial stored state', () => {
+  const state = scene({ switches: [{ id: 4, values: [false, true] }] })
+  const gate = state.constraintLinks[0]!.gate!
+  const target = state.channels.get('object/2')!.position
+  const track = state.tracks[0]!
+  let calls = 0
+  const program = {
+    ...state,
+    tracks: [
+      {
+        ...track,
+        sample: (time: Parameters<typeof track.sample>[0]) => {
+          calls++
+          return track.sample(time)
+        },
+      },
+    ],
+  }
+  const saved = studioSwitchPlayback(program, tick, { solo: [track.id] })
+  expect(saved.frame.writer(target)?.id).toBe(id)
+  expect(calls).toBe(0)
+  const step = saved.advance(tick)
+  expect(step.switches?.writer(gate)?.id).toBe(track.id)
+  expect(step.switches?.value(gate)).toBe(false)
+  expect(step.frame.value(target)).toEqual([1, 2, 3])
+  expect(step.frame.value(state.channels.get('object/2')!.scale)).toEqual([6, 8, 2])
+  expect(calls).toBe(1)
+  for (const mix of [{ muted: [track.id] }, { solo: ['other'] }]) {
+    const muted = studioSwitchPlayback(program, tick, mix).advance(tick)
+    expect(muted.changes).toEqual([])
+    expect(muted.switches?.writer(gate)).toBeUndefined()
+    expect(muted.frame.writer(target)?.id).toBe(id)
+  }
+  expect(calls).toBe(1)
 })
