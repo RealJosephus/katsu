@@ -1,6 +1,15 @@
 export type Vector = readonly [number, number, number]
 export type Quaternion = readonly [number, number, number, number]
 
+export function multiplyRotation([x, y, z, w]: Quaternion, [i, j, k, r]: Quaternion): Quaternion {
+  return [
+    w * i + x * r + y * k - z * j,
+    w * j - x * k + y * r + z * i,
+    w * k + x * j - y * i + z * r,
+    w * r - x * i - y * j - z * k,
+  ]
+}
+
 export interface TransformNode {
   readonly id: bigint
   readonly name: string

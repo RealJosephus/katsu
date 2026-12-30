@@ -1,27 +1,18 @@
-import { jointPalette, type Quaternion, type TransformNode } from '../assets/transforms'
+import { jointPalette, multiplyRotation, type TransformNode } from '../assets/transforms'
 import { shapeEvaluator } from './shapes'
 import type { GeometryScene } from './geometry'
 import type { Point } from './camera'
 
 const zero: Point = [0, 0, 0]
 
-function multiply([x, y, z, w]: Quaternion, [i, j, k, r]: Quaternion): Quaternion {
-  return [
-    w * i + x * r + y * k - z * j,
-    w * j - x * k + y * r + z * i,
-    w * k + x * j - y * i + z * r,
-    w * r - x * i - y * j - z * k,
-  ]
-}
-
 /** Intrinsic X, Y, Z offsets after the stored local rotation. */
-function relative(source: Quaternion, angles: Point) {
+function relative(source: TransformNode['rotation'], angles: Point) {
   let result = source
   for (const [axis, angle] of angles.entries()) {
     if (!angle) continue
     const half = (angle * Math.PI) / 360
     const value = Math.sin(half)
-    result = multiply(result, [
+    result = multiplyRotation(result, [
       axis === 0 ? value : 0,
       axis === 1 ? value : 0,
       axis === 2 ? value : 0,

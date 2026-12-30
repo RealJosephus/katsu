@@ -1,0 +1,225 @@
+import { orderConstraints, type Constraint } from './constraints'
+import { progress } from './curve'
+import { trackSelection, type Mix, type PlaybackFrame } from './playback'
+import { combine, property, type Property } from './property'
+import {
+  addTime,
+  compareTime,
+  difference,
+  loopTime,
+  rational,
+  scaleTime,
+  type Rational,
+} from './time'
+
+export interface Clip {
+  readonly start: Rational
+  readonly end: Rational
+  readonly offset?: Rational
+  readonly speed?: Rational
+  readonly loop?: { readonly start: Rational; readonly end: Rational }
+  readonly fadeIn?: Rational
+  readonly fadeOut?: Rational
+  readonly mask?: readonly string[]
+}
+
+export interface MotionTrack {
+  readonly id: string
+  readonly owner: string
+  readonly target: string
+  readonly group: string
+  readonly stage: 'motion' | 'target' | 'override'
+  readonly priority: number
+  readonly sample: (time: Rational) => Property | undefined
+  readonly enabled?: boolean
+  readonly clip?: Clip
+  readonly weight?: number
+  readonly mode?: 'replace' | 'add' | 'step'
+}
+
+export interface Motion {
+  readonly base?: ReadonlyMap<string, Property>
+  readonly tracks: readonly MotionTrack[]
+  readonly constraints?: readonly Constraint[]
+}
+
+export interface Contribution {
+  readonly id: string
+  readonly owner: string
+  readonly stage: MotionTrack['stage'] | 'constraint'
+  readonly priority: number
+  readonly time: Rational
+  readonly weight: number
+  readonly value: Property
+}
+
+export interface MotionIssue {
+  readonly id: string
+  readonly target: string
+  readonly reason: 'cycle' | 'missing-input' | 'missing-base' | 'missing-motion' | 'missing-switch'
+  readonly path?: readonly string[]
+}
+
+const zero = rational(0n)
+const one = rational(1n)
+
+function clipTime(clip: Clip) {
+  const { start, end, speed = one, offset = zero, loop, fadeIn, fadeOut } = clip
+  if (compareTime(start, end) >= 0 || !speed.denominator)
+    throw new RangeError('Invalid clip interval or rate')
+  if (loop && compareTime(loop.start, loop.end) >= 0) throw new RangeError('Invalid clip loop')
+  for (const fade of [fadeIn, fadeOut])
+    if (fade && (fade.numerator < 0n || compareTime(fade, difference(end, start)) > 0))
+      throw new RangeError('Invalid clip fade')
+  return (time: Rational) => {
+    if (compareTime(time, start) < 0 || compareTime(time, end) >= 0) return
+    const elapsed = difference(time, start)
+    const source = addTime(offset, scaleTime(elapsed, speed))
+    const remaining = difference(end, time)
+    let weight = 1
+    if (fadeIn && compareTime(elapsed, fadeIn) < 0) weight *= progress(elapsed, fadeIn)
+    if (fadeOut && compareTime(remaining, fadeOut) < 0) weight *= progress(remaining, fadeOut)
+    return { time: loop ? loopTime(source, loop.start, loop.end) : source, weight }
+  }
+}
+
+function priority(a: MotionTrack | Constraint, b: MotionTrack | Constraint) {
+  return a.priority - b.priority
+}
+
+/** Compile one revision. Multiple cameras, visibility lists and passes read the same result. */
+export function createMotion(input: Motion, mix: Mix = {}) {
+  const ids = new Set<string>()
+  const base = new Map<string, Property>()
+  for (const [id, value] of input.base ?? []) base.set(id, property(value))
+  function validate(writer: Constraint | MotionTrack) {
+    if (!writer.id || !writer.owner || !writer.target || ids.has(writer.id))
+      throw new Error('Invalid or duplicate writer ' + writer.id)
+    ids.add(writer.id)
+    const weight = writer.weight ?? 1
+    if (!Number.isFinite(writer.priority) || !(weight >= 0 && weight <= 1))
+      throw new RangeError('Invalid priority or weight for ' + writer.id)
+  }
+  const selection = trackSelection(mix)
+  const tracks = input.tracks.toSorted(priority).map((track) => {
+    validate(track)
+    const clip = track.clip && clipTime(track.clip)
+    const status =
+      track.enabled === false
+        ? 'disabled'
+        : track.clip?.mask && !track.clip.mask.includes(track.group)
+          ? 'masked'
+          : selection(track.id)
+    return { track: { ...track }, clip, status }
+  })
+  const links = (input.constraints ?? []).map((link) => ({ ...link })).sort(priority)
+  for (const link of links) {
+    validate(link)
+    if (!link.source) throw new Error('Missing constraint source')
+  }
+
+  let previous: readonly Constraint[] = []
+  let order = orderConstraints(previous)
+
+  function evaluate(frame: PlaybackFrame) {
+    const values = new Map(base)
+    const writes = new Map<string, Contribution[]>()
+    const issues: MotionIssue[] = []
+    function apply(
+      writer: MotionTrack | Constraint,
+      time: Rational,
+      value: Property,
+      weight: number,
+    ) {
+      const { id, owner, priority, target } = writer
+      const stage = 'stage' in writer ? writer.stage : 'constraint'
+      const mode = 'mode' in writer ? writer.mode : undefined
+      const original = values.get(target)
+      if (
+        original !== undefined &&
+        (typeof original !== typeof value ||
+          (typeof original === 'object' &&
+            typeof value === 'object' &&
+            original.length !== value.length))
+      )
+        throw new Error('Incompatible writes to ' + target)
+      if (weight !== 1 || mode === 'add') {
+        if (original === undefined) {
+          issues.push({ id, target, reason: 'missing-base' })
+          return
+        }
+        value = combine(original, value, weight, mode === 'add')
+      }
+      const result = property(value)
+      values.set(target, result)
+      const list = writes.get(target) ?? []
+      list.push(Object.freeze({ id, owner, stage, priority, time, weight, value: result }))
+      writes.set(target, list)
+    }
+
+    function sample(stage: MotionTrack['stage']) {
+      for (const { track, clip, status } of tracks) {
+        if (track.stage !== stage || status !== 'active') continue
+        const local = clip ? clip(frame.time) : { time: frame.time, weight: 1 }
+        if (!local) continue
+        // A switch changes on the cut, independently of fades on continuous channels.
+        const weight =
+          track.mode === 'step' && track.weight !== 0 ? 1 : (track.weight ?? 1) * local.weight
+        if (!weight) continue
+        const value = track.sample(local.time)
+        if (value === undefined) {
+          issues.push({ id: track.id, target: track.target, reason: 'missing-motion' })
+          continue
+        }
+        apply(track, local.time, value, weight)
+      }
+    }
+
+    sample('motion')
+    sample('target')
+    const active = links.filter(({ id, target, gate, enabled, weight }) => {
+      if (weight === 0 || enabled === false) return false
+      if (gate === undefined) return true
+      const flag = values.get(gate)
+      if (typeof flag === 'boolean') return flag
+      issues.push({ id, target, reason: 'missing-switch' })
+      return false
+    })
+    if (active.length !== previous.length || active.some((c, i) => c !== previous[i])) {
+      order = orderConstraints(active)
+      previous = active
+    }
+    for (const {
+      link: { id, target },
+      path,
+    } of order.conflicts)
+      issues.push({ id, target, reason: 'cycle', path })
+    for (const link of order.ordered) {
+      const value = values.get(link.source)
+      if (value === undefined) {
+        issues.push({ id: link.id, target: link.target, reason: 'missing-input' })
+        continue
+      }
+      apply(link, frame.time, link.transform ? link.transform(value) : value, link.weight ?? 1)
+    }
+    sample('override')
+    for (const list of writes.values()) Object.freeze(list)
+    return Object.freeze({
+      frame,
+      issues: Object.freeze(issues),
+      value: (target: string) => values.get(target),
+      contributions: (target: string): readonly Contribution[] => writes.get(target) ?? [],
+      writer: (target: string) => writes.get(target)?.at(-1),
+    })
+  }
+  let last: ReturnType<typeof evaluate> | undefined
+  return {
+    tracks: tracks.map(({ track, status }) => ({ id: track.id, status })),
+    sample(frame: PlaybackFrame) {
+      if (last?.frame !== frame) last = evaluate(frame)
+      return last
+    },
+  }
+}
+
+export type MotionFrame = ReturnType<ReturnType<typeof createMotion>['sample']>
