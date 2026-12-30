@@ -1,5 +1,6 @@
 import type { Point } from '../scene/camera'
 import { skinVertexLayout } from './skin'
+import { eyeBlend, makerDepth } from './makerLayers'
 import { checkVector } from './skinInput'
 import type { MakerMesh } from './maker'
 import source from './makerIris.wgsl?raw'
@@ -19,9 +20,8 @@ export interface MakerIris {
   readonly lower: IrisHighlight
 }
 
-export async function createIrisPipeline(device: GPUDevice) {
+export async function createIrisPipeline(device: GPUDevice, foreground = false) {
   const module = device.createShaderModule({ code: source, label: 'Maker iris layers' })
-  const blend: GPUBlendComponent = { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' }
   return device.createRenderPipelineAsync({
     label: 'Maker iris base color',
     layout: 'auto',
@@ -37,10 +37,11 @@ export async function createIrisPipeline(device: GPUDevice) {
     fragment: {
       module,
       entryPoint: 'baseColor',
-      targets: [{ format: 'rgba16float', blend: { color: blend, alpha: blend } }],
+      targets: [{ format: 'rgba16float', blend: eyeBlend }],
     },
-    primitive: { topology: 'triangle-list' },
-    depthStencil: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'less-equal' },
+    primitive: { frontFace: 'cw', cullMode: foreground ? 'back' : 'none' },
+    // Even a fully transparent iris fragment masks later front hair.
+    depthStencil: makerDepth('eye'),
   })
 }
 

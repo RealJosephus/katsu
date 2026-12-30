@@ -1,4 +1,10 @@
 import { bindIris, createIrisPipeline, type MakerIris } from './makerIris'
+import { createMakerLayers, eyeStencil, makerDepthFormat } from './makerLayers'
+import {
+  foregroundQueue,
+  type ForegroundLayer,
+  type MakerForeground,
+} from '../scene/makerForeground'
 import type { Point } from '../scene/camera'
 import type { EyeTexture } from '../assets/makerEyes'
 import { eyeTransform, type EyeSelection } from '../scene/makerEyes'
@@ -16,6 +22,8 @@ type Color = readonly [number, number, number, number]
 export interface MakerSurface {
   readonly indices: Uint32Array
   readonly queue: number
+  /** Resolved from the material and its renderer, never from queue number alone. */
+  readonly layer?: ForegroundLayer
   readonly tint: Color
   readonly scaleOffset: Color
   readonly albedo?: Uint8Array
@@ -57,6 +65,7 @@ interface Command {
   indices: GPUBuffer
   count: number
   queue: number
+  layer: ForegroundLayer | undefined
 }
 
 /** Use the shared compute skin stream. Base color consumes the same
@@ -71,28 +80,17 @@ export async function createMakerRenderer(
   signal?.throwIfAborted()
   if (!meshes.length) throw new Error('Empty Maker model')
   const module = device.createShaderModule({ code: source, label: 'Maker base color' })
-  const [skin, pipeline, overlay, display, irisPipeline] = await Promise.all([
+  const layers = new Set<ForegroundLayer>()
+  for (const mesh of meshes)
+    for (const { layer } of mesh.surfaces) {
+      if (!layer) continue
+      if ((layer === 'iris') !== !!mesh.iris || mesh.eyeShadow)
+        throw new Error('Incompatible Maker foreground material')
+      layers.add(layer)
+    }
+  const [skin, pipelines, overlay, display, irisPipeline] = await Promise.all([
     createSkinPipeline(device),
-    device.createRenderPipelineAsync({
-      label: 'Maker base color',
-      layout: 'auto',
-      vertex: {
-        module,
-        entryPoint: 'project',
-        buffers: [
-          skinVertexLayout,
-          { arrayStride: 8, attributes: [{ shaderLocation: 2, offset: 0, format: 'float32x2' }] },
-          { arrayStride: 8, attributes: [{ shaderLocation: 3, offset: 0, format: 'float32x2' }] },
-        ],
-      },
-      fragment: {
-        module,
-        entryPoint: 'baseColor',
-        targets: [{ format: 'rgba16float' }],
-      },
-      primitive: { topology: 'triangle-list' },
-      depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less-equal' },
-    }),
+    createMakerLayers(device, module, layers),
     meshes.some((m) => m.highlight)
       ? device.createRenderPipelineAsync({
           label: 'Maker bone highlights',
@@ -122,7 +120,11 @@ export async function createMakerRenderer(
             ],
           },
           primitive: { topology: 'triangle-list', cullMode: 'none' },
-          depthStencil: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'always' },
+          depthStencil: {
+            format: makerDepthFormat,
+            depthWriteEnabled: false,
+            depthCompare: 'always',
+          },
         })
       : undefined,
     device.createRenderPipelineAsync({
@@ -136,7 +138,7 @@ export async function createMakerRenderer(
         targets: [{ format }],
       },
     }),
-    meshes.some((m) => m.iris) ? createIrisPipeline(device) : undefined,
+    meshes.some((m) => m.iris) ? createIrisPipeline(device, layers.has('iris')) : undefined,
   ])
   const resources = new Set<{ destroy(): void }>()
   function own<T extends { destroy(): void }>(item: T) {
@@ -217,7 +219,7 @@ export async function createMakerRenderer(
       device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
     )
     const view = device.createBindGroup({
-      layout: pipeline.getBindGroupLayout(0),
+      layout: pipelines.camera,
       entries: [{ binding: 0, resource: { buffer: camera } }],
     })
     const overlayView =
@@ -236,7 +238,7 @@ export async function createMakerRenderer(
       const tint = Float32Array.from(color)
       checkVector(tint, 4, 'eye shadow color')
       return device.createBindGroup({
-        layout: pipeline.getBindGroupLayout(2),
+        layout: pipelines.shadow,
         entries: [
           { binding: 0, resource: { buffer: buffer(tint, GPUBufferUsage.UNIFORM) } },
           { binding: 1, resource: filter },
@@ -244,7 +246,8 @@ export async function createMakerRenderer(
         ],
       })
     }
-    const noShadow = shadowGroup([0, 0, 0, 0], await texture(undefined, true), sampler)
+    const neutral = await texture(undefined, true)
+    const noShadow = shadowGroup([0, 0, 0, 0], neutral, sampler)
     const marks = new Map<string, GPUTextureView>()
     const specials = new Map<string, GPUBindGroup>()
     const motion =
@@ -262,12 +265,13 @@ export async function createMakerRenderer(
         specials.set(
           name,
           device.createBindGroup({
-            layout: pipeline.getBindGroupLayout(1),
+            layout: pipelines.surface,
             entries: [
               { binding: 0, resource: { buffer: motion } },
               { binding: 1, resource: loaded.sampler },
               { binding: 2, resource: loaded.view },
-              { binding: 3, resource: await texture(undefined, true) },
+              { binding: 3, resource: neutral },
+              { binding: 4, resource: neutral },
             ],
           }),
         )
@@ -312,10 +316,20 @@ export async function createMakerRenderer(
         part.overlay = { colors, paint: highlightWeights(mesh) }
       }
       parts.push(part)
-      for (const { queue, tint, albedo, scaleOffset, palette, mask, indices } of mesh.surfaces) {
+      for (const {
+        queue,
+        tint,
+        albedo,
+        scaleOffset,
+        palette,
+        mask,
+        indices,
+        layer,
+      } of mesh.surfaces) {
         if (!indices.length || indices.length % 3 || indices.some((index) => index >= count))
           throw new Error('Invalid Maker triangles')
-        if (!Number.isFinite(queue) || (palette && albedo)) throw new Error('Invalid Maker surface')
+        if (!Number.isFinite(queue) || (palette && albedo && layer !== 'frontHair'))
+          throw new Error('Invalid Maker surface')
         if (mesh.iris && irisPipeline) {
           const group = await bindIris(device, irisPipeline, mesh, mesh.iris, texture, marks, own)
           commands.push({
@@ -324,6 +338,7 @@ export async function createMakerRenderer(
             indices: buffer(indices, GPUBufferUsage.INDEX),
             count: indices.length,
             queue,
+            layer,
           })
           continue
         }
@@ -339,15 +354,17 @@ export async function createMakerRenderer(
         ])
         checkVector(params, 20, 'material parameters')
         new Uint32Array(params.buffer)[16] = palette ? 1 : 0
-        const color = await texture(palette?.map ?? albedo, !!palette)
+        const color = await texture(albedo, false)
         const coverage = await texture(mask, true)
+        const colors = await texture(palette?.map, true)
         const group = device.createBindGroup({
-          layout: pipeline.getBindGroupLayout(1),
+          layout: pipelines.surface,
           entries: [
             { binding: 0, resource: { buffer: buffer(params, GPUBufferUsage.UNIFORM) } },
             { binding: 1, resource: sampler },
             { binding: 2, resource: color },
             { binding: 3, resource: coverage },
+            { binding: 4, resource: colors },
           ],
         })
         commands.push({
@@ -356,10 +373,12 @@ export async function createMakerRenderer(
           indices: buffer(indices, GPUBufferUsage.INDEX),
           count: indices.length,
           queue,
+          layer,
         })
       }
     }
-    commands.sort((a, b) => a.queue - b.queue)
+    let order = commands.toSorted((a, b) => a.queue - b.queue)
+    let lastForeground: MakerForeground | undefined
     signal?.throwIfAborted()
     function draw(
       target: GPUTexture,
@@ -369,10 +388,19 @@ export async function createMakerRenderer(
       face?: ReadonlyMap<number, FaceDelta>,
       hidden?: ReadonlySet<number>,
       eyes?: { selection: EyeSelection; seconds: number; position?: Point },
+      foreground?: MakerForeground,
     ) {
       signal?.throwIfAborted()
       if (disposed) throw new Error('Inactive Maker renderer')
       const eye = eyes?.selection
+      if (foreground && eye && foreground.pattern !== eye.pattern.id)
+        throw new Error('Stale Maker foreground state')
+      if (foreground !== lastForeground) {
+        const priority = (command: Command) =>
+          foreground && command.layer ? foregroundQueue(command.layer, foreground) : command.queue
+        order = commands.toSorted((a, b) => priority(a) - priority(b))
+        lastForeground = foreground
+      }
       const isHidden = (slot: number) => hidden?.has(slot) || eye?.hidden.has(slot)
       let special: GPUBindGroup | undefined
       if (eyes && eye?.pattern.special) {
@@ -433,7 +461,7 @@ export async function createMakerRenderer(
         })
         depth = device.createTexture({
           size: [target.width, target.height],
-          format: 'depth24plus',
+          format: makerDepthFormat,
           usage: GPUTextureUsage.RENDER_ATTACHMENT,
         })
       }
@@ -452,21 +480,26 @@ export async function createMakerRenderer(
           depthLoadOp: 'clear',
           depthClearValue: 1,
           depthStoreOp: 'discard',
+          stencilLoadOp: 'clear',
+          stencilClearValue: 0,
+          stencilStoreOp: 'discard',
         },
       })
-      let baseActive = false
-      for (const { part, group, indices, count } of commands) {
+      pass.setStencilReference(eyeStencil)
+      let active: GPURenderPipeline | undefined
+      for (const { part, group, indices, count, layer } of order) {
         if (isHidden(part.slot)) continue
         pass.setVertexBuffer(0, streams.get(part)!)
         pass.setVertexBuffer(1, part.uv)
         if (typeof group === 'function') {
           group(pass, clip, part.joints, eyes?.position, eye?.pattern.overlay?.name)
-          baseActive = false
+          active = undefined
         } else {
-          if (!baseActive) {
+          const pipeline = pipelines.pipeline(layer)
+          if (active !== pipeline) {
             pass.setPipeline(pipeline)
             pass.setBindGroup(0, view)
-            baseActive = true
+            active = pipeline
           }
           // Every special eye object suppresses the makeup layer, including
           // those drawn together with the ordinary eyes.

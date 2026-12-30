@@ -1,4 +1,6 @@
 override encodeOutput: bool = true;
+override frontHair: bool = false;
+override eyeLayer: bool = false;
 
 struct Surface {
     tint: vec4f,
@@ -14,6 +16,7 @@ struct Surface {
 @group(1) @binding(1) var filtering: sampler;
 @group(1) @binding(2) var albedo: texture_2d<f32>;
 @group(1) @binding(3) var coverage: texture_2d<f32>;
+@group(1) @binding(4) var palette: texture_2d<f32>;
 
 @group(2) @binding(0) var<uniform> shadowTint: vec4f;
 @group(2) @binding(1) var shadowSampler: sampler;
@@ -43,11 +46,29 @@ fn baseColor(input: Vertex) -> @location(0) vec4f {
     }
     let source = input.uv * surface.scaleOffset.xy + surface.scaleOffset.zw;
     let color = textureSample(albedo, filtering, vec2f(source.x, 1.0 - source.y));
-    let mask = textureSample(coverage, filtering, vec2f(input.uv.x, 1.0 - input.uv.y));
+    let uv = vec2f(input.uv.x, 1.0 - input.uv.y);
+    let mask = textureSample(coverage, filtering, uv);
+    let weights = textureSample(palette, filtering, uv);
+    if frontHair {
+        let alpha = color.a * mask.r;
+        if alpha < 0.5 { discard; }
+        var tint = surface.tint.rgb;
+        if surface.usePalette != 0u {
+            tint = mix(vec3f(1.0), tint, weights.r);
+            tint = mix(tint, surface.second.rgb, weights.g);
+            tint = mix(tint, surface.third.rgb, weights.b);
+        }
+        return vec4f(color.rgb * tint, alpha);
+    }
+    if eyeLayer {
+        if color.a < 0.5 { discard; }
+        return vec4f(surface.tint.rgb * color.rgb, color.a);
+    }
     if min(color.a, min(mask.r, mask.g)) < 0.5 { discard; }
     var result = surface.tint * color;
     if surface.usePalette != 0u {
-        result = mix(mix(surface.tint, surface.second, color.g), surface.third, color.b);
+        if weights.a < 0.5 { discard; }
+        result = mix(mix(surface.tint, surface.second, weights.g), surface.third, weights.b);
     }
     if shadowTint.a > 0.0 {
         let layer = shadowTint * textureSampleLevel(shadowMap, shadowSampler, input.shadowUV, 0.0);

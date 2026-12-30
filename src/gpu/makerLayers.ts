@@ -1,0 +1,85 @@
+import type { ForegroundLayer } from '../scene/makerForeground'
+import { skinVertexLayout } from './skin'
+
+export const makerDepthFormat = 'depth24plus-stencil8'
+export const eyeStencil = 2
+const component: GPUBlendComponent = { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' }
+export const eyeBlend = { color: component, alpha: component }
+
+type Pass = 'opaque' | 'eye' | 'special' | 'frontHair'
+
+function passFor(layer: ForegroundLayer | undefined): Pass {
+  if (!layer) return 'opaque'
+  return layer === 'frontHair' || layer === 'special' ? layer : 'eye'
+}
+
+export function makerDepth(pass: Pass): GPUDepthStencilState {
+  const stencil: GPUStencilFaceState =
+    pass === 'frontHair' ? { compare: 'not-equal' } : pass === 'opaque' ? {} : { passOp: 'replace' }
+  return {
+    format: makerDepthFormat,
+    depthWriteEnabled: pass !== 'eye',
+    depthCompare: 'less-equal',
+    stencilFront: stencil,
+    stencilBack: stencil,
+  }
+}
+
+/** Share all three bind groups across depth and blend variants. Foreground
+ * edits only change submission order, never the material or skinned stream. */
+export async function createMakerLayers(
+  device: GPUDevice,
+  module: GPUShaderModule,
+  layers: ReadonlySet<ForegroundLayer>,
+) {
+  const vertex = GPUShaderStage.VERTEX
+  const fragment = GPUShaderStage.FRAGMENT
+  const uniform = (visibility: number) => ({ binding: 0, visibility, buffer: {} })
+  const sampler = { binding: 1, visibility: fragment, sampler: {} }
+  const texture = (binding: number) => ({ binding, visibility: fragment, texture: {} })
+  const camera = device.createBindGroupLayout({ entries: [uniform(vertex)] })
+  const surface = device.createBindGroupLayout({
+    entries: [uniform(fragment), sampler, texture(2), texture(3), texture(4)],
+  })
+  const shadow = device.createBindGroupLayout({ entries: [uniform(fragment), sampler, texture(2)] })
+  const layout = device.createPipelineLayout({ bindGroupLayouts: [camera, surface, shadow] })
+  const passes = new Set<Pass>(['opaque'])
+  for (const layer of layers) if (layer !== 'iris') passes.add(passFor(layer))
+  const pipelines = new Map<Pass, GPURenderPipeline>()
+  await Promise.all(
+    Array.from(passes, async (pass) => {
+      const blend = pass === 'frontHair' || pass === 'eye'
+      const pipeline = await device.createRenderPipelineAsync({
+        label: 'Maker base color: ' + pass,
+        layout,
+        vertex: {
+          module,
+          entryPoint: 'project',
+          buffers: [
+            skinVertexLayout,
+            { arrayStride: 8, attributes: [{ shaderLocation: 2, offset: 0, format: 'float32x2' }] },
+            { arrayStride: 8, attributes: [{ shaderLocation: 3, offset: 0, format: 'float32x2' }] },
+          ],
+        },
+        fragment: {
+          module,
+          entryPoint: 'baseColor',
+          constants: { frontHair: Number(pass === 'frontHair'), eyeLayer: Number(pass === 'eye') },
+          targets: [{ format: 'rgba16float', ...(blend && { blend: eyeBlend }) }],
+        },
+        primitive: {
+          frontFace: 'cw',
+          cullMode: pass === 'eye' || pass === 'special' ? 'back' : 'none',
+        },
+        depthStencil: makerDepth(pass),
+      })
+      pipelines.set(pass, pipeline)
+    }),
+  )
+  return {
+    camera,
+    surface,
+    shadow,
+    pipeline: (layer: ForegroundLayer | undefined) => pipelines.get(passFor(layer))!,
+  }
+}
