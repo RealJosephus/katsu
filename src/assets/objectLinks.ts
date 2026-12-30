@@ -175,6 +175,23 @@ export async function readObjectLinks(
         if (n > 1000000 - work || n > end - cursor) fail(field, 'Invalid or excessive array size')
         for (let i = 0; i < n; i++) await visit(element, field + '[' + i + ']')
       }
+    } else if (node.type === 'Hash128' && children.length) {
+      // Unity serializes this fixed-size value as sixteen individually named
+      // bytes. Keep brackets reserved for actual array paths in projections.
+      if (
+        node.byteSize !== 16 ||
+        children.length !== 16 ||
+        children.some(
+          ({ node: byte, children, aligned }, i) =>
+            byte.name !== 'bytes[' + i + ']' ||
+            byte.type !== 'UInt8' ||
+            byte.byteSize !== 1 ||
+            children.length !== 0 ||
+            aligned,
+        )
+      )
+        fail(field, 'Invalid Hash128 layout')
+      reserve(16, field)
     } else if (!children.length) {
       reserve(node.byteSize, field)
     } else {

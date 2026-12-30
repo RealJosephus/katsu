@@ -61,6 +61,9 @@ export async function readObjectFields(
     uint(field: string) {
       return get(field, 'unsigned int').bytes.getUint32(0, little)
     },
+    byte(field: string) {
+      return get(field, 'UInt8').bytes.getUint8(0)
+    },
     flag(field: string, type: 'bool' | 'UInt8' = 'bool') {
       const n = get(field, type).bytes.getUint8(0)
       if (n > 1) fail(field, 'Invalid flag')

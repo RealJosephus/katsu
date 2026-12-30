@@ -1,6 +1,7 @@
 import { execute, type Request, type Response } from './operations'
 import { sceneTransfers } from '../scene/unity'
 import { linearTransfers } from '../scene/geometry'
+import { faceTransfers } from '../assets/makerFace'
 
 const worker = self as unknown as {
   postMessage(message: Response, transfer?: Transferable[]): void
@@ -9,6 +10,10 @@ const worker = self as unknown as {
 worker.onmessage = async ({ data }) => {
   try {
     const response = await execute(data)
+    if (response.kind === 'makerFace') {
+      worker.postMessage(response, faceTransfers(response.face))
+      return
+    }
     if (response.kind === 'makerSkin') {
       worker.postMessage(
         response,

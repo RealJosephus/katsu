@@ -7,19 +7,19 @@ function word(n: number) {
   return b
 }
 
-function pointer(id: bigint) {
+export function pointer(id: bigint) {
   const b = Buffer.alloc(12)
   b.writeBigInt64LE(id, 4)
   return b
 }
 
-function floats(...values: number[]) {
+export function floats(...values: number[]) {
   const bytes = Buffer.alloc(4 * values.length)
   values.forEach((v, i) => bytes.writeFloatLE(v, 4 * i))
   return bytes
 }
 
-function label(text: string) {
+export function label(text: string) {
   const length = Buffer.byteLength(text)
   const value = Buffer.alloc(Math.ceil(length / 4) * 4)
   value.write(text)
@@ -42,7 +42,7 @@ function types(bytes: Buffer) {
   return { prefix: bytes.subarray(0, start), records, next }
 }
 
-function wing(left: boolean) {
+export function wing(left: boolean) {
   const m = meshFixture()
   const b = m.bytes
   const sign = left ? -1 : 1
@@ -144,19 +144,14 @@ function wrap(file: Uint8Array) {
   return new Uint8Array(Buffer.concat([header, directory, file]))
 }
 
-/** Two mirrored wings, sharing a pivot and hinge in opposite slot orders. */
-export function sceneFixture() {
+export function sceneRecords() {
   const rig = rigFixture()
   const { prefix, records, next } = types(rig.bytes)
   const count = rig.bytes.readUInt32LE(next)
   const oldTable = Math.ceil((next + 4) / 4) * 4
   const mesh = types(meshFixture().bytes).records[0]!
   const classes = records.map((record) => (record.readInt32LE(0) === 43 ? mesh : record))
-  const typesAndCount = Buffer.concat([prefix, ...classes, word(count)])
-  const table = Buffer.alloc(count * 20)
-  const blocks: Buffer[] = []
-  let length = 0
-  for (let i = 0; i < count; i++) {
+  const objects = Array.from({ length: count }, (_, i) => {
     const row = oldTable + i * 20
     const id = rig.bytes.readBigInt64LE(row)
     const offset = rig.bytes.readUInt32BE(12) + rig.bytes.readUInt32LE(row + 8)
@@ -164,6 +159,18 @@ export function sceneFixture() {
     const index = rig.bytes.readUInt32LE(row + 16)
     const type = classes[index]!.readInt32LE(0)
     const data = payload(type, id, rig.bytes.subarray(offset, offset + size))
+    return { id, index, data }
+  })
+  return { prefix, classes, objects }
+}
+
+export function assembleScene({ prefix, classes, objects }: ReturnType<typeof sceneRecords>) {
+  prefix.writeUInt32LE(classes.length, prefix.length - 4)
+  const typesAndCount = Buffer.concat([prefix, ...classes, word(objects.length)])
+  const table = Buffer.alloc(objects.length * 20)
+  const blocks: Buffer[] = []
+  let length = 0
+  for (const [i, { id, index, data }] of objects.entries()) {
     const aligned = Math.ceil(length / 8) * 8
     blocks.push(Buffer.alloc(aligned - length), data)
     table.writeBigInt64LE(id, i * 20)
@@ -188,4 +195,9 @@ export function sceneFixture() {
     Buffer.concat([metadata, Buffer.alloc(start - metadata.length), ...blocks]),
   )
   return { file, bundle: wrap(file) }
+}
+
+/** Two mirrored wings, sharing a pivot and hinge in opposite slot orders. */
+export function sceneFixture() {
+  return assembleScene(sceneRecords())
 }

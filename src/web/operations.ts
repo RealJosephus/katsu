@@ -1,5 +1,6 @@
 import { matchesMakerAssembly } from '../document/makerAssembly'
 import { readMakerCurves } from '../assets/makerCurves'
+import { readMakerFace } from '../assets/makerFace'
 import { readKKProfile, type PluginHost } from '../assets/kkProfile'
 import type { PackageInput } from '../assets/catalog'
 import { inspectFile, inspectMember, prepareCopy } from '../document/files'
@@ -55,6 +56,7 @@ export type Request =
   | { kind: 'digest'; file: Blob }
   | { kind: 'makerAssembly'; source: Snapshot; candidate: Snapshot; liveFace?: boolean }
   | { kind: 'makerCurves'; source: Snapshot; base: Snapshot; head: Snapshot }
+  | { kind: 'makerFace'; source: Snapshot }
   | { kind: 'makerSkin'; source: Snapshot; resource: Snapshot }
   | { kind: 'open'; source: Snapshot; name: string }
   | ({ kind: 'objects' } & BundleInput)
@@ -110,6 +112,13 @@ export async function execute(request: Request) {
         kind: request.kind,
         matches: await matchesMakerAssembly(source, request.candidate, undefined, request.liveFace),
       }
+    case 'makerFace': {
+      const face = await readMakerFace(
+        blobSource(source.blob, source.token, source.version),
+        decodeUnityBlock,
+      )
+      return { kind: request.kind, face }
+    }
     case 'makerCurves': {
       const data = (input: Snapshot) => blobSource(input.blob, input.token, input.version)
       const curves = await readMakerCurves(
