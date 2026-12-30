@@ -26,6 +26,7 @@ import { snapshot, type Snapshot } from '../io/patch'
 import { readZipDirectory } from '../assets/zip'
 import { copyZipEntry, readZipEntry, storedZipRange } from '../assets/zipContent'
 import { cachedUnityFile, unityFile, type UnityDirectory } from '../assets/unity'
+import { readMakerSkin } from '../assets/makerSkin'
 import { readSerializedFile } from '../assets/serialized'
 import { createRigReader } from '../assets/rig'
 import { readObjectLinks } from '../assets/objectLinks'
@@ -47,6 +48,7 @@ export interface BundleInput {
 
 export type Request =
   | { kind: 'digest'; file: Blob }
+  | { kind: 'makerSkin'; source: Snapshot; resource: Snapshot }
   | { kind: 'open'; source: Snapshot; name: string }
   | ({ kind: 'objects' } & BundleInput)
   | ({ kind: 'hierarchy' } & BundleInput)
@@ -93,6 +95,14 @@ export async function execute(request: Request) {
   }
   const { source } = request
   switch (request.kind) {
+    case 'makerSkin': {
+      const { resource } = request
+      const skin = await readMakerSkin(
+        blobSource(source.blob, source.token, source.version),
+        blobSource(resource.blob, resource.token, resource.version),
+      )
+      return { kind: request.kind, skin }
+    }
     case 'editRoutes': {
       const { routes, routeSession } = request
       const { copy, session } = await stageStudio(source, {

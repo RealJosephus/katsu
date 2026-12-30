@@ -9,6 +9,13 @@ const worker = self as unknown as {
 worker.onmessage = async ({ data }) => {
   try {
     const response = await execute(data)
+    if (response.kind === 'makerSkin') {
+      worker.postMessage(
+        response,
+        Array.from(response.skin.values(), ({ rgba }) => rgba.buffer),
+      )
+      return
+    }
     if (response.kind === 'avatarGeometry' || response.kind === 'modelGeometry') {
       worker.postMessage(response, linearTransfers(response.scene))
       return
