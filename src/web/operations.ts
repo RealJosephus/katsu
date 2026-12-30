@@ -12,6 +12,7 @@ import { readStudioTable } from '../formats/studio/table'
 import { readStudioItemLists } from '../formats/studio/items'
 import { readStudioItemPackage } from '../formats/studio/itemPackages'
 import { readStudioItemBones } from '../formats/studio/itemBones'
+import { readRouteControls, type StudioRouteIndex } from '../formats/studio/routes'
 import type { Asset, Edit } from '../document/workspace'
 import { inspectionReader } from '../document/inspection'
 import { sha256 } from '../io/digest'
@@ -56,6 +57,7 @@ export type Request =
   | ({ kind: 'studioItemPackage'; includeBones?: boolean } & FileInput)
   | ({ kind: 'actorControls'; index: ControlIndex } & FileInput)
   | ({ kind: 'itemControls'; index: ItemControlIndex } & FileInput)
+  | ({ kind: 'routeControls'; index: StudioRouteIndex } & FileInput)
   | ({ kind: 'actorRigControls'; index: ControlIndex } & FileInput)
   | ({ kind: 'links'; pathId: bigint; offset: number; length: number } & BundleInput)
   | ({ kind: 'logical'; range: Span } & BundleInput)
@@ -79,6 +81,10 @@ export async function execute(request: Request) {
   }
   const { source } = request
   switch (request.kind) {
+    case 'routeControls': {
+      const input = await inspectionReader(source, request.inspection)
+      return { kind: request.kind, controls: await readRouteControls(input, request.index) }
+    }
     case 'itemControls': {
       const input = await inspectionReader(source, request.inspection)
       return { kind: request.kind, controls: await readItemControls(input, request.index) }

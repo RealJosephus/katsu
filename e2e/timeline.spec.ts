@@ -3,7 +3,59 @@ import { encode } from '@msgpack/msgpack'
 import { sampleTimeline } from '../tests/fixtures/timeline'
 import { sampleControls } from '../tests/fixtures/controls'
 import { sampleStudioWithFolders } from '../tests/fixtures/studio'
+import { routeScene } from '../tests/fixtures/route'
 import { openRuntime } from './browser'
+
+test('opens native route controls in a worker and rejects indices from a previous snapshot', async ({
+  page,
+}) => {
+  await openRuntime(page)
+  const data = await routeScene('1.0.4.2')
+  const result = await page.evaluate(async (bytes) => {
+    const { run, snapshot } = window.runtime
+    const file = new File([Uint8Array.from(bytes)], 'Route.png')
+    const source = snapshot(file)
+    const signal = new AbortController().signal
+    const { asset } = await run({ kind: 'open', source, name: file.name }, signal)
+    const input = { source, inspection: asset.inspection }
+    const { animation } = await run({ kind: 'sceneAnimation', ...input }, signal)
+    const index = animation.routeIndex.get(10)!
+    const { controls } = await run({ kind: 'routeControls', ...input, index }, signal)
+    const next = snapshot(file)
+    const reopened = await run({ kind: 'open', source: next, name: file.name }, signal)
+    let stale = ''
+    try {
+      await run(
+        { kind: 'routeControls', source: next, inspection: reopened.asset.inspection, index },
+        signal,
+      )
+    } catch (error) {
+      stale = String(error)
+    }
+    return {
+      stale,
+      active: controls.active,
+      orient: controls.orient,
+      points: controls.points.map((p) => [
+        p.key,
+        p.aid?.key,
+        p.aid?.initialized,
+        p.link,
+        p.speed,
+        p.range.offset - index.pointData.offset,
+      ]),
+    }
+  }, Array.from(data))
+  expect(result).toEqual({
+    stale: expect.stringContaining('Source version'),
+    active: true,
+    orient: 2,
+    points: [
+      [101, 901, false, true, 0.25, 4],
+      [102, 902, true, true, 1.25, 98],
+    ],
+  })
+})
 
 test('reads item controls from the corresponding scene version in a worker', async ({ page }) => {
   await openRuntime(page)
