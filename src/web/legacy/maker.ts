@@ -94,6 +94,7 @@ export async function sharesMakerAssembly(
   reopened: Asset,
   signal: AbortSignal,
   liveFace = false,
+  liveEyes = false,
 ) {
   signal.throwIfAborted()
   if (
@@ -106,7 +107,13 @@ export async function sharesMakerAssembly(
   )
     return false
   const { matches } = await run(
-    { kind: 'makerAssembly', source: reference.source, candidate: reopened.source, liveFace },
+    {
+      kind: 'makerAssembly',
+      source: reference.source,
+      candidate: reopened.source,
+      liveFace,
+      liveEyes,
+    },
     signal,
   )
   signal.throwIfAborted()

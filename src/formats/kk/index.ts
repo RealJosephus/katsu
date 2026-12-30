@@ -1,6 +1,6 @@
 import { span, subspan, type ByteSource, type Span } from '../../io/source'
 import { bodyLabels, faceLabels } from './labels'
-import { browPatterns, mouthPatterns, tongueState } from './patterns'
+import { browPatterns, eyePatterns, mouthPatterns, tongueState } from './patterns'
 import { PackedReader } from './pack'
 import { editions, pngEnd } from './png'
 
@@ -52,6 +52,7 @@ async function statusFields(
   const reader = new PackedReader(bytes, block.offset)
   const fields: ExpressionField[] = []
   const patterns: PatternField[] = []
+  let eye: PatternField | undefined
   let mouth: PatternField | undefined
   let tongue: { value: number; offset: number } | undefined
   let version = ''
@@ -71,6 +72,15 @@ async function statusFields(
         encoding: 'fixint',
         choices: browPatterns,
       })
+    } else if (key === 'eyesPtn' && tag !== undefined && tag < eyePatterns.length) {
+      eye = {
+        id: 'status.eyesPtn',
+        label: 'Eye pattern',
+        value: reader.natural(),
+        offset,
+        encoding: 'fixint',
+        choices: eyePatterns,
+      }
     } else if (key === 'mouthPtn' && tag !== undefined && tag < mouthPatterns.length) {
       mouth = {
         id: 'status.mouthPtn',
@@ -106,6 +116,8 @@ async function statusFields(
   })
   reader.finish()
   if (version !== block.formatVersion) return opaqueStatus
+  // Bind the eye selection only with its validated openness and blink controls.
+  if (eye && fields.length === 3) patterns.push(eye)
   // Keep independent or nonstandard tongue states opaque. A Maker mouth
   // selection must update both bytes, even if they are far apart in the map.
   if (mouth && tongue && tongue.value === tongueState(mouth.value))

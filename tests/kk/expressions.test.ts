@@ -118,14 +118,28 @@ it('does not interpret unsupported pattern IDs or independent tongue data', asyn
   for (const source of [
     card('KKS', defaults),
     card('KK', { ...defaults, version: '0.0.1' }),
-    card('KK', { ...defaults, eyebrowPtn: 17, mouthPtn: 40 }),
-    card('KK', { ...defaults, eyebrowPtn: 0.5, tongueState: 2 }),
-    card('KK', { mouthPtn: 0 }),
-    card('KK', { mouthPtn: 21, tongueState: 0 }),
-    card('KK', { mouthPtn: 0, tongueState: false }),
+    card('KK', { eyesPtn: 33 }),
+    card('KK', { eyesPtn: 0.5 }),
+    card('KK', { eyesPtn: -1 }),
+    card('KK', { eyesPtn: 128 }),
   ]) {
     const asset = await inspectFile(source, 'card.png')
     expect(asset.fields.filter((f) => f.encoding === 'fixint')).toEqual([])
+    await expect(prepareCopy(source, [{ field: 'status.eyesPtn', value: 1 }])).rejects.toThrow()
+  }
+  for (const changes of [
+    { ...defaults, eyebrowPtn: 17, mouthPtn: 40 },
+    { ...defaults, eyebrowPtn: 0.5, tongueState: 2 },
+    { mouthPtn: 0 },
+    { mouthPtn: 21, tongueState: 0 },
+    { mouthPtn: 0, tongueState: false },
+  ]) {
+    for (const eyesPtn of [0, 33]) {
+      const asset = await inspectFile(card('KK', { ...changes, eyesPtn }), 'card.png')
+      expect(
+        asset.fields.filter((f) => f.encoding === 'fixint').map((f) => [f.id, f.value]),
+      ).toEqual(eyesPtn === 0 ? [['status.eyesPtn', 0]] : [])
+    }
   }
 })
 
@@ -149,3 +163,34 @@ it('retains the active patterns on Maker replacement and keeps a mouth change at
   expect(w.selected!.asset).toBe(original)
   expect(makerExpressionState(w).mouthPattern).toBe(21)
 })
+
+for (const edition of ['KK', 'KK SP'] as const) {
+  it(
+    'writes the selected ' + edition + ' eye ID independently of its shared morph target',
+    async () => {
+      for (const [a, b] of [
+        [0, 21],
+        [21, 23],
+        [23, 24],
+        [24, 25],
+        [25, 32],
+        [32, 0],
+      ] as const) {
+        const before = card(edition, { ...lick, eyesPtn: a })
+        const expected = card(edition, { ...lick, eyesPtn: b })
+        const asset = await inspectFile(before, 'card.png')
+        const edits = [{ field: 'status.eyesPtn', value: b }]
+        const { copy } = await prepareCopy(before, edits)
+        expect(await copy.arrayBuffer()).toEqual(await expected.blob.arrayBuffer())
+        await verifyCopy(asset, copy, edits)
+        expect(await matchesMakerAssembly(before, expected, undefined, false, true)).toBe(false)
+        expect(await matchesMakerAssembly(before, expected, undefined, true)).toBe(false)
+        expect(await matchesMakerAssembly(before, expected, undefined, true, true)).toBe(true)
+      }
+      for (const value of [-1, 0.5, 33, 128, NaN])
+        await expect(
+          prepareCopy(card(edition), [{ field: 'status.eyesPtn', value }]),
+        ).rejects.toThrow()
+    },
+  )
+}

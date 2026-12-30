@@ -11,6 +11,7 @@ export async function matchesMakerAssembly(
   candidate: Snapshot,
   signal?: AbortSignal,
   liveFace = false,
+  liveEyes = false,
 ) {
   signal?.throwIfAborted()
   if (reference.size !== candidate.size) return false
@@ -38,8 +39,10 @@ export async function matchesMakerAssembly(
         field.tongueOffset !== current.tongueOffset
       )
         return false
-      if (field.value !== current.value)
+      if (field.value !== current.value) {
+        if (field.id === 'status.eyesPtn' && !liveEyes) return false
         edits.push(...patternPatches(reference, field, current.value))
+      }
     }
     for (const [index, field] of before.expressions.entries()) {
       const current = after.expressions[index]!

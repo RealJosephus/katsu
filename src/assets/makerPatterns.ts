@@ -1,5 +1,5 @@
 import type { ByteSource } from '../io/source'
-import { browPatterns, mouthPatterns } from '../formats/kk/patterns'
+import { browPatterns, eyePatterns, mouthPatterns } from '../formats/kk/patterns'
 import { readEyePatterns, type EyePattern } from '../formats/kk/eyePatterns'
 import { readMakerScripts } from './makerScripts'
 import { readObjectFields, type ObjectFields } from './objectFields'
@@ -19,7 +19,7 @@ export interface MakerPatternCatalog {
 
 const menus = {
   cus_eb_ptn: browPatterns.length,
-  cus_e_ptn: 33,
+  cus_e_ptn: eyePatterns.length,
   cus_m_ptn: mouthPatterns.length,
 } as const
 
