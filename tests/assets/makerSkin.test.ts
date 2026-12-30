@@ -6,7 +6,7 @@ import { makerSkinFiles } from '../fixtures/maker'
 it('resolves the full menu set from the selected sibling and flips texture rows once', async () => {
   const { assets, resource } = makerSkinFiles()
   const skin = await readMakerSkin(memorySource(assets), memorySource(resource))
-  expect(skin.size).toBe(21)
+  expect(skin.size).toBe(25)
   for (const name of [
     'menu_top',
     'up',
@@ -15,8 +15,14 @@ it('resolves the full menu set from the selected sibling and flips texture rows 
     'next',
     'toggle_back',
     'toggle_check',
+    'dd_main03',
+    'dd_sub03',
+    'list_line_a03',
+    'sel_01',
   ] as const)
     expect(skin.get(name)).toMatchObject({ width: 32, height: 32 })
+  expect([...skin.get('dd_main03')!.rgba.slice(1, 4)]).toEqual([5, 43, 255])
+  expect([...skin.get('dd_sub03')!.rgba.slice(-3)]).toEqual([87, 51, 255])
   const rule = skin.get('separate')!
   expect([rule.width, rule.height, rule.rgba.length]).toEqual([20, 8, 640])
   expect([...rule.rgba.slice(1, 4)]).toEqual([0, 7, 255])
@@ -46,5 +52,16 @@ it('rejects ambiguous sprite names, mismatched streams and unsupported layouts b
       },
     }
     await expect(readMakerSkin(memorySource(assets), stream)).rejects.toThrow(reason)
+  }
+})
+
+it('requires valid full rectangles and 64-bit local links for packed dropdowns', async () => {
+  for (const offset of [24, 60, 64, 68, 76, 132, 192, 276, 308, 316]) {
+    const { assets, resource } = makerSkinFiles()
+    const base = assets.indexOf('dd_main03') + 12
+    assets.writeUInt32LE(0xffffffff, base + offset)
+    await expect(readMakerSkin(memorySource(assets), memorySource(resource))).rejects.toThrow(
+      /sprite|atlas/,
+    )
   }
 })
