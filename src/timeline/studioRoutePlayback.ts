@@ -318,5 +318,9 @@ export function studioRoutePlayback(
     }
     return result
   }
-  return active ? play(launchDelta) : stopped()
+  // Loading an idle route registers the first copy for LateUpdate. The child
+  // root still has its prefab pose if a consumer reads it earlier that frame.
+  return active
+    ? play(launchDelta)
+    : stopped(program, { localPosition: [0, 0, 0], localRotation: [0, 0, 0, 1] })
 }

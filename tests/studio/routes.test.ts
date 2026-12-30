@@ -315,6 +315,8 @@ it('holds pauses and stops, restarts on command, and separates early and late or
   const early = studioRouteMotion(root, saved, steps, 'update').childRoot
   const late = studioRouteMotion(root, saved, steps).childRoot
   const at = (i: number) => late.route(steps[i]!.time)
+  expect(early.route(steps[0]!.time).rotation).toEqual([0, 0, 0, 1])
+  expect(at(0).rotation).toEqual(studioRotation([0, 90, 0]))
   expect(at(0).position).toEqual([0, 0, 0])
   expect(early.route(steps[1]!.time).rotation).toEqual(at(0).rotation)
   expect(at(1).rotation).not.toEqual(at(0).rotation)
