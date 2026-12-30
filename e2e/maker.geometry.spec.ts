@@ -80,7 +80,7 @@ for (const level of ['core', 'compatibility'] as const) {
             usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
           })
           const rest = [Float64Array.from(identity)]
-          async function draw(x: number, hover = false, delta?: Float32Array) {
+          async function draw(x: number, hover = false, delta?: Float32Array, hide = false) {
             const world = x === 0 ? rest : [Float64Array.from(identity)]
             if (x !== 0) world[0]![12] = x
             const stream = renderer.draw(
@@ -89,6 +89,7 @@ for (const level of ['core', 'compatibility'] as const) {
               world,
               hover ? { targets: [0], color: [1, 0, 0, 1] } : undefined,
               delta && new Map([[0, { delta }]]),
+              hide ? new Set([0]) : undefined,
             )[0]!
             const encoder = device.createCommandEncoder()
             encoder.copyTextureToBuffer(
@@ -117,6 +118,8 @@ for (const level of ['core', 'compatibility'] as const) {
             await draw(0),
             await draw(0, false, Float32Array.of(1, 0, 0, 1, 0, 0, 1, 0, 0)),
             await draw(0),
+            await draw(0, true, undefined, true),
+            await draw(0, true),
           ]
           renderer.destroy()
           target.destroy()
@@ -233,6 +236,16 @@ for (const level of ['core', 'compatibility'] as const) {
           workspace.undo()
           await tick()
           expressionFrames.push(mounted.frames)
+          workspace.commitFields([{ field: 'status.eyebrowPtn', value: 1 }])
+          await tick()
+          const selected = mounted.frames
+          workspace.undo()
+          const start = performance.now()
+          while (performance.now() - start < 180) await tick()
+          await tick()
+          const settled = mounted.frames
+          await tick()
+          const after = mounted.frames
           workspace.clear()
           const hidden = mounted.canvas.hidden
           control.abort()
@@ -242,6 +255,9 @@ for (const level of ['core', 'compatibility'] as const) {
           return {
             camera,
             counts,
+            selected,
+            settled,
+            after,
             expressionFrames,
             frames,
             hidden,
@@ -262,7 +278,13 @@ for (const level of ['core', 'compatibility'] as const) {
             'KK',
             false,
             encode(
-              { version: '0.0.0', eyesOpenMax: 0.75, eyesBlink: false, mouthOpenMax: 0.25 },
+              {
+                version: '0.0.0',
+                eyesOpenMax: 0.75,
+                eyesBlink: false,
+                mouthOpenMax: 0.25,
+                eyebrowPtn: 0,
+              },
               { forceFloat32: true },
             ),
           ),
@@ -284,6 +306,11 @@ for (const level of ['core', 'compatibility'] as const) {
     expect(result.frames[4]).toEqual(result.frames[0])
     expect(result.frames[5]).toEqual(result.frames[1])
     expect(result.frames[6]).toEqual(result.frames[0])
+    expect(result.frames[7]).toEqual([0, 0, 0, 0, 0, 0, 0, 0, -0.875])
+    expect(result.frames[8]).toEqual(result.frames[3])
+    expect(result.selected).toBeGreaterThan(11)
+    expect(result.settled).toBeGreaterThan(result.selected)
+    expect(result.after).toBe(result.settled)
     expect(result.counts).toEqual([1, 2, 3, 4, 5])
     expect(result.camera).toEqual({
       accepted: false,

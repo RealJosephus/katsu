@@ -1,3 +1,4 @@
+import { tongueState } from '../formats/kk/patterns'
 import type { FaceControl, FaceTarget, MakerFace } from '../assets/makerFace'
 import { shapeEvaluator } from './shapes'
 
@@ -172,6 +173,47 @@ export interface MakerFaceRig {
   readonly renderers: ReadonlyMap<number, bigint>
   readonly gaze: MakerGaze
   readonly patterns: FaceAmounts
+  /** Slots from the head and body assemblies can share the same mesh name. */
+  readonly tongue?: { readonly head: number; readonly body: number }
+}
+
+/** Resolve the active renderer immediately. The two tongue meshes use
+ * different bones and only the head mesh is a facial morph target. */
+export function bindMakerPatterns(rig: MakerFaceRig, meshCount: number, initial: MakerExpression) {
+  const { tongue } = rig
+  if (tongue) {
+    const id = rig.renderers.get(tongue.head)
+    if (
+      ![tongue.head, tongue.body].every((n) => Number.isInteger(n) && n >= 0 && n < meshCount) ||
+      rig.renderers.has(tongue.body) ||
+      !rig.data.targets.some(
+        (t) => t.rendererId === id && t.bindings.some((b) => b.control === 'mouth'),
+      )
+    )
+      throw new Error('Unmatched Maker tongue renderers')
+  } else if (initial.mouthPattern !== undefined) throw new Error('Missing Maker tongue renderers')
+  const hideHead = tongue && new Set([tongue.head])
+  const hideBody = tongue && new Set([tongue.body])
+  const resolve = (state: MakerExpression) => ({
+    eyes: rig.patterns.eyes,
+    brows: state.browPattern ?? rig.patterns.brows,
+    mouth: state.mouthPattern ?? rig.patterns.mouth,
+  })
+  let current = resolve(initial)
+  const blend = createPatternBlend(current)
+  return {
+    select(state: MakerExpression) {
+      current = resolve(state)
+      blend.select(current)
+    },
+    advance: blend.advance,
+    get active() {
+      return blend.active
+    },
+    get hidden(): ReadonlySet<number> | undefined {
+      return tongueState(current.mouth) ? hideHead : hideBody
+    },
+  }
 }
 
 /** Validate the assembled mesh order once. Return new deltas only for parts

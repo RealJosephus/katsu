@@ -6,6 +6,7 @@ import type { MakerCurves } from '../../../assets/makerCurves'
 import { makerExpressionState, makerShapeState } from '../../../document/maker'
 import {
   bindMakerFace,
+  bindMakerPatterns,
   createMakerBlink,
   faceAmounts,
   type MakerFaceRig,
@@ -51,6 +52,8 @@ export async function mountMakerPreview(
   const blink = face && createMakerBlink(face.data.blink)
   let lastFace: ReadonlyMap<number, FaceDelta> | undefined
   let expression = face && makerExpressionState(workspace)
+  const patterns = face && expression && bindMakerPatterns(face, model.meshes.length, expression)
+  let blendTime = performance.now()
   const canvas = document.createElement('canvas')
   canvas.width = 1296
   canvas.height = 1080
@@ -107,14 +110,18 @@ export async function mountMakerPreview(
       canvas.hidden = true
       return
     }
-    if (dirty && face) expression = makerExpressionState(workspace)
     const next = dirty || !previous ? makerShapeState(workspace) : previous
     dirty = false
     let deltas: ReadonlyMap<number, FaceDelta> | undefined
-    if (face && expression && evaluate && blink) {
-      const rate = expression.blink ? blink(performance.now() / 1000) : 1
-      deltas = evaluate(faceAmounts(face.data.correction, face.gaze, expression, rate))
-      if (expression.blink) schedule()
+    if (face && expression && evaluate && blink && patterns) {
+      const now = performance.now()
+      const rate = expression.blink ? blink(now / 1000) : 1
+      deltas = evaluate(
+        faceAmounts(face.data.correction, face.gaze, expression, rate),
+        patterns.advance((now - blendTime) / 1000),
+      )
+      blendTime = now
+      if (expression.blink || patterns.active) schedule()
     }
     const unchanged =
       previous === next ||
@@ -130,6 +137,7 @@ export async function mountMakerPreview(
       world,
       settings?.enabled && targets ? { targets, color: settings.color } : undefined,
       deltas,
+      patterns?.hidden,
     )
     lastFace = deltas
     lastCamera = camera
@@ -147,6 +155,11 @@ export async function mountMakerPreview(
       navigation?.cancel()
       hover = undefined
       previous = undefined
+    } else if (patterns) {
+      // Record each request even when multiple edits share one display frame.
+      expression = makerExpressionState(workspace)
+      if (!patterns.active) blendTime = performance.now()
+      patterns.select(expression)
     }
     schedule()
   }

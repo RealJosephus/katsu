@@ -9,6 +9,7 @@ import { Workspace, changes } from '../../src/document/workspace'
 import { memorySource } from '../../src/io/source'
 import {
   bindMakerFace,
+  bindMakerPatterns,
   createMakerBlink,
   createPatternBlend,
   faceAmounts,
@@ -195,4 +196,32 @@ it('accumulates shared channels in source order without rounding the complement 
   expect(c.get(2)).toBe(a.get(2))
   const d = evaluate(amounts, blend.advance(1))
   expect(evaluate({ ...amounts }, blend.advance(1))).toBe(d)
+})
+
+it('switches the two bound tongue renderers immediately and rejects mismatched slots', async () => {
+  const decode = await createBlockDecoder(await readFile('src/assets/generated/blocks.wasm'))
+  const data = await readMakerFace(memorySource(faceFixture()), decode)
+  const renderers = new Map(data.targets.map((t, i) => [i, t.rendererId]))
+  const base = { data, renderers, gaze, patterns: { brows: 0, eyes: 1, mouth: 0 } }
+  const initial = { ...controls, browPattern: 5, mouthPattern: 21 }
+  const choice = bindMakerPatterns({ ...base, tongue: { head: 2, body: 3 } }, 4, initial)
+  expect(choice.hidden).toEqual(new Set([2]))
+  expect(choice.advance(0)).toEqual({ eyes: 1, brows: 5, mouth: 21 })
+  choice.select({ ...initial, mouthPattern: 22 })
+  expect(choice.hidden).toEqual(new Set([3]))
+  expect(choice.advance(0).mouth).toEqual({ from: 21, to: 22, rate: 0 })
+  choice.select(initial)
+  expect(choice.hidden).toEqual(new Set([2]))
+  expect(choice.advance(1).mouth).toBe(21)
+  expect(() => bindMakerPatterns(base, 4, initial)).toThrow(/tongue/)
+  for (const [head, body] of [
+    [2, 2],
+    [2, 1],
+    [1, 3],
+    [2, 4],
+    [-1, 3],
+  ] as const)
+    expect(() => bindMakerPatterns({ ...base, tongue: { head, body } }, 4, initial)).toThrow(
+      /tongue/,
+    )
 })

@@ -29,6 +29,7 @@ export interface MakerMesh extends SkinSource {
 }
 
 interface Part {
+  slot: number
   skin: SkinPart
   mesh: MakerMesh
   uv: GPUBuffer
@@ -215,7 +216,7 @@ export async function createMakerRenderer(
       magFilter: 'linear',
       minFilter: 'linear',
     })
-    for (const mesh of meshes) {
+    for (const [slot, mesh] of meshes.entries()) {
       signal?.throwIfAborted()
       const count = mesh.positions.length / 3
       checkVector(mesh.uv, count * 2, 'texture coordinates')
@@ -227,6 +228,7 @@ export async function createMakerRenderer(
       }
       if (!mesh.surfaces.length) throw new Error('Missing Maker surface')
       const part: Part = {
+        slot,
         skin: own(skin.prepare(mesh, signal)),
         mesh,
         uv: buffer(mesh.uv, GPUBufferUsage.VERTEX),
@@ -286,6 +288,7 @@ export async function createMakerRenderer(
       world: readonly Float64Array[],
       selection?: HighlightSelection,
       face?: ReadonlyMap<number, FaceDelta>,
+      hidden?: ReadonlySet<number>,
     ) {
       signal?.throwIfAborted()
       if (disposed) throw new Error('Inactive Maker renderer')
@@ -364,6 +367,7 @@ export async function createMakerRenderer(
       pass.setPipeline(pipeline)
       pass.setBindGroup(0, view)
       for (const { part, group, indices, count } of commands) {
+        if (hidden?.has(part.slot)) continue
         pass.setVertexBuffer(0, streams.get(part)!)
         pass.setVertexBuffer(1, part.uv)
         pass.setBindGroup(1, group)
@@ -374,7 +378,7 @@ export async function createMakerRenderer(
         pass.setPipeline(overlay)
         pass.setBindGroup(0, overlayView)
         for (const part of parts) {
-          if (!part.overlay) continue
+          if (!part.overlay || hidden?.has(part.slot)) continue
           const colors = part.overlay.paint(selection)
           if (!colors) continue
           queue.writeBuffer(part.overlay.colors, 0, colors)
