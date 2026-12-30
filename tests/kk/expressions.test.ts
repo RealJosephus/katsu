@@ -194,3 +194,23 @@ for (const edition of ['KK', 'KK SP'] as const) {
     },
   )
 }
+
+it('retains the active eye ID on Maker replacement and restores it through history', async () => {
+  const w = new Workspace()
+  const first = await inspectFile(card('KK', defaults), 'first.png')
+  const next = await inspectFile(card('KK', { ...defaults, eyesPtn: 32 }), 'next.png')
+  w.add([first])
+  w.commitFields([{ field: 'status.eyesPtn', value: 25 }])
+  replaceMakerCard(w, next, w.capture())
+  expect(makerExpressionState(w).eyePattern).toBe(25)
+  expect(changes(w.selected!)).toEqual([{ field: 'status.eyesPtn', value: 25 }])
+  w.undo()
+  expect(w.selected!.asset).toBe(first)
+  expect(makerExpressionState(w).eyePattern).toBe(25)
+  w.undo()
+  expect(makerExpressionState(w).eyePattern).toBe(0)
+  w.redo()
+  w.redo()
+  expect(w.selected!.asset).toBe(next)
+  expect(makerExpressionState(w).eyePattern).toBe(25)
+})

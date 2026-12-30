@@ -1,3 +1,4 @@
+import type { bindMakerEyes } from './makerEyes'
 import { tongueState } from '../formats/kk/patterns'
 import type { FaceControl, FaceTarget, MakerFace } from '../assets/makerFace'
 import { shapeEvaluator } from './shapes'
@@ -10,6 +11,7 @@ export interface MakerExpression {
   readonly eyes: number
   readonly mouth: number
   readonly blink: boolean
+  readonly eyePattern?: number
   readonly browPattern?: number
   readonly mouthPattern?: number
   /** Changing the slider after disabling blinks also sets a forced open rate. */
@@ -179,7 +181,12 @@ export interface MakerFaceRig {
 
 /** Resolve the active renderer immediately. The two tongue meshes use
  * different bones and only the head mesh is a facial morph target. */
-export function bindMakerPatterns(rig: MakerFaceRig, meshCount: number, initial: MakerExpression) {
+export function bindMakerPatterns(
+  rig: MakerFaceRig,
+  meshCount: number,
+  initial: MakerExpression,
+  eyes?: ReturnType<typeof bindMakerEyes>,
+) {
   const { tongue } = rig
   if (tongue) {
     const id = rig.renderers.get(tongue.head)
@@ -194,8 +201,16 @@ export function bindMakerPatterns(rig: MakerFaceRig, meshCount: number, initial:
   } else if (initial.mouthPattern !== undefined) throw new Error('Missing Maker tongue renderers')
   const hideHead = tongue && new Set([tongue.head])
   const hideBody = tongue && new Set([tongue.body])
+  function selectEye(state: MakerExpression) {
+    if (eyes) {
+      if (state.eyePattern === undefined) throw new Error('Missing Maker eye selection')
+      return eyes.select(state.eyePattern)
+    }
+    if (state.eyePattern) throw new Error('Missing Maker eye assembly')
+  }
+  let eye = selectEye(initial)
   const resolve = (state: MakerExpression) => ({
-    eyes: rig.patterns.eyes,
+    eyes: eye?.pattern.morph ?? rig.patterns.eyes,
     brows: state.browPattern ?? rig.patterns.brows,
     mouth: state.mouthPattern ?? rig.patterns.mouth,
   })
@@ -203,12 +218,16 @@ export function bindMakerPatterns(rig: MakerFaceRig, meshCount: number, initial:
   const blend = createPatternBlend(current)
   return {
     select(state: MakerExpression) {
+      eye = selectEye(state)
       current = resolve(state)
       blend.select(current)
     },
     advance: blend.advance,
     get active() {
       return blend.active
+    },
+    get eye() {
+      return eye
     },
     get hidden(): ReadonlySet<number> | undefined {
       return tongueState(current.mouth) ? hideHead : hideBody

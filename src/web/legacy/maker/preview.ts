@@ -1,5 +1,8 @@
+import type { EyeTexture } from '../../../assets/makerEyes'
+import type { MakerPatternCatalog } from '../../../assets/makerPatterns'
+import { bindMakerEyes, type EyeSelection } from '../../../scene/makerEyes'
 import { mountCameraSlots, type MakerCamOptions } from './slots'
-import { makerClip, type MakerCamera } from '../../../scene/makerCamera'
+import { makerClip, makerCameraPosition, type MakerCamera } from '../../../scene/makerCamera'
 import { bindMakerCamera } from './camera'
 import type { SliderHighlight } from '../../../formats/kk/sliderHighlight'
 import type { MakerCurves } from '../../../assets/makerCurves'
@@ -28,6 +31,10 @@ export type MakerModel = (
   readonly calibration: readonly BodyResponse[]
   readonly meshes: readonly MakerMesh[]
   readonly face?: MakerFaceRig
+  readonly eyes?: {
+    readonly catalog: MakerPatternCatalog
+    readonly textures: ReadonlyMap<string, EyeTexture>
+  }
   readonly highlights?: {
     readonly settings: SliderHighlight
     readonly bindings: ReadonlyMap<string, readonly number[]>
@@ -52,7 +59,21 @@ export async function mountMakerPreview(
   const blink = face && createMakerBlink(face.data.blink)
   let lastFace: ReadonlyMap<number, FaceDelta> | undefined
   let expression = face && makerExpressionState(workspace)
-  const patterns = face && expression && bindMakerPatterns(face, model.meshes.length, expression)
+  const eyes = model.eyes && bindMakerEyes(model.meshes, model.eyes.catalog.eyes)
+  if (eyes && model.eyes) {
+    if (!face || !model.camera || eyes.iris.some((i) => !model.meshes[i]!.iris))
+      throw new Error('Incomplete Maker eye assembly')
+    for (const pattern of model.eyes.catalog.eyes) {
+      if (
+        (pattern.overlay && model.eyes.textures.get(pattern.overlay.name)?.repeat !== false) ||
+        (pattern.special && model.eyes.textures.get(pattern.special.texture.name)?.repeat !== true)
+      )
+        throw new Error('Missing or incompatible Maker eye texture')
+    }
+  }
+  let lastEye: EyeSelection | undefined
+  const patterns =
+    face && expression && bindMakerPatterns(face, model.meshes.length, expression, eyes)
   let blendTime = performance.now()
   const canvas = document.createElement('canvas')
   canvas.width = 1296
@@ -69,7 +90,13 @@ export async function mountMakerPreview(
   const context = canvas.getContext('webgpu')
   if (!context) throw new Error('Maker requires a WebGPU canvas')
   const format = navigator.gpu.getPreferredCanvasFormat()
-  const renderer = await createMakerRenderer(device, format, model.meshes, signal)
+  const renderer = await createMakerRenderer(
+    device,
+    format,
+    model.meshes,
+    signal,
+    model.eyes?.textures,
+  )
   const settings = model.highlights?.settings
   let camera = model.camera
   let lastCamera: MakerCamera | undefined
@@ -121,14 +148,23 @@ export async function mountMakerPreview(
         patterns.advance((now - blendTime) / 1000),
       )
       blendTime = now
-      if (expression.blink || patterns.active) schedule()
+      if (expression.blink || patterns.active || patterns.eye?.animated) schedule()
     }
     const unchanged =
       previous === next ||
       (previous &&
         previous.widthLast === next.widthLast &&
         next.values.every((v, i) => previous!.values[i] === v))
-    if (unchanged && lastHover === hover && lastCamera === camera && lastFace === deltas) return
+    const eye = patterns?.eye
+    if (
+      !eye?.animated &&
+      eye === lastEye &&
+      unchanged &&
+      lastHover === hover &&
+      lastCamera === camera &&
+      lastFace === deltas
+    )
+      return
     if (!unchanged || !world) world = pose(next.values, next.widthLast).world
     const targets = hover && model.highlights?.bindings.get(hover)
     renderer.draw(
@@ -138,7 +174,11 @@ export async function mountMakerPreview(
       settings?.enabled && targets ? { targets, color: settings.color } : undefined,
       deltas,
       patterns?.hidden,
+      eye && camera
+        ? { selection: eye, seconds: blendTime / 1000, position: makerCameraPosition(camera) }
+        : undefined,
     )
+    lastEye = eye
     lastFace = deltas
     lastCamera = camera
     lastHover = hover
@@ -190,6 +230,7 @@ export async function mountMakerPreview(
     signal.addEventListener('abort', destroy, { once: true })
     void device.lost.then((info) => fail(new Error('Maker device lost: ' + info.message)))
     return {
+      eyeMenu: model.eyes?.catalog.eyes,
       canvas,
       destroy,
       setCameraPanel(enabled: boolean) {

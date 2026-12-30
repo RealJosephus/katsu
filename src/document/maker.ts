@@ -52,6 +52,7 @@ export function makerValue(workspace: Workspace, field: Field) {
   return value
 }
 
+const eyePatternKey = 'status.eyesPtn'
 const browPatternKey = 'status.eyebrowPtn'
 const mouthPatternKey = 'status.mouthPtn'
 const eyeKey = 'status.eyesOpenMax'
@@ -67,6 +68,7 @@ export function expressionFields(fields: ReadonlyMap<string, Field>) {
       eyes,
       mouth,
       blink,
+      eyePattern: fields.get(eyePatternKey),
       browPattern: fields.get(browPatternKey),
       mouthPattern: fields.get(mouthPatternKey),
     }
@@ -88,6 +90,7 @@ export function makerExpressionState(workspace: Workspace): MakerExpression {
     mouth: makerValue(workspace, fields.mouth),
     blink: makerValue(workspace, fields.blink) === 1,
     eyesLast,
+    ...(fields.eyePattern && { eyePattern: makerValue(workspace, fields.eyePattern) }),
     ...(fields.browPattern && { browPattern: makerValue(workspace, fields.browPattern) }),
     ...(fields.mouthPattern && { mouthPattern: makerValue(workspace, fields.mouthPattern) }),
   }
@@ -113,6 +116,7 @@ export function replaceMakerCard(
   workspace.replace(asset, intent, [
     ...(state.eyesLast ? [blink, eyes] : [eyes, blink]),
     { field: mouthKey, value: state.mouth },
+    ...(state.eyePattern === undefined ? [] : [{ field: eyePatternKey, value: state.eyePattern }]),
     ...(state.browPattern === undefined
       ? []
       : [{ field: browPatternKey, value: state.browPattern }]),

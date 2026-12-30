@@ -1,3 +1,4 @@
+import { bindMakerEyes } from '../../src/scene/makerEyes'
 import { readFile } from 'node:fs/promises'
 import { encode } from '@msgpack/msgpack'
 import { expect, it } from 'vitest'
@@ -224,4 +225,45 @@ it('switches the two bound tongue renderers immediately and rejects mismatched s
     expect(() => bindMakerPatterns({ ...base, tongue: { head, body } }, 4, initial)).toThrow(
       /tongue/,
     )
+})
+
+it('changes eye materials immediately even when the new ID has the same morph pair', async () => {
+  const decode = await createBlockDecoder(await readFile('src/assets/generated/blocks.wasm'))
+  const data = await readMakerFace(memorySource(faceFixture()), decode)
+  const renderers = new Map(data.targets.map((t, i) => [i, t.rendererId]))
+  const base = { data, renderers, gaze, patterns: { brows: 0, eyes: 0, mouth: 0 } }
+  const normal = { id: 0, morph: 0, showBase: true, showIris: true }
+  const mark = {
+    ...normal,
+    id: 24,
+    morph: 2,
+    overlay: { archive: 'chara/mt_eye_00.unity3d', name: 'Star' },
+  }
+  const heart = { ...mark, id: 25, overlay: { ...mark.overlay, name: 'Heart' } }
+  const meshes = [
+    'cf_O_eyeline',
+    'cf_O_eyeline_low',
+    'cf_Ohitomi_L',
+    'cf_Ohitomi_R',
+    'cf_Ohitomi_L02',
+    'cf_Ohitomi_R02',
+    'cf_O_gag_eye_00',
+    'cf_O_gag_eye_01',
+    'cf_O_gag_eye_02',
+  ].map((name) => ({ name }))
+  const eyes = bindMakerEyes(meshes, [heart, normal, mark])
+  const choice = bindMakerPatterns(base, meshes.length, { ...controls, eyePattern: 0 }, eyes)
+  choice.select({ ...controls, eyePattern: 24 })
+  const mid = choice.advance(0.05).eyes
+  expect(mid).toMatchObject({ from: 0, to: 2 })
+  expect(choice.eye?.pattern).toBe(mark)
+  choice.select({ ...controls, eyePattern: 25 })
+  expect(choice.advance(0).eyes).toEqual(mid)
+  expect(choice.eye?.pattern).toBe(heart)
+  expect(choice.advance(1).eyes).toBe(2)
+  expect(choice.active).toBe(false)
+  expect(() => bindMakerPatterns(base, meshes.length, controls, eyes)).toThrow(/selection/)
+  expect(() => bindMakerPatterns(base, meshes.length, { ...controls, eyePattern: 24 })).toThrow(
+    /assembly/,
+  )
 })

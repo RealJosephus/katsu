@@ -38,6 +38,12 @@ function dot(a: Point, b: Point) {
   return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
+export function makerCameraPosition(camera: MakerCamera): Point {
+  const { forward } = axes(camera)
+  const at = (i: 0 | 1 | 2) => f(f(camera.target[i]) - f(forward[i] * f(camera.distance)))
+  return [at(0), at(1), at(2)]
+}
+
 /** Convert the Maker's left-handed camera basis to WebGPU clip depth. */
 export function makerClip(camera: MakerCamera) {
   // The host stores its camera in single precision. Use the same coordinates
