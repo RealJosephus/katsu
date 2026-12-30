@@ -3,6 +3,16 @@ import { readSceneAnimation } from '../../src/document/scene'
 import { readStudio } from '../../src/formats/studio'
 import { readRouteControls } from '../../src/formats/studio/routes'
 import { memorySource } from '../../src/io/source'
+import { createMotion } from '../../src/timeline/motion'
+import { createPlayback } from '../../src/timeline/playback'
+import { studioMotion } from '../../src/timeline/studio'
+import {
+  mountStudioMotion,
+  studioHierarchy,
+  studioRoot,
+  studioRotation,
+} from '../../src/timeline/studioRig'
+import { studioRouteGuides, studioStoppedRoute } from '../../src/timeline/studioRoute'
 import { sampleStudio } from '../fixtures/studio'
 
 async function routeScene(version: string, count = 2, color = '{"a":0.5,"b":1.5,"r":0.3}') {
@@ -178,5 +188,94 @@ it('checks structural flags and color while indexing and point scalars on demand
     await expect(readStudio(memorySource(await routeScene('1.0.4.2', 0, color)))).rejects.toThrow(
       'color',
     )
+  }
+})
+
+it('resets the child hierarchy at the first orientation without rewriting guide values', async () => {
+  const raw = await routeScene('1.0.4.2', 3)
+  const { pointData } = (await readStudio(memorySource(raw))).routeIndex.get(10)!
+  raw[pointData.offset + 4 + 94 + 92] = 0 // The second point starts with an uninitialized curve.
+  const file = memorySource(raw)
+  const scene = await readSceneAnimation(file)
+  const controls = await readRouteControls(file, scene.routeIndex.get(10)!)
+  const root = studioRoot(scene.objects[0]!, ['position', 'rotation'])
+  expect(() => studioStoppedRoute(root, controls)).toThrow('requires playback')
+  expect(() => studioRouteGuides(root, { ...controls, key: 42 })).toThrow('Stale')
+  expect(() => studioRouteGuides(root, { ...controls, points: [] })).toThrow('Incomplete')
+  const route = studioStoppedRoute(root, controls, 'reset')
+  const rotation = studioRotation([0, 90, 0])
+  expect(route.points[0]).toMatchObject({
+    linked: false,
+    initialized: false,
+    point: {
+      position: [0, 0, 0],
+      rotation,
+      localGuide: ['rotation'],
+      guideOnly: { position: [-1, 2, 3], scale: [2, 1, 0.5] },
+    },
+    aid: { position: [5, 2, 3], rotation: [0, 0, 0, 1], guideOnly: { rotation } },
+  })
+  expect(route.points[1]).toMatchObject({
+    linked: true,
+    initialized: true,
+    point: {
+      position: [-2, 2, 3],
+      rotation: [0, 0, 0, 1],
+      localGuide: ['position'],
+      guideOnly: { rotation },
+    },
+    aid: { position: [1, -1, -1.5], parent: route.points[1]!.point.id },
+  })
+  expect(controls.active).toBe(true)
+  expect(controls.points[1]!.aid).toMatchObject({ position: [6, 2, 3], initialized: false })
+  const tree = studioHierarchy(
+    scene.objects,
+    () => ['position', 'rotation'],
+    undefined,
+    (_, o) => (o.kind === 4 ? route : undefined),
+  )
+  expect(tree.unavailable).toEqual([])
+  expect(tree.unmounted).toEqual([])
+  expect(tree.mounts.at(-1)).toMatchObject({ id: 'object/11', parent: route.childRoot.id })
+  const program = mountStudioMotion(
+    studioMotion([], { sceneId: 'path', objects: scene.objects }),
+    'path',
+    tree.mounts,
+  )
+  const frame = createMotion(program).sample(createPlayback().current)
+  expect(frame.issues).toEqual([])
+  const childRoot = program.channels.get(route.childRoot.id)!
+  expect(frame.value(childRoot.position)).toEqual([0, 0, 0])
+  expect(frame.value(childRoot.rotation)).toEqual(rotation)
+})
+
+it('keeps initialized aids and gives legacy and empty routes their native runtime defaults', async () => {
+  for (const [version, count] of [
+    ['1.0.4.2', 2],
+    ['1.0.0', 2],
+    ['1.0.0', 0],
+  ] as const) {
+    const file = memorySource(await routeScene(version, count))
+    const scene = await readStudio(file)
+    const controls = await readRouteControls(file, scene.routeIndex.get(10)!)
+    const root = studioRoot(scene.objects[0]!, [])
+    const route = studioStoppedRoute(root, controls, controls.active ? 'reset' : 'load')
+    if (!count) {
+      expect(route.points).toHaveLength(1)
+      expect(route.points[0]).toMatchObject({
+        source: null,
+        speed: 2,
+        easeType: 21,
+        connection: 0,
+        aid: { position: [1, 1, 1] },
+      })
+      expect(route.childRoot.rotation).toEqual([0, 0, 0, 1])
+      expect(controls.points).toEqual([])
+    } else if (version === '1.0.0') {
+      expect(route.points[1]!.aid.position).toEqual([1, 1, 1])
+      expect(controls.points[1]!.aid).toBeNull()
+    } else {
+      expect(route.points[1]!.aid.position).toEqual([6, 2, 3])
+    }
   }
 })
