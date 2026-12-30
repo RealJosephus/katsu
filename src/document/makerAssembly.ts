@@ -48,6 +48,9 @@ export async function matchesMakerAssembly(
   if (live.face) {
     if (before.expressions.length !== 3 || after.expressions.length !== 3) return false
     if (before.patterns.length !== after.patterns.length) return false
+    // A live eye rig must be able to resolve its initial selection even when
+    // the two cards happen to contain identical opaque pattern bytes.
+    if (live.eyes && !before.patterns.some((field) => field.id === 'status.eyesPtn')) return false
     for (const [index, field] of before.patterns.entries()) {
       const current = after.patterns[index]!
       if (

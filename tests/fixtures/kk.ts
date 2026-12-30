@@ -125,6 +125,7 @@ export function trackingCard(
     neckTargetAngle: 0,
     eyesTargetType: 0,
     nested: { eyesLookPtn: 4, neckTargetAngle: 11 },
+    eyesPtn: 0,
     eyesBlink: true,
     eyesTargetRange: 1,
     neckLookPtn: 3,

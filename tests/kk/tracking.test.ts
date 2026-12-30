@@ -34,6 +34,13 @@ for (const edition of ['KK', 'KK SP'] as const) {
     expect(fields.get(neck)?.choices).toHaveLength(11)
     expect(fields.get(eye)?.value).toBe(0)
     expect(fields.get(neck)?.value).toBe(0)
+    expect(
+      await matchesMakerAssembly(source, source, undefined, {
+        face: true,
+        eyes: true,
+        foreground: true,
+      }),
+    ).toBe(true)
     for (const part of ['eyes', 'neck']) {
       const rows =
         part === 'eyes'
@@ -151,4 +158,21 @@ it('preserves active tracking across a Maker replacement and keeps independent f
     }).blob.arrayBuffer(),
   )
   expect(makerFields(b).get(eye)?.value).toBe(8)
+})
+
+it('requires a selectable eye pattern before mounting live eye materials', async () => {
+  for (const eyesPtn of [undefined, 33, 0.5]) {
+    const source = card({ eyesPtn })
+    expect(await matchesMakerAssembly(source, source, undefined, { face: true })).toBe(true)
+    expect(await matchesMakerAssembly(source, source, undefined, { face: true, eyes: true })).toBe(
+      false,
+    )
+    expect(
+      await matchesMakerAssembly(source, source, undefined, {
+        face: true,
+        eyes: true,
+        foreground: true,
+      }),
+    ).toBe(false)
+  }
 })
