@@ -39,6 +39,7 @@ export async function readObjectLinks(
   file: SerializedFile,
   pathId: bigint,
   signal?: AbortSignal,
+  capture?: (field: string, layout: FieldLayout, bytes: DataView) => void,
 ): Promise<ObjectLinks> {
   signal?.throwIfAborted()
   assertOrigin(source, file.metadata)
@@ -55,6 +56,13 @@ export async function readObjectLinks(
   let cursor = range.offset
   let pageStart = cursor
   let page = new Uint8Array()
+  // Only an explicit field projection retains object data. Link scans can still
+  // skip large arrays and stream control fields in small windows.
+  if (capture) {
+    if (range.length > 8 * 1024 * 1024) throw new Error('Object field budget exceeded')
+    page = await source.read(cursor, range.length, signal)
+    if (page.length !== range.length) throw new Error('Incomplete object at PathID ' + pathId)
+  }
   let name: string | null = null
   let nameRange: Span | null = null
   const pointers: ObjectPointer[] = []
@@ -118,7 +126,7 @@ export async function readObjectLinks(
     }
     const { node, children, stride, aligned } = plan
     const start = cursor
-    if (stride !== null) {
+    if (!capture && stride !== null) {
       reserve(stride, field)
       return
     }
@@ -161,7 +169,7 @@ export async function readObjectLinks(
     } else if (node.type === 'Array' || node.type === 'TypelessData') {
       const n = await count(field)
       const element = children[1]!
-      if (element.stride !== null) {
+      if (element.stride !== null && (!capture || !element.children.length)) {
         reserve(byteLength(n, element.stride), field)
       } else {
         if (n > 1000000 - work || n > end - cursor) fail(field, 'Invalid or excessive array size')
@@ -171,6 +179,7 @@ export async function readObjectLinks(
       reserve(node.byteSize, field)
     } else {
       for (const child of children) {
+        if (capture && /[.\[\]]/.test(child.node.name)) fail(field, 'Invalid field name')
         const label =
           child.node.type === 'Array'
             ? field
@@ -180,10 +189,23 @@ export async function readObjectLinks(
         await visit(child, label)
       }
     }
+    if (
+      capture &&
+      (!children.length ||
+        node.type === 'string' ||
+        node.type === 'Array' ||
+        node.type === 'TypelessData')
+    )
+      capture(
+        field,
+        plan,
+        new DataView(page.buffer, page.byteOffset + start - pageStart, cursor - start),
+      )
     if (aligned) align(field)
   }
   await visit(root, '')
   if (cursor !== end) fail('', 'Unexpected trailing object data')
   signal?.throwIfAborted()
+  assertOrigin(source, range)
   return { pathId, range, name, nameRange, pointers, streams }
 }

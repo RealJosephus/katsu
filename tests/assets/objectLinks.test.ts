@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { readObjectLinks } from '../../src/assets/objectLinks'
+import { readObjectFields } from '../../src/assets/objectFields'
 import { readSerializedFile } from '../../src/assets/serialized'
 import { byteSource, memorySource, readSpans } from '../../src/io/source'
 
@@ -160,6 +161,32 @@ async function parse(bytes: Uint8Array) {
 }
 
 describe('Unity v17 object links', () => {
+  it.each([true, false])(
+    'projects typed fields in the same scan, littleEndian=%s',
+    async (little) => {
+      const f = fixture(little)
+      const source = memorySource(f.bytes)
+      const file = await readSerializedFile(source)
+      const fields = await readObjectFields(source, file, key)
+      expect(fields.links).toEqual(await readObjectLinks(source, file, key))
+      expect(fields.flag('flag', 'UInt8')).toBe(true)
+      expect(fields.text('other.m_Name')).toBe('Not the root name')
+      expect(fields.text('m_Name')).toBe('Blue \u2605')
+      expect(fields.count('entries')).toBe(4)
+      expect(fields.int('entries[3].first')).toBe(42)
+      expect(() => fields.int('entries[4].first')).toThrow('Expected int')
+      expect(() => fields.uint('entries[0].first')).toThrow('Expected unsigned int')
+      expect(() => fields.words('entries')).toThrow('packed vector')
+      expect(() => fields.float('flag')).toThrow('Expected float')
+      const changed = { ...source, version: 'changed' }
+      await expect(readObjectFields(changed, file, key)).rejects.toThrow('version')
+      f.bytes[f.body] = 9
+      const invalid = memorySource(f.bytes)
+      const bad = await readObjectFields(invalid, await readSerializedFile(invalid), key)
+      expect(() => bad.flag('flag', 'UInt8')).toThrow('Invalid flag')
+    },
+  )
+
   it.each([true, false])(
     'walks an embedded tree without narrowing IDs, littleEndian=%s',
     async (little) => {
