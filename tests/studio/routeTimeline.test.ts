@@ -11,7 +11,9 @@ import {
 } from '../../src/timeline/studioConstraintEdits'
 import { mountStudioMotion, studioHierarchy } from '../../src/timeline/studioRig'
 import { studioRouteMotion, studioRouteSteps } from '../../src/timeline/studioRouteMotion'
+import { studioScenePlayback, type StudioSceneTick } from '../../src/timeline/studioScenePlayback'
 import { studioTimelineClock } from '../../src/timeline/studioTimeline'
+import { frameTime } from '../../src/timeline/time'
 import { routeScene } from '../fixtures/route'
 
 function track(index: number, x: number) {
@@ -63,7 +65,7 @@ async function setup(pass: 'guides' | 'expressions', conflict = false) {
     (conflict ? track(2, 2) : '') +
     '</root>'
   const { tracks } = readTimeline(new TextEncoder().encode(xml))
-  const bound = studioMotion(tracks, {
+  const context = {
     sceneId: 'test',
     objects,
     constraints: [
@@ -82,7 +84,8 @@ async function setup(pass: 'guides' | 'expressions', conflict = false) {
         positionOffsetZ: '0',
       },
     ],
-  })
+  }
+  const bound = studioMotion(tracks, context)
   const program = mountStudioMotion(bound, 'test', tree.mounts, pass)
   expect(program.unbound).toEqual([])
   expect(program.constraintIssues).toEqual([])
@@ -93,8 +96,87 @@ async function setup(pass: 'guides' | 'expressions', conflict = false) {
   const start = studioSwitchPlayback(beginStudioConstraints(program, init), init)
   const dest = program.channels.get('object/12')!.position
   const path = program.channels.get('object/10/route/children')!.position
-  return { at, clock, start, dest, path }
+  return { at, clock, start, dest, path, context, tracks, controls, points, objects }
 }
+
+it.each(['guides', 'expressions'] as const)(
+  'restores a running scene in native %s order',
+  async (pass) => {
+    const { objects, controls, points, context, dest, path, tracks } = await setup(pass)
+    const ticks: StudioSceneTick[] = Array.from({ length: 27 }, (_, j) => ({
+      time: frameTime(BigInt(j), 32),
+      unscaledSeconds: 1 / 32,
+    }))
+    ticks[21] = { ...ticks[21]!, timeline: 'play' }
+    ticks[23] = { ...ticks[23]!, timeline: 'pause' }
+    ticks[24] = { ...ticks[24]!, timeline: { seek: 0.625 } }
+    ticks[25] = { ...ticks[25]!, timeline: { seek: 0.625 } }
+    ticks[26] = { ...ticks[26]!, timeline: { seek: 1 } }
+    const scale = readTimeline(
+      new TextEncoder().encode(
+        '<root><interpolable owner="Timeline" id="timeScale"><keyframe time="0" value="0.5"/></interpolable></root>',
+      ),
+    )
+    const source = {
+      root: { timeScale: '2' },
+      tracks: [...tracks, { ...scale.tracks[0]!, id: 'speed' }],
+      objects,
+    }
+    const sequence = studioScenePlayback(source, ticks, {}, pass)
+    const moving = objects.map((o) => (o.key === 11 ? { ...o, position: [4, 0, 0] as const } : o))
+    const tree = studioHierarchy(
+      moving,
+      () => ['position', 'rotation'],
+      undefined,
+      (m, o) =>
+        o.kind === 4
+          ? studioRouteMotion(m, { ...controls, points, orient: 0 }, sequence.steps)
+          : undefined,
+    )
+    const bound = studioMotion(source.tracks, context)
+    const mounted = mountStudioMotion(bound, 'test', tree.mounts, pass)
+    const rows = Array.from(sequence.replay(mounted))
+    const expr = pass === 'expressions'
+    expect(rows[7]!.constraints).toBeNull()
+    expect(rows[7]!.frame.value(path)).toEqual([0, 0, expect.closeTo(18 / 32, 5)])
+    expect(rows[8]!.constraints?.state.originals.get('nodesConstraints/5')?.position).toEqual([
+      9, 0, 0,
+    ])
+    expect(rows[8]!.update.value(dest)).toEqual([9, 0, 0])
+    expect(rows[8]!.frame.value(dest)).toEqual(
+      expr ? [4, 0, expect.closeTo(21 / 32, 5)] : [9, 0, 0],
+    )
+    expect(rows[9]!.update.value(dest)).toEqual([4, 0, expect.closeTo(21 / 32, 5)])
+    expect(rows[19]!.step.clock).toBeNull()
+    expect(rows[20]!.step.at.scale).toBe(2)
+    expect(rows[20]!.step.seconds).toBe(1 / 32)
+    expect(rows[21]!.step.seconds).toBe(2 / 32)
+    const src = mounted.channels.get('object/11')!.position
+    expect(rows[21]!.update.value(src)).toEqual([4, 0, 0])
+    expect(rows[21]!.frame.value(src)).toEqual([expr ? 0 : 4, 0, 0])
+    expect(rows[22]!.step.seconds).toBe((expr ? 0.5 : 2) / 32)
+    expect(rows[22]!.step.at.scale).toBe(0.5)
+    expect(rows[23]!.step.clock?.playing).toBe(false)
+    expect(rows[24]!.frame.value(dest)).toEqual([9, 0, 0])
+    expect(rows[25]!.step.seek).toBeUndefined()
+    expect(rows[26]!.command.value(dest)).toEqual([9, 0, 0])
+    expect(rows[26]!.frame.writer(dest)?.owner).toBe(expr ? 'NodesConstraints' : undefined)
+    expect(Array.from(sequence.replay(mounted), (s) => s.frame.value(dest))).toEqual(
+      rows.map((s) => s.frame.value(dest)),
+    )
+  },
+)
+
+it('keeps source order independent of the display rate and rejects premature plugin commands', () => {
+  const source = { root: {}, tracks: [] }
+  const tick = { time: frameTime(0n, 24), unscaledSeconds: 0.5, now: 1 }
+  expect(() => studioScenePlayback(source, [])).toThrow('Missing')
+  expect(() => studioScenePlayback(source, [tick, tick])).toThrow('increase')
+  expect(() =>
+    studioScenePlayback(source, [tick, { ...tick, time: frameTime(1n, 24), now: 0.25 }]),
+  ).toThrow('clock')
+  expect(() => studioScenePlayback(source, [{ ...tick, timeline: 'play' }])).toThrow('loaded')
+})
 
 it.each(['guides', 'expressions'] as const)(
   'uses the right route pose at the %s pass',

@@ -73,11 +73,12 @@ export function beginStudioConstraints(
   program: Mounted,
   at: PlaybackFrame,
   mix: Mix = {},
+  phase?: MotionPass['phase'],
 ): StudioConstraintState {
   const originals = new Map<string, Pose>()
   if (program.constraintLinks.length) {
     const world = { ...program.world, links: [] }
-    const frame = createMotion({ ...program, world }, mix).sample(at)
+    const frame = createMotion(program, mix, world).sample(at, phase && { phase })
     for (const link of program.constraintLinks)
       originals.set(link.id, localPose(program.channels.get(link.target)!, frame))
   }
@@ -241,7 +242,7 @@ export interface StudioSwitchStep {
   readonly frame: MotionFrame
   advance(at: PlaybackFrame): StudioSwitchStep
   /** One source frame, optionally with a direct Timeline seek after Update. */
-  advanceNative(at: PlaybackFrame, seek?: PlaybackFrame): StudioNativeStep
+  advanceNative(at: PlaybackFrame, seek?: PlaybackFrame, late?: PlaybackFrame): StudioNativeStep
 }
 
 export interface StudioNativeStep extends StudioSwitchStep {
@@ -260,6 +261,7 @@ export function studioSwitchPlayback(
   initial: StudioConstraintState,
   start: PlaybackFrame,
   mix: Mix = {},
+  initialPass?: MotionPass,
 ): StudioSwitchStep {
   const gates = new Set(initial.constraintLinks.map((link) => link.gate))
   const tracks = initial.tracks
@@ -310,9 +312,12 @@ export function studioSwitchPlayback(
           const program = edit.state === state ? current : compile(edit.state)
           return program.step(program.motion.sample(next), edit.flags, edit.changes)
         },
-        advanceNative(at, seek) {
-          if (seek && compareTime(at.time, seek.time) !== 0)
-            throw new RangeError('Studio seek must share the source frame')
+        advanceNative(at, seek, late) {
+          if (
+            (seek && compareTime(at.time, seek.time) !== 0) ||
+            (late && compareTime(at.time, late.time) !== 0)
+          )
+            throw new RangeError('Studio callbacks must share the source frame')
           const first = interpolate(frame, at)
           const active = first.state === state ? current : compile(first.state)
           const early = active.guideMotion()
@@ -332,7 +337,7 @@ export function studioSwitchPlayback(
             ? program.guideMotion().sample(seek, { phase: 'update', held })
             : update
           const visible = program.motion.sample(
-            seek ?? at,
+            late ?? seek ?? at,
             last.state.constraintPass === 'guides' ? { phase: 'late', held } : { phase: 'late' },
           )
           const changes = seek ? [...first.changes, ...last.changes] : first.changes
@@ -344,5 +349,5 @@ export function studioSwitchPlayback(
     return current
   }
   const program = compile(initial)
-  return program.step(program.motion.sample(start), null, [])
+  return program.step(program.motion.sample(start, initialPass), null, [])
 }

@@ -16,6 +16,8 @@ export interface StudioTimelineClock {
   readonly tracks: Playback['tracks']
   /** Unity's scaled absolute time, supplied at Update. */
   update(now: number): StudioTimelineClock
+  /** An expression callback can interpolate before the first playing Update. */
+  after(): StudioTimelineClock
   /** Play is a toggle. Resuming establishes a new time origin. */
   play(): StudioTimelineClock
   pause(): StudioTimelineClock
@@ -66,6 +68,11 @@ export function studioTimelineClock(
       playbackTime,
       tracks: selected?.tracks ?? [],
       pause,
+      after() {
+        return playing && !sampled
+          ? state(now, true, startTime, playbackTime, Object.freeze(binary32(playbackTime)))
+          : current
+      },
       play() {
         return playing
           ? pause()
