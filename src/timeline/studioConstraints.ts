@@ -93,3 +93,36 @@ export function studioConstraints(
   }
   return { links, issues }
 }
+
+type Channel = 'position' | 'rotation' | 'scale'
+
+/** Before expressions, a link needs at least one registered guide. Transform-only
+ * targets accept all channels, while a target guide filters its disabled axes. */
+export function studioGuideLinks(
+  links: readonly WorldLink[],
+  guides: ReadonlyMap<string, readonly Channel[]>,
+) {
+  const suppressed: { id: string; axis: Channel; reason: 'no-guide' | 'disabled-axis' }[] = []
+  const active: WorldLink[] = []
+  for (const link of links) {
+    const target = guides.get(link.target)
+    const missing = !target && !guides.has(link.source)
+    const { positionOffset, rotationOffset, scaleOffset, ...fields } = link
+    const allowed = (axis: Channel) => {
+      if (!missing && (!target || target.includes(axis))) return true
+      suppressed.push({ id: link.id, axis, reason: missing ? 'no-guide' : 'disabled-axis' })
+      return false
+    }
+    const position = positionOffset && allowed('position') ? positionOffset : undefined
+    const rotation = rotationOffset && allowed('rotation') ? rotationOffset : undefined
+    const scale = scaleOffset && allowed('scale') ? scaleOffset : undefined
+    if (position || rotation || scale)
+      active.push({
+        ...fields,
+        ...(position && { positionOffset: position }),
+        ...(rotation && { rotationOffset: rotation }),
+        ...(scale && { scaleOffset: scale, scaleToGuide: true }),
+      })
+  }
+  return { links: active, suppressed }
+}

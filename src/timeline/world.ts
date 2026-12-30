@@ -34,6 +34,8 @@ export interface WorldLink {
   readonly scaleOffset?: Vector
   /** Unity projects the world basis onto its rotation axes even under shear. */
   readonly scaleMode?: 'aligned' | 'projected'
+  /** Feed the scale result to the target guide before local compensation. */
+  readonly scaleToGuide?: boolean
 }
 
 export interface WorldGraph {
@@ -257,8 +259,10 @@ export function worldSolver(graph: WorldGraph) {
           else {
             const offset = link.scaleOffset
             const axis = (i: 0 | 1 | 2) => (a[i] * offset[i]) / b[i]
-            write(link, node.scale, [axis(0), axis(1), axis(2)])
-            scaleWritten = true
+            const target =
+              link.scaleToGuide && node.scaleGuide ? node.scaleGuide.source : node.scale
+            write(link, target, [axis(0), axis(1), axis(2)])
+            scaleWritten = target === node.scale
           }
         }
       }

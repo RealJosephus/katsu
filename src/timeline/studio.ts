@@ -123,5 +123,13 @@ export function studioMotion(source: readonly TimelineTrack[], input: StudioTarg
       issues.push({ track, reason: error instanceof Error ? error.message : String(error) })
     }
   }
-  return { sceneId: input.sceneId, tracks, targets, issues, endpoints: lookup.constraints }
+  const hasActors = input.objects.some((object) => object.kind === 0)
+  return {
+    sceneId: input.sceneId,
+    hasActors,
+    tracks,
+    targets,
+    issues,
+    endpoints: lookup.constraints,
+  }
 }

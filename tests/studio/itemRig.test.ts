@@ -275,6 +275,83 @@ it('solves animated scale guides through rotated parents and keeps disabled guid
   expect(constrained.value(folder.scale)).toEqual([0.125, 1 / 6, -0.25])
 })
 
+it('distinguishes the guide pass from the final expression pass even for a hidden actor', async () => {
+  const file = await prefab()
+  const rig = studioItemRig({ ...definition, childRoot: '' }, file, 3)
+  const rigs = new Map([
+    [10, rig],
+    [20, rig],
+    [30, rig],
+  ])
+  const items = new Map([
+    [10, item],
+    [20, item],
+    [30, item],
+  ])
+  const source = { ...object, scale: [3, 6, 2] } as const
+  const parent = { ...object, key: 20, scale: [2, 3, 1] } as const
+  const target = { ...object, key: 30, parent: 20 } as const
+  const locked = { ...nested, key: 40, parent: 20 }
+  const actor = { ...object, key: 50, kind: 0, visible: false }
+  const scale = {
+    ...constraint,
+    parentPath: '',
+    position: 'false',
+    scale: 'true',
+    scaleOffsetX: '0.5',
+    scaleOffsetY: '2',
+    scaleOffsetZ: '1',
+  }
+  const constraints = [
+    scale,
+    { ...scale, uniqueLoadId: '10', childObjectIndex: '3' },
+    { ...constraint, uniqueLoadId: '11', childPath: 'Hook' },
+    { ...constraint, uniqueLoadId: '12', parentPath: '', childPath: 'Hook' },
+  ]
+  function bind(withActor: boolean, pass?: 'expressions' | 'guides') {
+    const objects = [source, parent, target, locked, ...(withActor ? [actor] : [])]
+    const tree = studioHierarchy(
+      objects,
+      () => [],
+      rigs,
+      (root, o) => {
+        if (o.kind === 1) return studioItemBaseBranch(root, rig, items)
+      },
+    )
+    const bound = studioMotion([], { sceneId: 'stage', objects, rigs, constraints })
+    const p = mountStudioMotion(bound, 'stage', tree.mounts, pass)
+    expect(p.constraintIssues).toEqual([])
+    const frame = createMotion(p).sample(createPlayback().current)
+    expect(frame.issues).toEqual([])
+    const driven = p.channels.get('object/30')!
+    const fixed = p.channels.get('object/40')!
+    const tip = p.channels.get('object/30/item/' + child)!
+    expect(frame.writer(tip.position)?.id).toBe('nodesConstraints/12')
+    return { p, frame, driven, fixed, tip }
+  }
+  for (const { p, frame, driven, fixed, tip } of [bind(false), bind(true, 'guides')]) {
+    expect(p.constraintPass).toBe('guides')
+    expect(p.suppressed).toEqual([
+      { id: 'nodesConstraints/10', axis: 'scale', reason: 'disabled-axis' },
+      { id: 'nodesConstraints/11', axis: 'position', reason: 'no-guide' },
+    ])
+    expect(frame.contributions(tip.position)).toHaveLength(1)
+    expect(frame.value(driven.scaleGuide!.source)).toEqual([0.75, 4, 2])
+    expect(frame.writer(driven.scaleGuide!.source)?.id).toBe('nodesConstraints/9')
+    expect(frame.value(driven.scale)).toEqual([0.375, 4 / 3, 2])
+    expect(frame.writer(driven.scale)?.owner).toBe('GuideObject')
+    expect(frame.value(fixed.scale)).toEqual([0.5, 1 / 3, 1])
+  }
+  for (const { p, frame, driven, fixed, tip } of [bind(true), bind(false, 'expressions')]) {
+    expect(p.constraintPass).toBe('expressions')
+    expect(p.suppressed).toEqual([])
+    expect(frame.contributions(tip.position)).toHaveLength(2)
+    expect(frame.value(driven.scale)).toEqual([0.75, 4, 2])
+    expect(frame.writer(driven.scale)?.id).toBe('nodesConstraints/9')
+    expect(frame.value(fixed.scale)).toEqual([0.75, 4, 2])
+  }
+})
+
 it('distinguishes a root attachment from an unresolved declaration or missing asset', async () => {
   const file = await prefab()
   const rig = studioItemRig({ ...definition, childRoot: '' }, file, 1)

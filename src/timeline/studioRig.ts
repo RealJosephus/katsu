@@ -3,7 +3,7 @@ import type { StudioObject } from '../formats/studio'
 import type { MotionTrack } from './motion'
 import type { Property } from './property'
 import type { studioMotion } from './studio'
-import { studioConstraints } from './studioConstraints'
+import { studioConstraints, studioGuideLinks } from './studioConstraints'
 import type { StudioTarget } from './targets'
 import type { Rational } from './time'
 import type { TransformBinding } from './world'
@@ -190,6 +190,9 @@ export function mountStudioMotion(
   bound: ReturnType<typeof studioMotion>,
   sceneId: string,
   mounts: readonly StudioMount[],
+  // A hidden actor can still run ExpressionBone. Override the scene default
+  // when the runtime registry changes independently of the object list.
+  pass: 'guides' | 'expressions' = bound.hasActors ? 'expressions' : 'guides',
 ) {
   if (sceneId !== bound.sceneId) throw new Error('Stale Studio scene')
   const byAddress = new Map<string, StudioMount>()
@@ -297,10 +300,24 @@ export function mountStudioMotion(
     }
   }
   const { links, issues } = studioConstraints(bound, (t) => resolve(t)?.id)
+  const guides = new Map<string, readonly Channel[]>()
+  if (pass === 'guides' && links.length) {
+    for (const mount of byAddress.values()) {
+      if (mount.address!.kind === 'root')
+        guides.set(
+          mount.id,
+          mount.guideOnly?.scale ? ['position', 'rotation'] : ['position', 'rotation', 'scale'],
+        )
+      else if (mount.localGuide) guides.set(mount.id, mount.localGuide)
+    }
+  }
+  const selected = pass === 'guides' ? studioGuideLinks(links, guides) : { links, suppressed: [] }
   return {
     tracks,
     base,
-    world: { nodes, links, reflectRotations: true },
+    world: { nodes, links: selected.links, reflectRotations: true },
+    constraintPass: pass,
+    suppressed: selected.suppressed,
     channels,
     unbound,
     guideOnly,
