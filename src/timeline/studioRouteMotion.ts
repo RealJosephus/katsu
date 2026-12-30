@@ -81,11 +81,10 @@ export function studioRouteMotion(
     const final = lateGuides?.get(root.id)
     const basis = parent ?? (early ? { ...root, ...early } : root)
     const finalBasis = step.lateParent ?? parent ?? (final ? { ...root, ...final } : basis)
-    const automatic = scales?.(
-      (lateGuides ?? guides)?.get(start.point.id)?.rotation,
-      finalBasis.rotation,
-    )
-    const geometry = geometryAt(basis, guides, parent ? step.scales : automatic)
+    const feedback = parent
+      ? step.scales
+      : scales?.((lateGuides ?? guides)?.get(start.point.id)?.rotation, finalBasis.rotation)
+    const geometry = geometryAt(basis, guides, feedback)
     if (!frame) {
       const launch = command === 'play' || (active && command !== 'stop' && command !== 'reset')
       frame = studioRoutePlayback(
@@ -116,7 +115,7 @@ export function studioRouteMotion(
     }
     if (step.afterUpdate) frame = frame.stop(step.afterUpdate === 'reset', geometry, 'update')
     if (frame.followsStart && (lateGuides || step.lateParent)) {
-      const reset = geometryAt(finalBasis, lateGuides ?? guides, parent ? undefined : automatic)
+      const reset = geometryAt(finalBasis, lateGuides ?? guides, parent ? undefined : feedback)
       frame = frame.stop(true, reset, 'update')
     }
     const late = { position: frame.localPosition, rotation: frame.localRotation }

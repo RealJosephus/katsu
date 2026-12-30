@@ -10,6 +10,7 @@ import {
   type StudioSwitchStep,
 } from './studioConstraintEdits'
 import type { mountStudioMotion, StudioMount } from './studioRig'
+import { studioRouteInputs, type StudioRouteCommand } from './studioRouteInputs'
 import { studioRouteMotion } from './studioRouteMotion'
 import {
   studioRouteBranches,
@@ -179,5 +180,17 @@ export function studioScenePlayback(
   ) {
     return studioRouteBranches(controls, bound, steps, mix, event)
   }
-  return { steps: Object.freeze(steps), route, routes, replay }
+  /** Supply the independent upstream mounts for constraints targeting a route. */
+  function drivenRoute(
+    root: StudioMount,
+    controls: StudioRouteControls,
+    bound: ReturnType<typeof studioMotion>,
+    sources: readonly StudioMount[],
+    event?: (step: StudioSceneStep, index: number) => StudioRouteCommand | undefined,
+  ) {
+    return studioRouteMotion(root, controls, (start) =>
+      studioRouteInputs(root, start, bound, sources, pass, replay, event),
+    )
+  }
+  return { steps: Object.freeze(steps), route, routes, drivenRoute, replay }
 }

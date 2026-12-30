@@ -152,6 +152,116 @@ it('requires a solved world basis for nested and constraint-driven route roots',
   expect(() => sequence.route(root, route, constrained)).toThrow('solved steps')
 })
 
+it('drives the first aid in world space before capturing the next curve and retaining outgoing links', async () => {
+  const { root, route, ticks, context } = await setup(
+    '',
+    new Map([
+      [21, 1],
+      [24, 0],
+    ]),
+  )
+  const writers = (guide('', identity, halfTurn) + guide('', [-3, 0, 2], [3, 0, 2])).replaceAll(
+    'objectIndex="0"',
+    'objectIndex="1"',
+  )
+  const timeline = readTimeline(
+    new TextEncoder().encode('<root duration="2">' + writers + '</root>'),
+  )
+  const folder = { ...context.objects[0]!, kind: 3, key: 12, position: [-3, 0, 2] as const }
+  const follower = { ...folder, key: 13 }
+  const source = studioRoot(folder, ['position', 'rotation'])
+  const links = {
+    enabled: 'true',
+    parentObjectIndex: '1',
+    parentPath: '',
+    childObjectIndex: '0',
+    position: 'true',
+    rotation: 'false',
+    scale: 'false',
+    positionOffsetX: '0',
+    positionOffsetY: '0',
+    positionOffsetZ: '0',
+  }
+  const outgoing = {
+    ...links,
+    uniqueLoadId: '3',
+    parentObjectIndex: '0',
+    parentPath: aid,
+    childObjectIndex: '2',
+    childPath: '',
+  }
+  const scene = {
+    ...context,
+    objects: [...context.objects, folder, follower],
+    constraints: [
+      {
+        ...links,
+        uniqueLoadId: '1',
+        childPath: point,
+        position: 'false',
+        rotation: 'true',
+        rotationOffsetX: '0',
+        rotationOffsetY: '0',
+        rotationOffsetZ: '0',
+        rotationOffsetW: '1',
+      },
+      { ...links, uniqueLoadId: '2', childPath: aid },
+      outgoing,
+    ],
+  }
+  const bound = studioMotion(timeline.tracks, scene)
+  expect(bound.issues).toEqual([])
+  const sequence = studioScenePlayback(timeline, ticks)
+  const points = route.points.map((p, i) => (i ? p : { ...p, connection: 1 }))
+  const branch = sequence.drivenRoute(root, { ...route, points }, bound, [source], (_, i) =>
+    i === 23 ? { command: 'play' } : undefined,
+  )
+  const program = mountStudioMotion(bound, context.sceneId, [
+    root,
+    ...branch.mounts,
+    source,
+    studioRoot(follower, ['position', 'rotation']),
+  ])
+  expect(program.constraintIssues).toEqual([])
+  const rows = Array.from(sequence.replay(program))
+  const child = program.channels.get(branch.childRoot.id)!
+  const destination = program.channels.get('object/13')!.position
+  const handle = program.channels.get(branch.points[0]!.aid.id)!.position
+  expect(rows[8]!.frame.writer(handle)).toBeUndefined()
+  expect(rows[9]!.frame.value(handle)).toEqual([-3, 0, 2])
+  expect(rows[21]!.frame.value(child.rotation)).toEqual(identity)
+  expect(rows[22]!.update.value(child.rotation)).toEqual(identity)
+  expect(rows[22]!.frame.value(child.rotation)).toEqual(halfTurn)
+  expect(rows[22]!.frame.value(handle)).toEqual([-3, 0, -2])
+  expect(rows[22]!.frame.value(destination)).toEqual([3, 0, 2])
+  expect(rows[25]!.frame.value(destination)).toEqual([-3, 0, 2])
+  const curve = studioRoutePath(
+    [
+      [0, 0, 0],
+      [3, 0, 2],
+      [0, 0, 4],
+    ],
+    route.points[0]!.speed,
+    21,
+  )
+  expect(rows[26]!.frame.value(child.position)).toEqual(
+    curve.position(Math.fround(0.5 / curve.duration)),
+  )
+  expect(() => sequence.drivenRoute(root, route, bound, [])).toThrow('Unbound parent')
+  const duplicate = studioMotion(timeline.tracks, {
+    ...scene,
+    constraints: [...scene.constraints, { ...outgoing, uniqueLoadId: '1' }],
+  })
+  expect(() => sequence.drivenRoute(root, route, duplicate, [source])).toThrow(
+    'Duplicate constraint',
+  )
+  const cycle = studioMotion(timeline.tracks, {
+    ...scene,
+    constraints: [...scene.constraints, { ...outgoing, uniqueLoadId: '4', childObjectIndex: '1' }],
+  })
+  expect(() => sequence.drivenRoute(root, route, cycle, [source])).toThrow('cycle')
+})
+
 it('uses current parent movement and defers the effect of a late reset on two nested routes', async () => {
   const { route, timeline, ticks, context } = await setup('', new Map())
   const parent = context.objects[0]!

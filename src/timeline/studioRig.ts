@@ -193,7 +193,13 @@ function channel({ channel }: StudioTarget): Channel | undefined {
   }
 }
 
-function address({ objectKey, kind, path, slot, generation }: NonNullable<StudioMount['address']>) {
+export function studioAddress({
+  objectKey,
+  kind,
+  path,
+  slot,
+  generation,
+}: NonNullable<StudioMount['address']>) {
   return JSON.stringify([objectKey, kind, path, slot, generation])
 }
 
@@ -214,7 +220,7 @@ export function mountStudioMotion(
     const { id, parent } = mount
     if (!id || channels.has(id)) throw new Error('Invalid Studio mount ' + id)
     if (mount.address) {
-      const key = address(mount.address)
+      const key = studioAddress(mount.address)
       if (byAddress.has(key)) throw new Error('Ambiguous Studio mount ' + id)
       byAddress.set(key, mount)
     }
@@ -241,7 +247,7 @@ export function mountStudioMotion(
     channels.set(id, node)
     return node
   })
-  const resolve = (target: StudioTarget) => byAddress.get(address(target))
+  const resolve = (target: StudioTarget) => byAddress.get(studioAddress(target))
   const tracks: MotionTrack[] = []
   const speeds = new Map<number, StudioTarget>()
   const guideOnly: { id: string; target: string; mount: string; axis: Channel }[] = []

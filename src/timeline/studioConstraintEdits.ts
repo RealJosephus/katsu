@@ -14,7 +14,7 @@ export interface StudioConstraintState extends Mounted {
   readonly restored: { readonly target: string; readonly local: Partial<Pose> } | null
 }
 
-function localPose(node: TransformBinding, frame: MotionFrame): Pose {
+export function studioLocalPose(node: TransformBinding, frame: MotionFrame): Pose {
   const position = frame.value(node.position)
   const rotation = frame.value(node.rotation)
   const scale = frame.value(node.scale)
@@ -80,7 +80,7 @@ export function beginStudioConstraints(
     const world = { ...program.world, links: [] }
     const frame = createMotion(program, mix, world).sample(at, phase && { phase })
     for (const link of program.constraintLinks)
-      originals.set(link.id, localPose(program.channels.get(link.target)!, frame))
+      originals.set(link.id, studioLocalPose(program.channels.get(link.target)!, frame))
   }
   return { ...program, originals, restored: null }
 }
@@ -121,7 +121,7 @@ function commit(
 
     const target = link.target
     const node = state.channels.get(target)!
-    const current = pending.get(target) ?? localPose(node, before)
+    const current = pending.get(target) ?? studioLocalPose(node, before)
     if (enabled) {
       originals.set(id, Object.freeze({ ...current, scale: original.scale }))
       changes.push({ id, target, enabled, restored: null })
@@ -219,7 +219,7 @@ export function updateStudioExpressions(
         base = new Map(base)
         constraintTargets = new Map(constraintTargets)
       }
-      const local = localPose(node, before)
+      const local = studioLocalPose(node, before)
       writePose(state, base, constraintTargets, target, { [axis]: local[axis] })
     }
   }
