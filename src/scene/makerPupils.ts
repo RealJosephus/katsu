@@ -1,16 +1,11 @@
 import { pupilKeys, type PupilKey } from '../formats/kk/labels'
+import type { EyeRates } from './makerGaze'
 
 type Transform = readonly [number, number, number, number]
 export interface PupilTransforms {
   readonly base: Transform
   readonly upper: Transform
   readonly lower: Transform
-}
-
-export interface EyeRates {
-  readonly left: number
-  readonly right: number
-  readonly vertical: number
 }
 
 const f = Math.fround

@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { patternMenus } from '../tests/assets/patternFixture'
+import { gazeFixture } from '../tests/assets/gazeFixture'
 import { trackingCard } from '../tests/fixtures/kk'
 import { openRuntime } from './browser'
 
@@ -83,5 +84,26 @@ test('loads tracking rows and saves their linked status values through the worke
     exact: true,
     reopened: [4, 0.375, 7, 0.625],
     shared: false,
+  })
+})
+
+test('resolves gaze limits and both eye transforms through the worker', async ({ page }) => {
+  await openRuntime(page)
+  const result = await page.evaluate(async (data) => {
+    const path = '/web/legacy/maker.js'
+    const { loadMakerGaze, makerGazeRates }: typeof import('../src/web/legacy/maker') =
+      await import(path)
+    const source = new File([Uint8Array.from(data)], 'oo_base.unity3d')
+    const rig = await loadMakerGaze(source, new AbortController().signal)
+    return {
+      ids: [rig.root.id, rig.right.id].map(String),
+      first: makerGazeRates(rig.states[0]!.limits, -4, 4, -5),
+      last: makerGazeRates(rig.states[3]!.limits, 19, -19, 7.5),
+    }
+  }, Array.from(gazeFixture()))
+  expect(result).toEqual({
+    ids: ['9007199254740993', '-9007199254740995'],
+    first: { left: 0, right: 0, vertical: 0.25 },
+    last: { left: 1, right: -1, vertical: -0.75 },
   })
 })

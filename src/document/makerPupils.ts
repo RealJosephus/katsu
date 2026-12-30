@@ -1,5 +1,6 @@
 import { pupilKeys, type PupilKey } from '../formats/kk/labels'
-import { makerPupils, type EyeRates, type PupilTransforms } from '../scene/makerPupils'
+import { makerPupils, type PupilTransforms } from '../scene/makerPupils'
+import type { EyeRates } from '../scene/makerGaze'
 import { makerFields, makerValue } from './maker'
 import type { Asset, Workspace } from './workspace'
 

@@ -5,6 +5,7 @@ import type { MakerLiveBindings } from '../../document/makerAssembly'
 import { snapshot } from '../../io/patch'
 import { run } from '../client'
 export { replaceMakerCard } from '../../document/maker'
+export { makerGazeRates } from '../../scene/makerGaze'
 export { initialMakerCamera, type MakerCamera } from '../../scene/makerCamera'
 export { mountMakerPreview, type MakerModel } from './maker/preview'
 export { mountMakerShapes } from './maker/view'
@@ -45,6 +46,13 @@ export async function loadMakerProfile(inputs: readonly PackageInput[], signal: 
   const { profile } = await run({ kind: 'kkProfile', host: 'Koikatu', files }, signal)
   signal.throwIfAborted()
   return profile
+}
+
+export async function loadMakerGaze(archive: File, signal: AbortSignal) {
+  if (archive.name !== 'oo_base.unity3d') throw new Error('Select the base Maker rig archive')
+  const { gaze } = await run({ kind: 'makerGaze', source: snapshot(archive) }, signal)
+  signal.throwIfAborted()
+  return gaze
 }
 
 export async function loadMakerTracking(archive: File, signal: AbortSignal) {

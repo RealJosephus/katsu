@@ -5,6 +5,7 @@ import type { EyePattern } from '../formats/kk/eyePatterns'
 import { readMakerEyes } from '../assets/makerEyes'
 import { readMakerPatterns } from '../assets/makerPatterns'
 import { readMakerTracking } from '../assets/makerTracking'
+import { readMakerGaze } from '../assets/makerGaze'
 import { readMakerFace } from '../assets/makerFace'
 import { readKKProfile, type PluginHost } from '../assets/kkProfile'
 import type { PackageInput } from '../assets/catalog'
@@ -70,6 +71,7 @@ export type Request =
   | { kind: 'makerFace'; source: Snapshot }
   | { kind: 'makerPatterns'; source: Snapshot; characters: Snapshot }
   | { kind: 'makerTracking'; source: Snapshot }
+  | { kind: 'makerGaze'; source: Snapshot }
   | { kind: 'makerSkin'; source: Snapshot; resource: Snapshot }
   | { kind: 'makerForeground'; source: Snapshot }
   | { kind: 'open'; source: Snapshot; name: string }
@@ -132,6 +134,13 @@ export async function execute(request: Request) {
         kind: request.kind,
         matches: await matchesMakerAssembly(source, request.candidate, undefined, request.live),
       }
+    case 'makerGaze': {
+      const gaze = await readMakerGaze(
+        blobSource(source.blob, source.token, source.version),
+        decodeUnityBlock,
+      )
+      return { kind: request.kind, gaze }
+    }
     case 'makerTracking': {
       const menus = await readMakerTracking(
         blobSource(source.blob, source.token, source.version),

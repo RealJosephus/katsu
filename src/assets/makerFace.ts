@@ -1,9 +1,8 @@
 import type { ByteSource } from '../io/source'
 import { readMesh, type BlendShapes } from './mesh'
-import { readObjectFields, type ObjectFields } from './objectFields'
-import { rigFields } from './rigFields'
-import { readSerializedFile, type SerializedFile } from './serialized'
-import { cachedUnityFile, readUnityDirectory, type UnityDecoder } from './unity'
+import { makerController, readControllerArchive } from './makerController'
+import type { SerializedFile } from './serialized'
+import type { UnityDecoder } from './unity'
 
 const controls = { brows: 'EyebrowCtrl', eyes: 'EyesCtrl', mouth: 'MouthCtrl' } as const
 export type FaceControl = keyof typeof controls
@@ -26,23 +25,6 @@ export interface MakerFace {
   readonly correction: { readonly up: number; readonly down: number; readonly side: number }
 }
 
-function local(
-  fields: ObjectFields,
-  file: SerializedFile,
-  field: string,
-  type: string,
-  classId: number,
-) {
-  const pointer = fields.links.pointers.find((p) => p.field === field)
-  if (
-    pointer?.kind !== 'local' ||
-    pointer.type !== 'PPtr<' + type + '>' ||
-    file.objects.get(pointer.pathId)?.classId !== classId
-  )
-    throw new Error('Invalid local Maker face reference at ' + field)
-  return pointer.pathId
-}
-
 /** Resolve only the controller and its target meshes. A head can also refer
  * to external materials, which must be resolved separately by the assembler. */
 async function resolveFace(
@@ -50,36 +32,12 @@ async function resolveFace(
   file: SerializedFile,
   signal?: AbortSignal,
 ): Promise<MakerFace> {
-  const candidates = [...file.objects.values()].filter(
-    (o) =>
-      o.classId === 114 &&
-      file.types[o.typeIndex]?.nodes?.some(
-        (n) => n.name === 'EyesCtrl' && n.type === 'FBSCtrlEyes',
-      ),
-  )
-  if (candidates.length !== 1) throw new Error('Expected one Maker face controller')
-  const id = candidates[0]!.pathId
-  const fields = await readObjectFields(stream, file, id, signal)
-  const script = await readObjectFields(
+  const { fields, local, rig } = await makerController(
     stream,
     file,
-    local(fields, file, 'm_Script', 'MonoScript', 115),
+    { field: 'EyesCtrl', type: 'FBSCtrlEyes', script: 'FaceBlendShape' },
     signal,
   )
-  const rig = rigFields(stream, file)
-  const owner = await rig(
-    local(fields, file, 'm_GameObject', 'GameObject', 1),
-    'GameObject',
-    signal,
-  )
-  if (
-    script.text('m_ClassName') !== 'FaceBlendShape' ||
-    script.text('m_Namespace') !== '' ||
-    script.text('m_AssemblyName') !== 'Assembly-CSharp.dll' ||
-    !fields.flag('m_Enabled', 'UInt8') ||
-    !owner.pointers('m_Component', 'Component').includes(id)
-  )
-    throw new Error('Invalid Maker face controller')
 
   const frequency = fields.byte('BlinkCtrl.BlinkFrequency')
   const speed = fields.float('BlinkCtrl.BaseSpeed')
@@ -113,7 +71,7 @@ async function resolveFace(
     if (size < 1 || size > 256) throw new Error('Invalid Maker face pattern count')
     for (let i = 0; i < count; i++) {
       const target = path + '[' + i + ']'
-      const objectId = local(fields, file, target + '.ObjTarget', '$GameObject', 1)
+      const objectId = local(target + '.ObjTarget', '$GameObject', 1)
       const bindings = groups.get(objectId) ?? []
       if (bindings.some((b) => b.control === control) || fields.count(target + '.PtnSet') !== size)
         throw new Error('Duplicate or inconsistent Maker face target: ' + target)
@@ -165,15 +123,7 @@ export async function readMakerFace(
   decode: UnityDecoder,
   signal?: AbortSignal,
 ) {
-  const tree = await readUnityDirectory(source, decode, signal)
-  const files = tree.files.filter((f) => (f.flags & 4) !== 0)
-  if (files.length !== 1) throw new Error('Expected one serialized Maker head file')
-  const stream = cachedUnityFile(source, tree, files[0]!.ordinal, decode)
-  try {
-    return await resolveFace(stream, await readSerializedFile(stream, signal), signal)
-  } finally {
-    stream.clearCache()
-  }
+  return readControllerArchive(source, decode, resolveFace, signal)
 }
 
 export function faceTransfers(face: MakerFace) {

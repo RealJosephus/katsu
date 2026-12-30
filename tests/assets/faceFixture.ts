@@ -5,23 +5,18 @@ import { assembleScene, floats, label, pointer, sceneRecords, wing } from './sce
 type Fault =
   'script' | 'hash' | 'owner' | 'channel' | 'overlap' | 'pointer' | 'frequency' | 'disabled'
 
-function script(fault?: Fault) {
+export function controllerScript(name: string, malformedHash = false) {
   const { field, string, build } = treeBuilder()
   field(0, 'MonoScript', 'Base')
   field(1, 'Hash128', 'm_PropertiesHash', 16)
   for (let i = 0; i < 16; i++)
-    field(2, 'UInt8', 'bytes[' + (i === 15 && fault === 'hash' ? 16 : i) + ']', 1)
+    field(2, 'UInt8', 'bytes[' + (i === 15 && malformedHash ? 16 : i) + ']', 1)
   string(1, 'm_ClassName')
   string(1, 'm_Namespace')
   string(1, 'm_AssemblyName')
   return {
     type: Buffer.concat([words(115), Buffer.of(0, 255, 255), Buffer.alloc(16), build()]),
-    data: Buffer.concat([
-      Buffer.alloc(16),
-      label(fault === 'script' ? 'Other' : 'FaceBlendShape'),
-      label(''),
-      label('Assembly-CSharp.dll'),
-    ]),
+    data: Buffer.concat([Buffer.alloc(16), label(name), label(''), label('Assembly-CSharp.dll')]),
   }
 }
 
@@ -83,7 +78,7 @@ function controller(fault?: Fault) {
  * where the open and closed states reference the same channel. */
 export function faceFixture(fault?: Fault) {
   const scene = sceneRecords()
-  const a = script(fault),
+  const a = controllerScript(fault === 'script' ? 'Other' : 'FaceBlendShape', fault === 'hash'),
     b = controller(fault)
   scene.objects = [
     { id: 115n, index: scene.classes.length, data: a.data },
