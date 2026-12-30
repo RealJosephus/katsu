@@ -28,6 +28,7 @@ it('tries compatibility after device creation fails and keeps both diagnostics',
   const requestAdapter = vi
     .fn()
     .mockResolvedValueOnce({
+      features: new Set(),
       requestDevice: async () => {
         throw new Error('device creation failed')
       },
@@ -70,12 +71,16 @@ it('cancels a pending session and destroys a late device without publishing it',
     release = resolve
   })
   const requestDevice = vi.fn(() => device)
-  const requestAdapter = async () => ({ requestDevice })
+  const requestAdapter = async () => ({
+    features: new Set(['texture-compression-bc']),
+    requestDevice,
+  })
   vi.stubGlobal('navigator', { gpu: { requestAdapter } })
   const change = vi.fn()
   const pending = runGpuSession(change, scope.signal)
   await Promise.resolve()
   expect(requestDevice).toHaveBeenCalledOnce()
+  expect(requestDevice).toHaveBeenCalledWith({ requiredFeatures: ['texture-compression-bc'] })
   scope.abort()
   await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
   const destroy = vi.fn()

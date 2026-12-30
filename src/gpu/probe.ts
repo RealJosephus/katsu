@@ -88,7 +88,11 @@ async function checkDevice(
     const adapter = await gpu.requestAdapter({ featureLevel: requested })
     signal.throwIfAborted()
     if (!adapter) return unavailable('No WebGPU adapter was returned.')
-    const device = await adapter.requestDevice()
+    const device = await adapter.requestDevice({
+      requiredFeatures: adapter.features.has('texture-compression-bc')
+        ? ['texture-compression-bc']
+        : [],
+    })
     // Neither request can be cancelled by the browser. Release a device that arrived late.
     if (signal.aborted) {
       device.destroy()
