@@ -30,3 +30,19 @@ export async function loadMakerProfile(inputs: readonly PackageInput[], signal: 
   signal.throwIfAborted()
   return profile
 }
+
+/** The base Maker profile uses three distinct user-selected Unity archives. */
+export async function loadMakerCurves(masks: File, base: File, head: File, signal: AbortSignal) {
+  if (
+    masks.name !== 'customshape.unity3d' ||
+    base.name !== 'oo_base.unity3d' ||
+    head.name !== 'bo_head_00.unity3d'
+  )
+    throw new Error('Select the three base Maker shape archives')
+  const { curves } = await run(
+    { kind: 'makerCurves', source: snapshot(masks), base: snapshot(base), head: snapshot(head) },
+    signal,
+  )
+  signal.throwIfAborted()
+  return curves
+}

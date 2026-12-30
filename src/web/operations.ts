@@ -1,3 +1,4 @@
+import { readMakerCurves } from '../assets/makerCurves'
 import { readKKProfile, type PluginHost } from '../assets/kkProfile'
 import type { PackageInput } from '../assets/catalog'
 import { inspectFile, inspectMember, prepareCopy } from '../document/files'
@@ -51,6 +52,7 @@ export interface BundleInput {
 export type Request =
   | { kind: 'kkProfile'; host: PluginHost; files: readonly PackageInput[] }
   | { kind: 'digest'; file: Blob }
+  | { kind: 'makerCurves'; source: Snapshot; base: Snapshot; head: Snapshot }
   | { kind: 'makerSkin'; source: Snapshot; resource: Snapshot }
   | { kind: 'open'; source: Snapshot; name: string }
   | ({ kind: 'objects' } & BundleInput)
@@ -101,6 +103,16 @@ export async function execute(request: Request) {
   }
   const { source } = request
   switch (request.kind) {
+    case 'makerCurves': {
+      const data = (input: Snapshot) => blobSource(input.blob, input.token, input.version)
+      const curves = await readMakerCurves(
+        data(source),
+        data(request.base),
+        data(request.head),
+        decodeUnityBlock,
+      )
+      return { kind: request.kind, curves }
+    }
     case 'makerSkin': {
       const { resource } = request
       const skin = await readMakerSkin(
