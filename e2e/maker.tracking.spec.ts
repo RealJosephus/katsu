@@ -1,3 +1,4 @@
+import { neckFixture } from '../tests/assets/neckFixture'
 import { test, expect } from '@playwright/test'
 import { patternMenus } from '../tests/assets/patternFixture'
 import { gazeFixture } from '../tests/assets/gazeFixture'
@@ -106,4 +107,21 @@ test('resolves gaze limits and both eye transforms through the worker', async ({
     first: { left: 0, right: 0, vertical: 0.25 },
     last: { left: 1, right: -1, vertical: -0.75 },
   })
+})
+
+test('selects only the high-detail neck controller through the worker', async ({ page }) => {
+  await openRuntime(page)
+  const result = await page.evaluate(async (data) => {
+    const path = '/web/legacy/maker.js'
+    const { loadMakerNeck }: typeof import('../src/web/legacy/maker') = await import(path)
+    const source = new File([Uint8Array.from(data)], 'oo_base.unity3d')
+    const rig = await loadMakerNeck(source, new AbortController().signal)
+    return [String(rig.neck.id), rig.aim.path, rig.states[1]!.speed, rig.curve[0]!.outTangent]
+  }, Array.from(neckFixture()))
+  expect(result).toEqual([
+    '9007199254741102',
+    ['p_cf_body_bone', 'spine', 'neck', 'head', 'scale', 'aim'],
+    4,
+    2,
+  ])
 })

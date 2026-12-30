@@ -48,6 +48,13 @@ export async function loadMakerProfile(inputs: readonly PackageInput[], signal: 
   return profile
 }
 
+export async function loadMakerNeck(archive: File, signal: AbortSignal) {
+  if (archive.name !== 'oo_base.unity3d') throw new Error('Select the base Maker rig archive')
+  const { neck } = await run({ kind: 'makerNeck', source: snapshot(archive) }, signal)
+  signal.throwIfAborted()
+  return neck
+}
+
 export async function loadMakerGaze(archive: File, signal: AbortSignal) {
   if (archive.name !== 'oo_base.unity3d') throw new Error('Select the base Maker rig archive')
   const { gaze } = await run({ kind: 'makerGaze', source: snapshot(archive) }, signal)

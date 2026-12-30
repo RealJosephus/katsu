@@ -21,23 +21,44 @@ export async function readControllerArchive<T>(
   }
 }
 
-/** A field name alone is not a script identity. Check the script and owner
- * in the same serialized file before following controller-specific links. */
+interface ControllerSignature {
+  readonly field: string
+  readonly type: string
+  readonly script: string
+}
+
+export function controllerCandidates(file: SerializedFile, signature: ControllerSignature) {
+  return [...file.objects.values()]
+    .filter(
+      (o) =>
+        o.classId === 114 &&
+        file.types[o.typeIndex]?.nodes?.some(
+          (n) => n.name === signature.field && n.type === signature.type,
+        ),
+    )
+    .map((o) => o.pathId)
+}
+
 export async function makerController(
   stream: ByteSource,
   file: SerializedFile,
-  signature: { field: string; type: string; script: string },
+  signature: ControllerSignature,
   signal?: AbortSignal,
 ) {
-  const candidates = [...file.objects.values()].filter(
-    (o) =>
-      o.classId === 114 &&
-      file.types[o.typeIndex]?.nodes?.some(
-        (n) => n.name === signature.field && n.type === signature.type,
-      ),
-  )
+  const candidates = controllerCandidates(file, signature)
   if (candidates.length !== 1) throw new Error('Expected one ' + signature.script + ' controller')
-  const id = candidates[0]!.pathId
+  return readController(stream, file, signature, candidates[0]!, signal)
+}
+
+/** A field name alone is not a script identity. Check the script and owner
+ * in the same serialized file before following controller-specific links. */
+export async function readController(
+  stream: ByteSource,
+  file: SerializedFile,
+  signature: ControllerSignature,
+  id: bigint,
+  signal?: AbortSignal,
+) {
   const fields = await readObjectFields(stream, file, id, signal)
   function local(field: string, type: string, classId: number) {
     const pointer = fields.links.pointers.find((p) => p.field === field)
