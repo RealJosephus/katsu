@@ -2,6 +2,11 @@ import { span, subspan, type ByteSource, type Span } from '../../io/source'
 import type { SavedTarget } from './controls'
 import { SceneReader } from './reader'
 
+// All points use the same prefab names. Both native plugins reload these
+// relative paths through Transform.Find, which resolves the start only.
+export const routePointPath = 'p_RoutePoint'
+export const routeAidPath = routePointPath + '/Aid'
+
 export interface StudioRouteIndex {
   readonly key: number
   readonly version: string
@@ -30,7 +35,7 @@ export interface StudioRouteControls extends StudioRouteIndex {
   readonly points: readonly StudioRoutePoint[]
 }
 
-function pointBytes(version: string) {
+export function pointBytes(version: string) {
   switch (version) {
     case '1.0.0':
       return 48 // Key, changeAmount, speed and easing

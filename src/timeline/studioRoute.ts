@@ -1,5 +1,10 @@
 import type { Quaternion, Vector } from '../assets/transforms'
-import type { StudioRouteControls, StudioRoutePoint } from '../formats/studio/routes'
+import {
+  routeAidPath,
+  routePointPath,
+  type StudioRouteControls,
+  type StudioRoutePoint,
+} from '../formats/studio/routes'
 import { studioRotation, type StudioBranch, type StudioMount } from './studioRig'
 
 const origin: Vector = [0, 0, 0]
@@ -19,15 +24,20 @@ export interface StudioRouteGuide {
 }
 
 function routeGuide(
-  parent: string,
+  root: StudioMount,
   index: number,
   source: StudioRoutePoint | null,
 ): StudioRouteGuide {
   const first = index === 0
+  const parent = root.id
+  function address(path: string) {
+    return first ? { address: { ...root.address!, kind: 'routeStart' as const, path } } : {}
+  }
   const rotation = source ? studioRotation(source.rotation) : identity
   const position = first || !source ? origin : source.position
   const point: StudioMount = {
     id: parent + '/route/point/' + index,
+    ...address(routePointPath),
     parent,
     position,
     rotation: first ? rotation : identity,
@@ -48,6 +58,7 @@ function routeGuide(
   const [x, y, z] = position
   const aid: StudioMount = {
     id: point.id + '/aid',
+    ...address(routeAidPath),
     parent: point.id,
     position: initialize ? (first ? origin : [-x / 2, -y / 2, -z / 2]) : (saved?.position ?? unit),
     rotation: identity,
@@ -77,8 +88,8 @@ export function studioRouteGuides(root: StudioMount, controls: StudioRouteContro
     throw new Error('Stale Studio route controls')
   if (controls.points.length !== controls.count) throw new Error('Incomplete Studio route controls')
   return controls.points.length
-    ? controls.points.map((source, i) => routeGuide(root.id, i, source))
-    : [routeGuide(root.id, 0, null)]
+    ? controls.points.map((source, i) => routeGuide(root, i, source))
+    : [routeGuide(root, 0, null)]
 }
 
 export interface StoppedStudioRoute extends StudioBranch {
@@ -98,6 +109,7 @@ export function studioStoppedRoute(
   const start = points[0]!.point
   const childRoot: StudioMount = {
     id: root.id + '/route/children',
+    followStart: start.id,
     parent: root.id,
     position: start.position,
     rotation: start.rotation,

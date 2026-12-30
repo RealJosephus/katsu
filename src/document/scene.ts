@@ -1,4 +1,5 @@
 import { readStudio, type StudioScene } from '../formats/studio'
+import { routeAidPath, routePointPath } from '../formats/studio/routes'
 import { locatePlugins } from '../formats/studio/plugins'
 import {
   maxStudioResolverBytes,
@@ -52,6 +53,34 @@ async function loadTimeline(source: ByteSource, entry: Span, signal?: AbortSigna
   return readTimelinePlugin(await source.read(entry.offset, entry.length, signal))
 }
 
+function reportRoutePaths(
+  scene: StudioScene,
+  tracks: readonly TimelineTrack[],
+  constraints: ReturnType<typeof readConstraintPlugin>,
+  sections: string[],
+) {
+  if (!scene.routeIndex.size) return
+  let ordered: StudioScene['objects'] | undefined
+  const affected = new Set<number>()
+  function check(index: string | undefined, path: string | undefined) {
+    if (path !== routePointPath && path !== routeAidPath) return
+    if (index === undefined || !/^(?:0|[1-9]\d{0,9})$/.test(index)) return
+    ordered ??= scene.objects.toSorted((a, b) => a.key - b.key)
+    const object = ordered[Number(index)]
+    if (object && (scene.routeIndex.get(object.key)?.count ?? 0) > 1) affected.add(object.key)
+  }
+  for (const { owner, attributes } of tracks)
+    if (owner === 'Timeline') check(attributes.objectIndex, attributes.guideObjectPath)
+  for (const row of constraints) {
+    check(row.parentObjectIndex, row.parentPath)
+    check(row.childObjectIndex, row.childPath)
+  }
+  for (const key of affected)
+    sections.push(
+      'Route ' + key + ' · Shared plugin paths reload on the start. The original point is unknown.',
+    )
+}
+
 /** Load native records only on demand. A worker can return this data without the XML editor. */
 export async function readSceneAnimation(source: ByteSource, signal?: AbortSignal) {
   const scene = await readStudio(source, signal)
@@ -99,6 +128,7 @@ export async function readSceneAnimation(source: ByteSource, signal?: AbortSigna
     sections,
     signal,
   )
+  reportRoutePaths(scene, timeline?.tracks ?? [], constraints, sections)
   return {
     objects: scene.objects,
     controlIndex: scene.controlIndex,
@@ -122,6 +152,7 @@ async function links(
   signal?: AbortSignal,
 ) {
   const constraints = await loadConstraints(source, entry, sections, signal)
+  reportRoutePaths(scene, tracks, constraints, sections)
   const lookup = studioTargets({ sceneId: source.token, objects: scene.objects, constraints })
   return tracks.map((track): TrackLink => {
     const result = lookup.resolve(track)
@@ -217,6 +248,14 @@ export async function inspectScene(source: ByteSource, signal?: AbortSignal) {
           sections,
           signal,
         )
+      } else if (scene.routeIndex.size && plugins.has('nodesConstraints')) {
+        const constraints = await loadConstraints(
+          source,
+          plugins.get('nodesConstraints'),
+          sections,
+          signal,
+        )
+        reportRoutePaths(scene, [], constraints, sections)
       }
     } catch (error) {
       signal?.throwIfAborted()

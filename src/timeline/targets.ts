@@ -1,6 +1,7 @@
 import { SaxesParser } from 'saxes'
 import { PackedReader } from '../formats/kk/pack'
 import type { StudioObject } from '../formats/studio'
+import { routeAidPath, routePointPath } from '../formats/studio/routes'
 import { isGlobalScope, type Attributes, type TimelineTrack } from './xml'
 
 type ObjectRef = Pick<StudioObject, 'key' | 'kind'>
@@ -35,6 +36,7 @@ export interface StudioTarget {
     | 'body'
     | 'head'
     | 'item'
+    | 'routeStart'
     | 'work'
     | 'gaze'
     | 'expression'
@@ -214,6 +216,10 @@ export function studioTargets(input: StudioTargets) {
         : bound(owner, channel, 'root', object)
     const missing = () => failure('missing', 'Missing target ' + path)
     const ambiguous = () => failure('ambiguous', 'Ambiguous target ' + path)
+    if (object.kind === 4 && (owner === 'NodesConstraints' || owner === 'Timeline')) {
+      if (path !== routePointPath && path !== routeAidPath) return missing()
+      return bound(owner, channel, 'routeStart', object, path)
+    }
     const item = items.get(object.key)
     if (item && (owner === 'NodesConstraints' || owner === 'Timeline')) {
       const id = item.itemPaths.get(path)

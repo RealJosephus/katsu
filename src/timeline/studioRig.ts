@@ -1,6 +1,7 @@
 import { multiplyRotation, type Quaternion, type Vector } from '../assets/transforms'
 import type { StudioObject } from '../formats/studio'
 import type { MotionPhase, MotionTrack } from './motion'
+import type { Constraint } from './constraints'
 import type { Property } from './property'
 import type { studioMotion } from './studio'
 import type { StudioAnimatorBinding } from './studioAnimator'
@@ -27,6 +28,8 @@ export interface StudioMount {
   /** Stored guide fields that do not drive a Transform axis. */
   readonly guideOnly?: Partial<Pick<StudioMount, Channel>>
   readonly activeFK?: boolean
+  /** A stopped route copies the start guide, whose only live axis is rotation. */
+  readonly followStart?: string
   /** A route moves its dedicated child root independently of item animation clocks. */
   readonly route?: (
     time: Rational,
@@ -282,6 +285,7 @@ export function mountStudioMotion(
   }
   const clocks = new Map<number, NonNullable<MotionTrack['clock']>>()
   const animators = new Map<string, StudioAnimatorBinding>()
+  const constraints: Constraint[] = []
   for (const mount of mounts) {
     const route = mount.route
     if (route) {
@@ -296,6 +300,16 @@ export function mountStudioMotion(
           sample: (time, phase) => route(time, phase)[axis],
         })
       }
+    } else if (mount.followStart) {
+      const start = channels.get(mount.followStart)
+      if (!start) throw new Error('Missing Studio route start at ' + mount.id)
+      constraints.push({
+        id: 'StudioRoute/' + mount.id + '/follow',
+        owner: 'StudioRoute',
+        source: start.rotation,
+        target: channels.get(mount.id)!.rotation,
+        priority: 0,
+      })
     }
     if (!mount.animation) continue
     const key = mount.address?.objectKey
@@ -346,6 +360,7 @@ export function mountStudioMotion(
   const selected = pass === 'guides' ? studioGuideLinks(links, guides) : { links, suppressed: [] }
   return {
     tracks,
+    constraints,
     animators,
     base,
     world: { nodes, links: selected.links, reflectRotations: true },
