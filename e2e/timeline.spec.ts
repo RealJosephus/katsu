@@ -6,7 +6,7 @@ import { sampleStudioWithFolders } from '../tests/fixtures/studio'
 import { routeScene } from '../tests/fixtures/route'
 import { openRuntime } from './browser'
 
-test('opens native route controls in a worker and rejects indices from a previous snapshot', async ({
+test('plays a worker-loaded route and rejects indices from a previous snapshot', async ({
   page,
 }) => {
   await openRuntime(page)
@@ -21,6 +21,21 @@ test('opens native route controls in a worker and rejects indices from a previou
     const { animation } = await run({ kind: 'sceneAnimation', ...input }, signal)
     const index = animation.routeIndex.get(10)!
     const { controls } = await run({ kind: 'routeControls', ...input, index }, signal)
+    const rig = '/timeline/studioRig.js'
+    const route = '/timeline/studioRouteMotion.js'
+    const { studioRoot }: typeof import('../src/timeline/studioRig') = await import(rig)
+    const {
+      studioRouteMotion,
+      studioRouteSteps,
+    }: typeof import('../src/timeline/studioRouteMotion') = await import(route)
+    const root = studioRoot(
+      animation.objects.find((o) => o.key === index.key)!,
+      ['position', 'rotation'],
+    )
+    const { childRoot } = studioRouteMotion(root, controls, studioRouteSteps(67, 1))
+    const positions = [66n, 0n, 26n, 66n].map(
+      (numerator) => childRoot.route({ numerator, denominator: 1n }).position,
+    )
     const next = snapshot(file)
     const reopened = await run({ kind: 'open', source: next, name: file.name }, signal)
     let stale = ''
@@ -34,6 +49,7 @@ test('opens native route controls in a worker and rejects indices from a previou
     }
     return {
       stale,
+      positions,
       active: controls.active,
       orient: controls.orient,
       points: controls.points.map((p) => [
@@ -48,6 +64,16 @@ test('opens native route controls in a worker and rejects indices from a previou
   }, Array.from(data))
   expect(result).toEqual({
     stale: expect.stringContaining('Source version'),
+    positions: [
+      [-2, 2, 3],
+      [0, 0, 0],
+      [
+        expect.closeTo(-1.09327126, 5),
+        expect.closeTo(1.09327126, 5),
+        expect.closeTo(1.63990688, 5),
+      ],
+      [-2, 2, 3],
+    ],
     active: true,
     orient: 2,
     points: [

@@ -13,6 +13,8 @@ import {
   studioRotation,
 } from '../../src/timeline/studioRig'
 import { studioRouteGuides, studioStoppedRoute } from '../../src/timeline/studioRoute'
+import { studioRouteMotion, studioRouteSteps } from '../../src/timeline/studioRouteMotion'
+import { frameTime, rational } from '../../src/timeline/time'
 import { routeScene } from '../fixtures/route'
 
 it.each([
@@ -228,4 +230,106 @@ it('keeps initialized aids and gives legacy and empty routes their native runtim
       expect(route.points[1]!.aid.position).toEqual([6, 2, 3])
     }
   }
+})
+
+async function straightRoute() {
+  const file = memorySource(await routeScene('1.0.4.2'))
+  const scene = await readStudio(file)
+  const raw = await readRouteControls(file, scene.routeIndex.get(10)!)
+  const points = raw.points.map((p, i) => ({
+    ...p,
+    speed: 9,
+    easeType: 21,
+    position: [0, 0, i * 3] as const,
+  }))
+  const controls = { ...raw, points, orient: 1 }
+  const root = studioRoot(scene.objects[0]!, ['position', 'rotation'])
+  return { scene, controls, root }
+}
+
+it('mounts the active path on its child root and seeks at exact fractional frame boundaries', async () => {
+  const { scene, controls } = await straightRoute()
+  const rate = rational(30000n, 1001n)
+  const start = rational(9007199254740993n, 2n)
+  const tree = studioHierarchy(
+    scene.objects,
+    () => ['position', 'rotation'],
+    undefined,
+    (root, o) =>
+      o.kind === 4
+        ? studioRouteMotion(root, controls, studioRouteSteps(34, rate, start))
+        : undefined,
+  )
+  expect(tree.unavailable).toEqual([])
+  const id = 'object/10/route/children'
+  expect(tree.mounts.at(-1)).toMatchObject({ id: 'object/11', parent: id })
+  const program = mountStudioMotion(
+    studioMotion([], { sceneId: 'path', objects: scene.objects }),
+    'path',
+    tree.mounts,
+  )
+  const motion = createMotion(program)
+  const player = createPlayback()
+  const node = program.channels.get(id)!
+  const seek = (i: bigint) => motion.sample(player.seekFrame(i, rate, start))
+  const end = seek(33n)
+  expect(end.value(node.position)).toEqual([0, 0, 3])
+  expect(end.writer(node.position)).toMatchObject({ owner: 'StudioRoute', stage: 'motion' })
+  expect(end.issues).toEqual([])
+  expect(seek(-1n).value(node.rotation)).toEqual(studioRotation([0, 90, 0]))
+  expect(seek(0n).value(node.rotation)).not.toEqual(seek(-1n).value(node.rotation))
+  const midway = seek(16n).value(node.position)
+  expect(midway).toEqual([0, 0, expect.closeTo(1.5015, 5)])
+  expect(
+    motion.sample(player.seekFrame(33n, rational(60000n, 1001n), start)).value(node.position),
+  ).toEqual(midway)
+  expect(seek(100n).value(node.position)).toEqual([0, 0, 3])
+  expect(seek(16n).value(node.position)).toEqual(midway)
+  const muted = createMotion(program, { muted: program.tracks.map((t) => t.id) })
+  expect(muted.sample(player.current).value(node.position)).toEqual([0, 0, 0])
+})
+
+it('holds pauses and stops, restarts on command, and separates early and late orientation', async () => {
+  const { controls, root } = await straightRoute()
+  const commands = [
+    undefined,
+    'play',
+    undefined,
+    undefined,
+    'pause',
+    undefined,
+    'resume',
+    'stop',
+    undefined,
+    'play',
+    undefined,
+    undefined,
+    'reset',
+  ] as const
+  const steps = commands.map((command, i) => ({
+    time: frameTime(BigInt(i), 4),
+    seconds: 0.25,
+    ...(command && { command }),
+  }))
+  const saved = { ...controls, active: false }
+  const early = studioRouteMotion(root, saved, steps, 'update').childRoot
+  const late = studioRouteMotion(root, saved, steps).childRoot
+  const at = (i: number) => late.route(steps[i]!.time)
+  expect(at(0).position).toEqual([0, 0, 0])
+  expect(early.route(steps[1]!.time).rotation).toEqual(at(0).rotation)
+  expect(at(1).rotation).not.toEqual(at(0).rotation)
+  expect(at(3).position[2]).toBeCloseTo(0.75, 5)
+  expect(at(5).position).toEqual(at(3).position)
+  expect(at(5).rotation).toEqual(at(3).rotation)
+  expect(at(6).position[2]).toBeCloseTo(1.5, 5)
+  expect(at(8).position).toEqual(at(6).position)
+  expect(at(9).position).toEqual([0, 0, 0])
+  expect(at(11).position).toEqual(at(3).position)
+  expect(at(12).rotation).toEqual(at(0).rotation)
+  expect(at(12).position).toEqual(at(0).position)
+  expect(() => studioRouteMotion(root, saved, [])).toThrow('Missing')
+  expect(() => studioRouteMotion(root, saved, [steps[0]!, steps[0]!])).toThrow('increase')
+  expect(() => studioRouteMotion(root, saved, steps.toReversed())).toThrow('increase')
+  expect(() => studioRouteMotion({ ...root, parent: 'other' }, saved, steps)).toThrow('basis')
+  expect(() => studioRouteMotion(root, saved, studioRouteSteps(0, 30))).toThrow('count')
 })

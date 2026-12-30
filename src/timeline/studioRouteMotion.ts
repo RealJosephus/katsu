@@ -1,0 +1,110 @@
+import type { StudioRouteControls } from '../formats/studio/routes'
+import type { StudioMount } from './studioRig'
+import { studioStoppedRoute } from './studioRoute'
+import {
+  studioRouteGeometry,
+  studioRoutePlayback,
+  type StudioRouteFrame,
+} from './studioRoutePlayback'
+import type { StudioRouteBasis } from './studioRouteSpace'
+import { compareTime, frameTime, rational, type Rate, type Rational } from './time'
+
+export interface StudioRouteStep {
+  /** Absolute project stamp. Native delta may be zero even at a later stamp. */
+  readonly time: Rational
+  readonly seconds: number
+  /** Effective before movement at this stamp. Play restarts from the first guide. */
+  readonly command?: 'play' | 'pause' | 'resume' | 'stop' | 'reset'
+  /** Evaluated world basis of the route and local transforms of its guides. */
+  readonly parent?: StudioRouteBasis
+  readonly guides?: ReadonlyMap<string, StudioRouteBasis>
+}
+
+/** Fixed-cadence source updates, including the launch step at the origin. */
+export function* studioRouteSteps(
+  count: number,
+  rate: Rate,
+  origin?: Rational,
+): Generator<StudioRouteStep> {
+  if (!Number.isSafeInteger(count) || count <= 0)
+    throw new RangeError('Invalid Studio route frame count')
+  const interval = frameTime(1n, rate)
+  const seconds = Math.fround(Number(interval.numerator) / Number(interval.denominator))
+  if (!(seconds > 0 && Number.isFinite(seconds)))
+    throw new RangeError('Invalid Studio route frame interval')
+  for (let i = 0; i < count; i++) yield { time: frameTime(BigInt(i), rate, origin), seconds }
+}
+
+type Sample = Pick<StudioMount, 'position' | 'rotation'>
+
+/** Compile chronological native steps once. A seek holds the last completed
+ * source pose, so reverse playback and additional cameras never advance a tween. */
+export function studioRouteMotion(
+  root: StudioMount,
+  controls: StudioRouteControls,
+  steps: Iterable<StudioRouteStep>,
+  phase: 'update' | 'late' = 'late',
+) {
+  const branch = studioStoppedRoute(root, controls, 'reset')
+  const { points, childRoot: rest } = branch
+  const { loop, orient, active } = controls
+  const initial = studioRouteGeometry(root, points)
+  const samples: (Sample & { time: Rational })[] = []
+  let frame: StudioRouteFrame | undefined
+  for (const step of steps) {
+    const { seconds, command, parent, guides } = step
+    const time = rational(step.time.numerator, step.time.denominator)
+    if (samples.length && compareTime(time, samples.at(-1)!.time) <= 0)
+      throw new RangeError('Studio route steps must increase')
+    if (!Number.isFinite(Math.fround(seconds)) || seconds < 0)
+      throw new RangeError('Invalid Studio route step')
+    if (root.parent !== null && !parent)
+      throw new Error('Missing world basis for nested Studio route')
+    const geometry =
+      parent || guides ? studioRouteGeometry(parent ?? root, points, guides) : initial
+    if (!frame) {
+      const launch = command === 'play' || (active && command !== 'stop' && command !== 'reset')
+      frame = studioRoutePlayback(
+        { ...geometry, points, loop, orient },
+        launch,
+        command === 'pause' ? 0 : seconds,
+      )
+      if (command === 'pause') frame = frame.pause()
+    } else {
+      switch (command) {
+        case 'play':
+          frame = frame.play(seconds, geometry)
+          break
+        case 'stop':
+        case 'reset':
+          frame = frame.stop(command === 'reset', geometry)
+          break
+        case 'pause':
+          frame = frame.pause()
+          break
+        case 'resume':
+          frame = frame.resume().advance(seconds, geometry)
+          break
+        default:
+          frame = frame.advance(seconds, geometry)
+      }
+    }
+    const rotation =
+      phase === 'update' && frame.status === 'playing' ? frame.beforeLook : frame.localRotation
+    samples.push({ time, position: frame.localPosition, rotation })
+  }
+  if (!samples.length) throw new Error('Missing Studio route steps')
+  function route(time: Rational): Sample {
+    let lo = 0,
+      hi = samples.length
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2)
+      if (compareTime(samples[mid]!.time, time) <= 0) lo = mid + 1
+      else hi = mid
+    }
+    return lo ? samples[lo - 1]! : rest
+  }
+  const childRoot = { ...rest, route }
+  const mounts = branch.mounts.map((m) => (m === rest ? childRoot : m))
+  return { ...branch, childRoot, mounts }
+}

@@ -25,6 +25,8 @@ export interface StudioMount {
   /** Stored guide fields that do not drive a Transform axis. */
   readonly guideOnly?: Partial<Pick<StudioMount, Channel>>
   readonly activeFK?: boolean
+  /** A route moves its dedicated child root independently of item animation clocks. */
+  readonly route?: (time: Rational) => Pick<StudioMount, 'position' | 'rotation'>
   readonly animation?: {
     readonly rate: Rational
     readonly axes: Partial<Record<Channel, MotionTrack['sample']>>
@@ -273,6 +275,20 @@ export function mountStudioMotion(
   }
   const clocks = new Map<number, NonNullable<MotionTrack['clock']>>()
   for (const mount of mounts) {
+    const route = mount.route
+    if (route) {
+      for (const axis of ['position', 'rotation'] as const) {
+        tracks.push({
+          id: 'StudioRoute/' + mount.id + '/' + axis,
+          owner: 'StudioRoute',
+          group: 'route',
+          target: channels.get(mount.id)![axis],
+          stage: 'motion',
+          priority: 0,
+          sample: (time) => route(time)[axis],
+        })
+      }
+    }
     if (!mount.animation) continue
     const key = mount.address?.objectKey
     if (key == null) throw new Error('Missing animation owner at ' + mount.id)
