@@ -61,34 +61,78 @@ export function studioRoot(
   return objectMount(object, null, localGuide, generation)
 }
 
-type HierarchyObject = ObjectTransform & Pick<StudioObject, 'kind' | 'attachment'>
+export type HierarchyObject = ObjectTransform & Pick<StudioObject, 'kind' | 'attachment'>
+
+export interface StudioBranch {
+  /** Internal nodes belong to this object and precede their descendants. */
+  readonly mounts: readonly StudioMount[]
+  /** Actors use the saved point number. Items and routes have one unnamed child root. */
+  readonly attachments: ReadonlyMap<number | null, string>
+}
 
 /** Folder children attach directly. Items, actors and routes need their actual child transform. */
 export function studioHierarchy(
   objects: readonly HierarchyObject[],
   axes: (object: HierarchyObject) => readonly Channel[],
   rigs?: ReadonlyMap<number, { readonly generation: number }>,
+  assemble?: (root: StudioMount, object: HierarchyObject) => StudioBranch | undefined,
 ) {
   const children = new Map<number | null, HierarchyObject[]>()
   const pending = new Map<number, HierarchyObject>()
   for (const object of objects) {
     if (pending.has(object.key)) throw new Error('Duplicate Studio object key')
     pending.set(object.key, object)
-    if (object.attachment !== null) continue
     const group = children.get(object.parent) ?? []
     group.push(object)
     children.set(object.parent, group)
   }
-  const queue = [...(children.get(null) ?? [])]
+  const queue: { object: HierarchyObject; parent: string | null }[] = []
+  for (const object of children.get(null) ?? [])
+    if (object.attachment === null) queue.push({ object, parent: null })
   const mounts: StudioMount[] = []
-  for (const object of queue) {
-    const parent = object.parent === null ? null : 'object/' + object.parent
+  const unavailable: { key: number; parent: number; attachment: number | null }[] = []
+  const ids = new Set<string>()
+  for (const { object, parent } of queue) {
     const generation = object.kind === 0 ? rigs?.get(object.key)?.generation : null
-    mounts.push(objectMount(object, parent, axes(object), generation))
+    const root = objectMount(object, parent, axes(object), generation)
+    if (ids.has(root.id)) throw new Error('Duplicate Studio root ' + root.id)
+    ids.add(root.id)
+    mounts.push(root)
     pending.delete(object.key)
-    if (object.kind === 3) for (const child of children.get(object.key) ?? []) queue.push(child)
+    const branch = assemble?.(root, object)
+    if (branch) {
+      const local = new Set([root.id])
+      for (const node of branch.mounts) {
+        if (!node.id || ids.has(node.id) || node.parent === null || !local.has(node.parent))
+          throw new Error('Invalid Studio branch at ' + node.id)
+        if (
+          node.address &&
+          (node.address.objectKey !== object.key ||
+            node.address.generation !== root.address!.generation)
+        )
+          throw new Error('Stale Studio branch at ' + node.id)
+        local.add(node.id)
+        ids.add(node.id)
+        mounts.push(node)
+      }
+      for (const [point, id] of branch.attachments) {
+        if (
+          !local.has(id) ||
+          (object.kind === 0 ? point === null || id === root.id : point !== null)
+        )
+          throw new Error('Invalid Studio attachment ' + id)
+      }
+    }
+    for (const child of children.get(object.key) ?? []) {
+      const target =
+        object.kind === 3 && child.attachment === null
+          ? root.id
+          : branch?.attachments.get(child.attachment)
+      if (target !== undefined) queue.push({ object: child, parent: target })
+      else unavailable.push({ key: child.key, parent: object.key, attachment: child.attachment })
+    }
   }
-  return { mounts, unmounted: [...pending.values()] }
+  return { mounts, unmounted: [...pending.values()], unavailable }
 }
 
 function channel({ channel }: StudioTarget): Channel | undefined {

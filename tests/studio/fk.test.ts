@@ -3,10 +3,12 @@ import type { StudioBone } from '../../src/formats/studio/skeleton'
 import { readStudio } from '../../src/formats/studio'
 import { readActorRigControls } from '../../src/formats/studio/controls'
 import { studioBoneTable } from '../../src/formats/studio/bones'
+import { studioAttachmentTable } from '../../src/formats/studio/attachments'
+import { studioActorBranch } from '../../src/timeline/studioActor'
 import { memorySource, span } from '../../src/io/source'
 import { studioFKMounts } from '../../src/timeline/studioFK'
 import { studioBaseRig } from '../../src/timeline/studioSkeleton'
-import { mountStudioMotion, studioRoot } from '../../src/timeline/studioRig'
+import { mountStudioMotion, studioRoot, studioHierarchy } from '../../src/timeline/studioRig'
 import { studioMotion } from '../../src/timeline/studio'
 import { createMotion } from '../../src/timeline/motion'
 import { createPlayback } from '../../src/timeline/playback'
@@ -61,6 +63,128 @@ async function saved() {
   const scene = await readStudio(source)
   return readActorRigControls(source, scene.controlIndex.get(42)!)
 }
+
+it('attaches nested folders to a registered hand and resolves its animated world position', async () => {
+  const controls = await saved()
+  const head = { ...bone(9n, 'Top', 2n, 'Root/Arm/Top'), part: 'head' as const }
+  const actorRig = buildRig([head])
+  const points = studioAttachmentTable({
+    ...sheet([
+      ['0', '8', 'Hand', 'Right hand'],
+      ['4', '1', 'Top', 'Head'],
+      ['5', '1', 'Other', 'Missing'],
+    ]),
+    name: 'AccessoryPoint_00',
+  })
+  const actor = {
+    kind: 0,
+    key: 42,
+    position: [0, 0, 0],
+    rotation: [0, 0, 0],
+    scale: [1, 1, 1],
+    parent: null,
+    attachment: null,
+  } as const
+  const hand = {
+    ...actor,
+    kind: 3,
+    key: 60,
+    parent: 42,
+    attachment: 0,
+    position: [0, 0, 2],
+  } as const
+  const nested = { ...hand, key: 62, parent: 60, attachment: null, position: [0, 0, 1] } as const
+  const follower = { ...actor, kind: 3, key: 90 }
+  const top = { ...hand, key: 63, attachment: 4 }
+  const missing = { ...hand, key: 64, attachment: 5 }
+  const detached = { ...nested, key: 65, parent: 64 }
+  const objects = [nested, missing, detached, top, hand, follower, actor]
+  const rigs = new Map([[42, actorRig]])
+  const tree = studioHierarchy(
+    objects,
+    () => [],
+    rigs,
+    (root, object) => {
+      if (object.kind !== 0) return
+      const branch = studioActorBranch(root, actorRig, controls, table, points)
+      expect(branch.issues).toEqual([{ number: 5, reason: 'Missing attachment point' }])
+      return branch
+    },
+  )
+  expect(tree.unmounted).toEqual([missing, detached])
+  expect(tree.unavailable).toEqual([{ key: 64, parent: 42, attachment: 5 }])
+  expect(tree.mounts.find((m) => m.id === 'object/63')!.parent).toBe('object/42/bone/9')
+  expect(tree.mounts.find((m) => m.id === 'object/60')!.parent).toBe('object/42/bone/3')
+  const bound = studioMotion([], { sceneId: 'branch', objects, rigs })
+  const p = mountStudioMotion(bound, 'branch', tree.mounts)
+  const motion = createMotion({
+    ...p,
+    world: {
+      nodes: p.world.nodes,
+      links: [
+        {
+          id: 'link',
+          owner: 'editor',
+          priority: 0,
+          enabled: true,
+          source: 'object/62',
+          target: 'object/90',
+          positionOffset: [0, 0, 0],
+        },
+      ],
+    },
+  })
+  const frame = motion.sample(createPlayback().current)
+  expect(frame.issues).toEqual([])
+  expect(frame.value(p.channels.get('object/90')!.position)).toEqual([
+    expect.closeTo(1.5, 12),
+    3,
+    expect.closeTo(3 * Math.cos(Math.PI / 6), 12),
+  ])
+})
+
+it('isolates ambiguous attachment names, foreign parents and stale actor branches', async () => {
+  const controls = await saved()
+  const dup = buildRig([bone(7n, 'Arm', 3n, 'Root/Arm/Hand/Arm')])
+  const first = ['0', '8', 'Arm', 'Arm point']
+  const points = studioAttachmentTable({ ...sheet([first]), name: 'AccessoryPoint_00' })
+  expect(studioActorBranch(root, dup, controls, table, points).issues).toEqual([
+    { number: 0, reason: 'Ambiguous attachment point' },
+  ])
+  expect(() =>
+    studioAttachmentTable({ ...sheet([first, first]), name: 'AccessoryPoint_00' }),
+  ).toThrow('Invalid Studio attachment')
+  const actor = {
+    kind: 0,
+    key: 42,
+    position: [0, 0, 0],
+    rotation: [0, 0, 0],
+    scale: [1, 1, 1],
+    parent: null,
+    attachment: null,
+  } as const
+  const assemble = (parent: string, generation: number, point: string) =>
+    studioHierarchy(
+      [actor],
+      () => [],
+      new Map([[42, rig]]),
+      () => ({
+        mounts: [
+          {
+            ...root,
+            id: 'arm',
+            parent,
+            address: { ...root.address!, kind: 'body', path: 'Root/Arm', generation },
+          },
+        ],
+        attachments: new Map([[0, point]]),
+      }),
+    )
+  expect(() => assemble('object/43', 7, 'arm')).toThrow('Invalid Studio branch')
+  expect(() => assemble(root.id, 6, 'arm')).toThrow('Stale Studio branch')
+  expect(() => assemble(root.id, 7, 'other')).toThrow('Invalid Studio attachment')
+  expect(() => assemble(root.id, 7, root.id)).toThrow('Invalid Studio attachment')
+})
 
 it('keeps row provenance while skipping empty registrations and loading later replacements', () => {
   const first = sheet([['empty'], ['44', '', 'empty', '0', '1'], arm, hand])

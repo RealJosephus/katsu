@@ -12,6 +12,12 @@ export interface StudioTable {
 
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
+export function tableInteger(value: string | undefined) {
+  if (value === undefined || !/^[+-]?\d+$/.test(value.trim())) return
+  const n = Number(value)
+  if (n >= -2147483648 && n <= 2147483647) return n
+}
+
 // ExcelData uses a vector of Param records, each with a separate vector of strings.
 function matches(type: SerializedType, pathId: bigint) {
   const { nodes, range } = type

@@ -1,4 +1,4 @@
-import type { StudioTable } from './table'
+import { tableInteger as integer, type StudioTable } from './table'
 
 export interface StudioBoneEntry {
   readonly number: number
@@ -8,12 +8,6 @@ export interface StudioBoneEntry {
   readonly level: number
   readonly table: number
   readonly row: number
-}
-
-function integer(value: string | undefined) {
-  if (value === undefined || !/^[+-]?\d+$/.test(value.trim())) return
-  const n = Number(value)
-  if (n >= -2147483648 && n <= 2147483647) return n
 }
 
 /** Use the caller's load order. Later definitions replace whole rows by management number. */
