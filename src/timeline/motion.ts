@@ -245,6 +245,7 @@ export function createMotion(input: Motion, mix: Mix = {}) {
     for (const list of writes.values()) Object.freeze(list)
     return Object.freeze({
       frame,
+      usesProgram: (program: Motion) => program === input,
       issues: Object.freeze(issues),
       value: (target: string) => values.get(target),
       contributions: (target: string): readonly Contribution[] => writes.get(target) ?? [],
