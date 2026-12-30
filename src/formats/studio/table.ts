@@ -95,23 +95,25 @@ function decode(bytes: Uint8Array, range: Span, little: boolean, name: string) {
   return rows
 }
 
-/** Read one named ExcelData asset without decoding other tables in the same file. */
-export async function readStudioTable(
+/** Inspect names once and decode only the selected ExcelData assets. */
+export async function* studioTablesMatching(
   source: ByteSource,
   file: SerializedFile,
-  name: string,
+  select: string | ((name: string) => boolean),
   signal?: AbortSignal,
-): Promise<StudioTable> {
+): AsyncGenerator<StudioTable> {
   signal?.throwIfAborted()
   assertOrigin(source, file.metadata)
   assertOrigin(source, file.data)
   if (file.formatVersion !== 17 || !file.hasTypeTree)
     throw new Error('Expected an embedded v17 Studio table')
-  if (!name || name.length > 256) throw new Error('Invalid Studio table name')
-  const expected = new TextEncoder().encode(name)
+  if (typeof select === 'string' && (!select || select.length > 256))
+    throw new Error('Invalid Studio table name')
+  const expected = typeof select === 'string' ? new TextEncoder().encode(select) : null
   const little = file.littleEndian
   const types = new Map<number, boolean>()
-  let target: { pathId: bigint; range: Span; script: bigint } | undefined
+  const scripts = new Set<bigint>()
+  const names = new Set<string>()
   let scanned = 0
   for (const { classId, typeIndex, pathId } of file.objects.values()) {
     if (classId !== 114) continue
@@ -129,32 +131,57 @@ export async function readStudioTable(
     if (range.offset % 4 || range.length < 32) throw new Error('Invalid Studio table header')
     const prefix = await source.read(
       range.offset,
-      Math.min(range.length, 32 + expected.length),
+      Math.min(range.length, 32 + (expected?.length ?? 64)),
       signal,
     )
     const view = new DataView(prefix.buffer, prefix.byteOffset, prefix.length)
     const size = view.getInt32(28, little)
     if (size < 0 || size > range.length - 32) throw new Error('Invalid Studio table name length')
-    if (size !== expected.length || expected.some((b, i) => prefix[32 + i] !== b)) continue
-    if (target) throw new Error('Ambiguous Studio table ' + name)
+    if (expected && (size !== expected.length || expected.some((b, i) => prefix[32 + i] !== b)))
+      continue
+    if (size > 1024) throw new Error('Oversized Studio table name')
+    const name =
+      typeof select === 'string'
+        ? select
+        : utf8.decode(
+            size <= prefix.length - 32
+              ? prefix.subarray(32, 32 + size)
+              : await source.read(range.offset + 32, size, signal),
+          )
+    if (typeof select !== 'string' && !select(name)) continue
+    if (names.has(name)) throw new Error('Ambiguous Studio table ' + name)
+    names.add(name)
     if (
       view.getInt32(0, little) !== 0 ||
       view.getBigInt64(4, little) !== 0n ||
       view.getInt32(16, little) !== 0
     )
       throw new Error('Expected a standalone Studio table and local script')
-    target = { pathId, range, script: view.getBigInt64(20, little) }
+    const script = view.getBigInt64(20, little)
+    if (!scripts.has(script)) {
+      if (
+        file.objects.get(script)?.classId !== 115 ||
+        (await readObjectLinks(source, file, script, signal)).name !== 'ExcelData'
+      )
+        throw new Error('Invalid Studio table script')
+      scripts.add(script)
+    }
+    if (range.length > 16 * 1024 * 1024) throw new Error('Oversized Studio table ' + name)
+    const bytes = await source.read(range.offset, range.length, signal)
+    signal?.throwIfAborted()
+    assertOrigin(source, range)
+    yield { pathId, range, name, rows: decode(bytes, range, little, name) }
   }
+}
+
+export async function readStudioTable(
+  source: ByteSource,
+  file: SerializedFile,
+  name: string,
+  signal?: AbortSignal,
+): Promise<StudioTable> {
+  let target: StudioTable | undefined
+  for await (const table of studioTablesMatching(source, file, name, signal)) target = table
   if (!target) throw new Error('Missing Studio table ' + name)
-  const { script, range, pathId } = target
-  if (
-    file.objects.get(script)?.classId !== 115 ||
-    (await readObjectLinks(source, file, script, signal)).name !== 'ExcelData'
-  )
-    throw new Error('Invalid Studio table script')
-  if (range.length > 16 * 1024 * 1024) throw new Error('Oversized Studio table ' + name)
-  const bytes = await source.read(range.offset, range.length, signal)
-  signal?.throwIfAborted()
-  assertOrigin(source, range)
-  return { pathId, range, name, rows: decode(bytes, range, little, name) }
+  return target
 }

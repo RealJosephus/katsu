@@ -36,6 +36,62 @@ test('reads one named Studio table through a bundle worker', async ({ page }) =>
   expect(result).toEqual({ pathId: String(tableId), rows })
 })
 
+test('loads only item sheets from the selected info bundle in the worker', async ({ page }) => {
+  await openRuntime(page)
+  const rows = [
+    ['No'],
+    [
+      '8',
+      '2',
+      '6',
+      'Bell',
+      'base',
+      'props.unity3d',
+      'bell',
+      '',
+      'FALSE',
+      'FALSE',
+      'FALSE',
+      'FALSE',
+      'FALSE',
+      'FALSE',
+      'FALSE',
+      'TRUE',
+    ],
+  ]
+  const data = serializedBundle(
+    studioTables([
+      { name: 'ItemGroup_00', rows },
+      { name: 'ItemList_00_02_06', rows },
+    ]),
+  )
+  const result = await page.evaluate(
+    async (bytes) => {
+      const { run, snapshot } = window.runtime
+      const signal = new AbortController().signal
+      const file = new File([Uint8Array.from(bytes)], '00.unity3d')
+      const { asset } = await run({ kind: 'open', source: snapshot(file), name: file.name }, signal)
+      const { lists } = await run(
+        {
+          kind: 'studioItemLists',
+          source: asset.source,
+          inspection: asset.inspection,
+          directory: asset.bundle!,
+          ordinal: 0,
+        },
+        signal,
+      )
+      return lists.map((list) => [
+        String(list.pathId),
+        list.name,
+        list.entries.map((e) => [e.number, e.asset, e.scalable]),
+      ])
+    },
+    [...data],
+  )
+  expect(result).toEqual([[String(tableId + 1n), 'ItemList_00_02_06', [[8, 'bell', true]]]])
+})
+
 test('loads a complete Transform tree in the worker without opening a renderer', async ({
   page,
 }) => {

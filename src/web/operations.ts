@@ -7,6 +7,7 @@ import {
 } from '../formats/studio/controls'
 import { readStudioSkeleton } from '../formats/studio/skeleton'
 import { readStudioTable } from '../formats/studio/table'
+import { readStudioItemLists } from '../formats/studio/items'
 import type { Asset, Edit } from '../document/workspace'
 import { inspectionReader } from '../document/inspection'
 import { sha256 } from '../io/digest'
@@ -39,6 +40,7 @@ export type Request =
   | ({ kind: 'hierarchy' } & BundleInput)
   | ({ kind: 'studioSkeleton' } & BundleInput)
   | ({ kind: 'studioTable'; name: string } & BundleInput)
+  | ({ kind: 'studioItemLists' } & BundleInput)
   | ({ kind: 'geometry' } & BundleInput)
   | ({ kind: 'avatarGeometry' } & FileInput)
   | ({ kind: 'modelGeometry' } & FileInput)
@@ -92,6 +94,7 @@ export async function execute(request: Request) {
     case 'hierarchy':
     case 'studioSkeleton':
     case 'studioTable':
+    case 'studioItemLists':
     case 'geometry':
     case 'logical': {
       const input = await inspectionReader(source, request.inspection)
@@ -99,6 +102,10 @@ export async function execute(request: Request) {
         const file = cachedUnityFile(input, request.directory, request.ordinal, decodeUnityBlock)
         try {
           const data = await readSerializedFile(file)
+          if (request.kind === 'studioItemLists') {
+            const lists = await readStudioItemLists(file, data)
+            return { kind: request.kind, lists }
+          }
           if (request.kind === 'studioTable') {
             const table = await readStudioTable(file, data, request.name)
             return { kind: request.kind, table }

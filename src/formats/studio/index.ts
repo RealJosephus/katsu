@@ -16,6 +16,13 @@ interface StudioField {
 
 export type StudioVector = readonly [number, number, number]
 
+export interface StudioItem {
+  readonly group: number
+  readonly category: number
+  readonly number: number
+  readonly speed: number
+}
+
 export interface StudioObject {
   readonly key: number
   readonly kind: number
@@ -37,6 +44,7 @@ export interface StudioScene {
   readonly objectCount: number
   readonly characterCount: number
   readonly controlIndex: ReadonlyMap<number, ControlIndex>
+  readonly itemIndex: ReadonlyMap<number, StudioItem>
   readonly sidecars: readonly Span[]
   readonly fields: readonly StudioField[]
   /** Preorder traversal with the native child order preserved. */
@@ -61,7 +69,12 @@ async function pattern(r: SceneReader) {
 }
 
 async function item(r: SceneReader, version: string) {
-  r.skip(16) // Group, category, item ID and playback speed
+  const entry = {
+    group: await r.int(),
+    category: await r.int(),
+    number: await r.int(),
+    speed: await r.float(),
+  }
   for (let i = 0; i < 8; i++) await r.vector(true)
   for (let i = 0; i < 3; i++) await pattern(r)
   r.skip(4)
@@ -77,6 +90,7 @@ async function item(r: SceneReader, version: string) {
   }
   if (version !== '1.0.0') await r.flags() // Dynamic bone
   r.skip(4)
+  return entry
 }
 
 async function expressionFields(
@@ -157,6 +171,7 @@ async function objects(r: SceneReader, version: string) {
   const sidecars: Span[] = []
   const characters: StudioField[][] = []
   const controlIndex = new Map<number, ControlIndex>()
+  const itemIndex = new Map<number, StudioItem>()
   const objects: StudioObject[] = []
 
   async function children(depth: number, parent: number, attachment: number | null = null) {
@@ -225,7 +240,7 @@ async function objects(r: SceneReader, version: string) {
         break
       }
       case 1:
-        await item(r, version)
+        itemIndex.set(key, await item(r, version))
         await children(depth, key)
         break
       case 2: // Light
@@ -280,6 +295,7 @@ async function objects(r: SceneReader, version: string) {
     objectCount: keys.size,
     characterCount: characters.length,
     controlIndex,
+    itemIndex,
     sidecars,
     characters,
     objects,

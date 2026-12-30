@@ -1,4 +1,5 @@
 import { samplePreview } from './kk'
+import type { StudioItem } from '../../src/formats/studio'
 import { rootFolder, type StudioFolder } from '../../src/formats/studio/folder'
 
 // A scene with a folder, a camera object, an independent working view and ten saved views.
@@ -6,7 +7,10 @@ export function sampleStudio(): Uint8Array<ArrayBuffer> {
   return sampleStudioWithFolders([])
 }
 
-export function sampleStudioWithFolders(folders: readonly StudioFolder[]): Uint8Array<ArrayBuffer> {
+export function sampleStudioWithFolders(
+  folders: readonly StudioFolder[],
+  item?: StudioItem,
+): Uint8Array<ArrayBuffer> {
   const out = [...samplePreview()]
   const bytes = new Uint8Array(4)
   const view = new DataView(bytes.buffer)
@@ -42,10 +46,39 @@ export function sampleStudioWithFolders(folders: readonly StudioFolder[]): Uint8
   string('1.0.4.2')
   integers(1 + folders.length, 10)
   node(3, 10, 'Cameras')
-  integers(1)
+  integers(item ? 2 : 1)
   node(5, 11, 'Close-up')
   out.push(0)
   const keys = new Set([10, 11])
+  if (item) {
+    keys.add(12)
+    integers(1, 12)
+    transform()
+    integers(0)
+    out.push(1)
+    integers(item.group, item.category, item.number)
+    floats(item.speed)
+    for (let i = 0; i < 8; i++) color(1)
+    function pattern() {
+      integers(0)
+      string('')
+      out.push(0)
+      string('{}')
+      floats(0)
+    }
+    for (let i = 0; i < 3; i++) pattern()
+    floats(1)
+    color(0)
+    floats(0)
+    color(1)
+    floats(0, 0)
+    pattern()
+    out.push(0)
+    integers(0)
+    out.push(0)
+    floats(0)
+    integers(0)
+  }
   for (const folder of folders) {
     if (keys.has(folder.key)) throw new Error('Duplicate Studio object key')
     keys.add(folder.key)
