@@ -1,0 +1,282 @@
+import { createSkinPipeline, skinVertexLayout, type SkinSource, type SkinPart } from './skin'
+import { checkVector } from './skinInput'
+import source from './maker.wgsl?raw'
+
+type Color = readonly [number, number, number, number]
+
+/** Resolved material inputs for the base color pass. PNGs have a top-left
+ * origin. Palette maps and two-channel clothing coverage are linear data. */
+export interface MakerSurface {
+  readonly indices: Uint32Array
+  readonly queue: number
+  readonly tint: Color
+  readonly scaleOffset: Color
+  readonly albedo?: Uint8Array
+  readonly palette?: { readonly map: Uint8Array; readonly second: Color; readonly third: Color }
+  readonly mask?: Uint8Array
+}
+
+export interface MakerMesh extends SkinSource {
+  readonly name: string
+  readonly bones: readonly number[]
+  readonly uv: Float32Array
+  readonly delta?: Float32Array
+  readonly normalDelta?: Float32Array
+  readonly surfaces: readonly MakerSurface[]
+}
+
+interface Part {
+  skin: SkinPart
+  mesh: MakerMesh
+  uv: GPUBuffer
+  joints: Float32Array<ArrayBuffer>
+}
+
+interface Command {
+  part: Part
+  group: GPUBindGroup
+  indices: GPUBuffer
+  count: number
+  queue: number
+}
+
+/** Use the shared compute skin stream. Base color consumes the same
+ * world-space vertices as geometry inspection and readback. */
+export async function createMakerRenderer(
+  device: GPUDevice,
+  format: GPUTextureFormat,
+  meshes: readonly MakerMesh[],
+  signal?: AbortSignal,
+) {
+  signal?.throwIfAborted()
+  if (!meshes.length) throw new Error('Empty Maker model')
+  const module = device.createShaderModule({ code: source, label: 'Maker base color' })
+  const [skin, pipeline] = await Promise.all([
+    createSkinPipeline(device),
+    device.createRenderPipelineAsync({
+      label: 'Maker base color',
+      layout: 'auto',
+      vertex: {
+        module,
+        entryPoint: 'project',
+        buffers: [
+          skinVertexLayout,
+          { arrayStride: 8, attributes: [{ shaderLocation: 2, offset: 0, format: 'float32x2' }] },
+        ],
+      },
+      fragment: { module, entryPoint: 'baseColor', targets: [{ format }] },
+      primitive: { topology: 'triangle-list' },
+      depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less-equal' },
+    }),
+  ])
+  const resources = new Set<{ destroy(): void }>()
+  function own<T extends { destroy(): void }>(item: T) {
+    resources.add(item)
+    return item
+  }
+  let disposed = false
+  let depth: GPUTexture | undefined
+  function destroy() {
+    if (disposed) return
+    disposed = true
+    depth?.destroy()
+    for (const resource of resources) resource.destroy()
+    resources.clear()
+  }
+  const queue = device.queue
+  function buffer(data: Float32Array | Uint32Array, usage: number) {
+    const b = own(device.createBuffer({ size: data.byteLength, usage, mappedAtCreation: true }))
+    new Uint8Array(b.getMappedRange()).set(
+      new Uint8Array(data.buffer, data.byteOffset, data.byteLength),
+    )
+    b.unmap()
+    return b
+  }
+  const sampled = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+  let white: GPUTextureView | undefined
+  async function texture(bytes: Uint8Array | undefined, linear: boolean) {
+    if (!bytes) {
+      if (!white) {
+        const tex = own(
+          device.createTexture({ size: [1, 1], format: 'rgba8unorm', usage: sampled }),
+        )
+        queue.writeTexture({ texture: tex }, Uint8Array.of(255, 255, 255, 255), {}, [1, 1])
+        white = tex.createView()
+      }
+      return white
+    }
+    signal?.throwIfAborted()
+    const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    if (
+      bytes.byteLength < 24 ||
+      data.getUint32(0) !== 0x89504e47 ||
+      data.getUint32(4) !== 0x0d0a1a0a
+    )
+      throw new Error('Expected PNG surface')
+    const width = data.getUint32(16),
+      height = data.getUint32(20)
+    if (!width || !height || Math.max(width, height) > device.limits.maxTextureDimension2D)
+      throw new Error('Invalid character texture dimensions')
+    const image = await createImageBitmap(new Blob([bytes.slice()], { type: 'image/png' }), {
+      colorSpaceConversion: 'none',
+      premultiplyAlpha: 'none',
+    })
+    try {
+      signal?.throwIfAborted()
+      if (image.width !== width || image.height !== height) throw new Error('Inconsistent PNG size')
+      const tex = own(
+        device.createTexture({
+          size: [width, height],
+          format: linear ? 'rgba8unorm' : 'rgba8unorm-srgb',
+          usage: sampled | GPUTextureUsage.RENDER_ATTACHMENT,
+        }),
+      )
+      queue.copyExternalImageToTexture({ source: image }, { texture: tex }, [width, height])
+      return tex.createView()
+    } finally {
+      image.close()
+    }
+  }
+  const parts: Part[] = [],
+    commands: Command[] = []
+  let version = 0
+  try {
+    const camera = own(
+      device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
+    )
+    const view = device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0),
+      entries: [{ binding: 0, resource: { buffer: camera } }],
+    })
+    const sampler = device.createSampler({
+      addressModeU: 'repeat',
+      addressModeV: 'repeat',
+      magFilter: 'linear',
+      minFilter: 'linear',
+    })
+    for (const mesh of meshes) {
+      signal?.throwIfAborted()
+      const count = mesh.positions.length / 3
+      checkVector(mesh.uv, count * 2, 'texture coordinates')
+      for (const [i, weight] of mesh.weights.entries()) {
+        if (!weight) continue
+        const bone = mesh.bones[mesh.joints[i]!]
+        if (bone === undefined || !Number.isInteger(bone) || bone < 0)
+          throw new Error('Missing weighted Maker bone')
+      }
+      if (!mesh.surfaces.length) throw new Error('Missing Maker surface')
+      const part = {
+        skin: own(skin.prepare(mesh, signal)),
+        mesh,
+        uv: buffer(mesh.uv, GPUBufferUsage.VERTEX),
+        joints: new Float32Array(mesh.bones.length * 16),
+      }
+      parts.push(part)
+      for (const { queue, tint, albedo, scaleOffset, palette, mask, indices } of mesh.surfaces) {
+        if (!indices.length || indices.length % 3 || indices.some((index) => index >= count))
+          throw new Error('Invalid Maker triangles')
+        if (!Number.isFinite(queue) || (palette && albedo)) throw new Error('Invalid Maker surface')
+        const params = new Float32Array([
+          ...tint,
+          ...(palette?.second ?? tint),
+          ...(palette?.third ?? tint),
+          ...scaleOffset,
+          0,
+          0,
+          0,
+          0,
+        ])
+        checkVector(params, 20, 'material parameters')
+        new Uint32Array(params.buffer)[16] = palette ? 1 : 0
+        const color = await texture(palette?.map ?? albedo, !!palette)
+        const coverage = await texture(mask, true)
+        const group = device.createBindGroup({
+          layout: pipeline.getBindGroupLayout(1),
+          entries: [
+            { binding: 0, resource: { buffer: buffer(params, GPUBufferUsage.UNIFORM) } },
+            { binding: 1, resource: sampler },
+            { binding: 2, resource: color },
+            { binding: 3, resource: coverage },
+          ],
+        })
+        commands.push({
+          part,
+          group,
+          indices: buffer(indices, GPUBufferUsage.INDEX),
+          count: indices.length,
+          queue,
+        })
+      }
+    }
+    commands.sort((a, b) => a.queue - b.queue)
+    signal?.throwIfAborted()
+    function draw(target: GPUTexture, clip: Float32Array, world: readonly Float64Array[]) {
+      signal?.throwIfAborted()
+      if (disposed) throw new Error('Inactive Maker renderer')
+      checkVector(clip, 16, 'camera')
+      queue.writeBuffer(camera, 0, clip.slice())
+      const streams = new Map<Part, GPUBuffer>()
+      const revision = ++version
+      for (const part of parts) {
+        const { delta, normalDelta, bones } = part.mesh
+        for (const [slot, index] of bones.entries()) {
+          if (index === -1) continue
+          const matrix = world[index]
+          if (!matrix || matrix.length !== 16) throw new Error('Missing Maker bone: ' + index)
+          part.joints.set(matrix, slot * 16)
+        }
+        const stream = part.skin.deform(
+          {
+            revision,
+            world: part.joints,
+            ...(delta && { delta }),
+            ...(normalDelta && { normalDelta }),
+          },
+          signal,
+        )
+        streams.set(part, stream.buffer)
+      }
+      if (!depth || depth.width !== target.width || depth.height !== target.height) {
+        depth?.destroy()
+        depth = device.createTexture({
+          size: [target.width, target.height],
+          format: 'depth24plus',
+          usage: GPUTextureUsage.RENDER_ATTACHMENT,
+        })
+      }
+      const encoder = device.createCommandEncoder()
+      const pass = encoder.beginRenderPass({
+        colorAttachments: [
+          {
+            view: target.createView(),
+            loadOp: 'clear',
+            clearValue: [0, 0, 0, 0],
+            storeOp: 'store',
+          },
+        ],
+        depthStencilAttachment: {
+          view: depth.createView(),
+          depthLoadOp: 'clear',
+          depthClearValue: 1,
+          depthStoreOp: 'discard',
+        },
+      })
+      pass.setPipeline(pipeline)
+      pass.setBindGroup(0, view)
+      for (const { part, group, indices, count } of commands) {
+        pass.setVertexBuffer(0, streams.get(part)!)
+        pass.setVertexBuffer(1, part.uv)
+        pass.setBindGroup(1, group)
+        pass.setIndexBuffer(indices, 'uint32')
+        pass.drawIndexed(count)
+      }
+      pass.end()
+      queue.submit([encoder.finish()])
+      return parts.map((part) => streams.get(part)!)
+    }
+    return { draw, destroy }
+  } catch (error) {
+    destroy()
+    throw error
+  }
+}

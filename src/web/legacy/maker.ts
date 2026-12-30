@@ -1,6 +1,7 @@
 import type { PackageInput } from '../../assets/catalog'
 import { snapshot } from '../../io/patch'
 import { run } from '../client'
+export { mountMakerPreview, type MakerModel } from './maker/preview'
 export { mountMakerShapes } from './maker/view'
 export type { MakerOptions } from './maker/view'
 export type { MakerMessages } from '../i18n/maker'
