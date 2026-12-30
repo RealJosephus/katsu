@@ -15,14 +15,20 @@ struct Surface {
 @group(1) @binding(2) var albedo: texture_2d<f32>;
 @group(1) @binding(3) var coverage: texture_2d<f32>;
 
+@group(2) @binding(0) var<uniform> shadowTint: vec4f;
+@group(2) @binding(1) var shadowSampler: sampler;
+@group(2) @binding(2) var shadowMap: texture_2d<f32>;
+
 struct Vertex {
     @builtin(position) @invariant position: vec4f,
     @location(0) uv: vec2f,
+    @location(1) shadowUV: vec2f,
 }
 
 @vertex
-fn project(@location(0) position: vec3f, @location(2) uv: vec2f) -> Vertex {
-    return Vertex(clip * vec4f(position, 1.0), uv);
+fn project(@location(0) position: vec3f, @location(2) uv: vec2f,
+           @location(3) shadowUV: vec2f) -> Vertex {
+    return Vertex(clip * vec4f(position, 1.0), uv, shadowUV);
 }
 
 @fragment
@@ -42,6 +48,10 @@ fn baseColor(input: Vertex) -> @location(0) vec4f {
     var result = surface.tint * color;
     if surface.usePalette != 0u {
         result = mix(mix(surface.tint, surface.second, color.g), surface.third, color.b);
+    }
+    if shadowTint.a > 0.0 {
+        let layer = shadowTint * textureSampleLevel(shadowMap, shadowSampler, input.shadowUV, 0.0);
+        result = mix(result, layer, layer.a);
     }
     return vec4f(result.rgb, 1.0);
 }

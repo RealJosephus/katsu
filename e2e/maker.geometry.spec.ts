@@ -169,7 +169,8 @@ for (const level of ['core', 'compatibility'] as const) {
             morph: 2,
             overlay: { name: 'mark', archive: 'chara/mt_eye_00.unity3d' },
           }
-          const rig = bindMakerEyes(units, [replacement, tiles, natural, mark])
+          const withBase = { ...tiles, id: 27, showBase: true, showIris: true }
+          const rig = bindMakerEyes(units, [replacement, tiles, natural, mark, withBase])
           const pixels = Uint8Array.of(
             255,
             0,
@@ -217,10 +218,22 @@ for (const level of ['core', 'compatibility'] as const) {
               lower: accent,
             },
           } as const
+          const faceLayer = {
+            ...mesh,
+            highlight: false,
+            name: 'cf_O_face',
+            positions: mesh.positions.map((v, i) => (i % 3 === 0 ? v + 1 : v)),
+            surfaces: [{ ...base, tint: [1, 0, 0, 1] }],
+            eyeShadow: {
+              map: { ...image, repeat: false },
+              color: [1, 0.5, 1, 0.5],
+              uv: Float32Array.of(0.75, 0.25, 0.75, 0.25, 0.75, 0.25),
+            },
+          } as const
           const eyeRenderer = await createMakerRenderer(
             device,
             'rgba8unorm',
-            units.map((m, i) => (i === 4 ? iris : m)),
+            [...units.map((m, i) => (i === 4 ? iris : m)), faceLayer],
             control.signal,
             new Map<string, import('../src/assets/makerEyes').EyeTexture>([
               ['mark', { ...image, width: 1, height: 1, repeat: false, pixels: overlayPixels }],
@@ -228,7 +241,7 @@ for (const level of ['core', 'compatibility'] as const) {
               ['tiles', { ...image, height: 12, pixels: strip }],
             ]),
           )
-          async function eyePixel(id: number, seconds: number) {
+          async function eyePixel(id: number, seconds: number, x = 16) {
             eyeRenderer.draw(
               target,
               identity,
@@ -244,7 +257,7 @@ for (const level of ['core', 'compatibility'] as const) {
             )
             const encoder = device.createCommandEncoder()
             encoder.copyTextureToBuffer(
-              { texture: target, origin: [16, 32] },
+              { texture: target, origin: [x, 32] },
               { buffer: read, bytesPerRow: 256 },
               [1, 1],
             )
@@ -264,6 +277,8 @@ for (const level of ['core', 'compatibility'] as const) {
             await eyePixel(24, 0),
             await eyePixel(0, 0),
           ]
+          const makeupFrames = []
+          for (const id of [0, 21, 24, 27, 0]) makeupFrames.push(await eyePixel(id, 0, 48))
           eyeRenderer.destroy()
           target.destroy()
           read.destroy()
@@ -404,6 +419,7 @@ for (const level of ['core', 'compatibility'] as const) {
             expressionFrames,
             frames,
             eyeFrames,
+            makeupFrames,
             hidden,
             connected,
             errors,
@@ -455,6 +471,13 @@ for (const level of ['core', 'compatibility'] as const) {
       [0, 0, 255, 255],
       [0, 255, 0, 255],
       [0, 0, 255, 255],
+    ])
+    expect(result.makeupFrames).toEqual([
+      [188, 137, 0, 255],
+      [255, 0, 0, 255],
+      [188, 137, 0, 255],
+      [255, 0, 0, 255],
+      [188, 137, 0, 255],
     ])
     expect(result.frames[3]).toEqual([255, 0, 255, 255, 0, 0, 0, 0, -0.875])
     expect(result.frames[4]).toEqual(result.frames[0])

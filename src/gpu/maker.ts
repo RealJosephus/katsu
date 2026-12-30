@@ -26,6 +26,12 @@ export interface MakerSurface {
 export interface MakerMesh extends SkinSource {
   readonly name: string
   readonly iris?: MakerIris
+  /** Face makeup uses a second UV set and a linear tint, independent of the skin map. */
+  readonly eyeShadow?: {
+    readonly uv: Float32Array
+    readonly map: EyeTexture
+    readonly color: Color
+  }
   readonly highlight?: boolean
   readonly bones: readonly number[]
   readonly uv: Float32Array
@@ -39,6 +45,7 @@ interface Part {
   skin: SkinPart
   mesh: MakerMesh
   uv: GPUBuffer
+  shadow?: { uv: GPUBuffer; group: GPUBindGroup }
   joints: Float32Array<ArrayBuffer>
   pose?: { world: readonly Float64Array[]; morph: FaceDelta; revision: number }
   overlay?: { colors: GPUBuffer; paint: ReturnType<typeof highlightWeights> }
@@ -75,6 +82,7 @@ export async function createMakerRenderer(
         buffers: [
           skinVertexLayout,
           { arrayStride: 8, attributes: [{ shaderLocation: 2, offset: 0, format: 'float32x2' }] },
+          { arrayStride: 8, attributes: [{ shaderLocation: 3, offset: 0, format: 'float32x2' }] },
         ],
       },
       fragment: {
@@ -224,6 +232,19 @@ export async function createMakerRenderer(
       magFilter: 'linear',
       minFilter: 'linear',
     })
+    function shadowGroup(color: Color, map: GPUTextureView, filter: GPUSampler) {
+      const tint = Float32Array.from(color)
+      checkVector(tint, 4, 'eye shadow color')
+      return device.createBindGroup({
+        layout: pipeline.getBindGroupLayout(2),
+        entries: [
+          { binding: 0, resource: { buffer: buffer(tint, GPUBufferUsage.UNIFORM) } },
+          { binding: 1, resource: filter },
+          { binding: 2, resource: map },
+        ],
+      })
+    }
+    const noShadow = shadowGroup([0, 0, 0, 0], await texture(undefined, true), sampler)
     const marks = new Map<string, GPUTextureView>()
     const specials = new Map<string, GPUBindGroup>()
     const motion =
@@ -269,6 +290,17 @@ export async function createMakerRenderer(
         mesh,
         uv: buffer(mesh.uv, GPUBufferUsage.VERTEX),
         joints: new Float32Array(mesh.bones.length * 16),
+      }
+      if (mesh.eyeShadow) {
+        const { uv, color, map } = mesh.eyeShadow
+        if (mesh.iris || mesh.surfaces.length !== 1 || mesh.surfaces[0]!.palette || map.repeat)
+          throw new Error('Incompatible Maker eye shadow surface')
+        checkVector(uv, count * 2, 'eye shadow coordinates')
+        const image = own(uploadEyeTexture(device, map))
+        part.shadow = {
+          uv: buffer(uv, GPUBufferUsage.VERTEX),
+          group: shadowGroup(color, image.view, image.sampler),
+        }
       }
       if (mesh.highlight) {
         const colors = own(
@@ -436,6 +468,11 @@ export async function createMakerRenderer(
             pass.setBindGroup(0, view)
             baseActive = true
           }
+          // Every special eye object suppresses the makeup layer, including
+          // those drawn together with the ordinary eyes.
+          const shadow = special ? undefined : part.shadow
+          pass.setVertexBuffer(2, shadow?.uv ?? part.uv)
+          pass.setBindGroup(2, shadow?.group ?? noShadow)
           pass.setBindGroup(1, special && eye?.specialSlot === part.slot ? special : group)
         }
         pass.setIndexBuffer(indices, 'uint32')
