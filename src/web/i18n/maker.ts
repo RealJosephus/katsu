@@ -1,3 +1,4 @@
+import { browPatterns, mouthPatterns } from '../../formats/kk/patterns'
 import type { MakerCategory, MakerControl, MakerPage } from '../legacy/maker/pages'
 
 export interface MakerMessages {
@@ -13,6 +14,15 @@ export interface MakerMessages {
     readonly load: (slot: number) => string
   }
   readonly display: Record<'title' | 'background' | 'previous' | 'next' | 'empty', string>
+  readonly patterns: Record<
+    'browPattern' | 'mouthPattern',
+    {
+      readonly title: string
+      readonly choices: readonly string[]
+      readonly previous: string
+      readonly next: string
+    }
+  >
   readonly expression: Record<'eyes' | 'mouth' | 'noBlink', string>
   readonly summary: string
   readonly presets: Record<'minimum' | 'defaults' | 'maximum', string>
@@ -42,6 +52,20 @@ export const englishMaker: MakerMessages = {
     more: 'Add camera slot',
     save: (slot) => 'Save camera ' + slot,
     load: (slot) => 'Load camera ' + slot,
+  },
+  patterns: {
+    browPattern: {
+      title: 'Eyebrow pattern',
+      choices: browPatterns,
+      previous: 'Previous eyebrow pattern',
+      next: 'Next eyebrow pattern',
+    },
+    mouthPattern: {
+      title: 'Mouth pattern',
+      choices: mouthPatterns,
+      previous: 'Previous mouth pattern',
+      next: 'Next mouth pattern',
+    },
   },
   expression: { eyes: 'Eye openness', mouth: 'Mouth openness', noBlink: 'No blinking' },
   display: {

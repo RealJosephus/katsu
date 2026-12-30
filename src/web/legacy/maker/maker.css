@@ -308,15 +308,15 @@
   top: 844px;
   height: 24px;
 }
-.kk-maker .kk-background-images button {
+.kk-maker :is(.kk-background-images, .kk-pattern-row) button {
   width: 24px;
   height: 24px;
   background-size: contain;
 }
-.kk-maker .kk-background-images .kk-previous {
+.kk-maker :is(.kk-background-images, .kk-pattern-row) .kk-previous {
   background-image: var(--kk-prev);
 }
-.kk-maker .kk-background-images .kk-next {
+.kk-maker :is(.kk-background-images, .kk-pattern-row) .kk-next {
   background-image: var(--kk-next);
 }
 .kk-maker .kk-background-images output {
@@ -332,6 +332,108 @@
 }
 .kk-maker .kk-background-images output:active {
   filter: brightness(0.7843);
+}
+.kk-maker .kk-pattern {
+  position: absolute;
+  left: 8px;
+  width: 176px;
+  text-align: center;
+}
+.kk-maker .kk-browPattern {
+  top: 189px;
+}
+.kk-maker .kk-mouthPattern {
+  top: 341px;
+}
+.kk-maker .kk-pattern-heading {
+  color: #ffe7ab;
+  height: 19px;
+  line-height: 18px;
+}
+.kk-maker .kk-pattern-row {
+  display: flex;
+  gap: 4px;
+}
+.kk-maker button.kk-pattern-toggle {
+  width: 120px;
+  padding: 4px 8px;
+  border-image: var(--kk-dd_main03) 7 7 6 fill / 7px 7px 6px stretch;
+}
+.kk-maker .kk-pattern span {
+  display: block;
+  line-height: 16px;
+  text-align: left;
+  white-space: nowrap;
+}
+.kk-maker .kk-pattern-blocker {
+  position: absolute;
+  z-index: 1;
+  inset: -1920px;
+  touch-action: none;
+}
+.kk-maker .kk-pattern-list {
+  position: absolute;
+  z-index: 2;
+  left: 28px;
+  top: 41px;
+  width: 120px;
+  border-image: var(--kk-dd_sub03) 7 7 6 fill / 7px 7px 6px stretch;
+  touch-action: none;
+  animation: kk-list-in 150ms linear;
+}
+.kk-maker .kk-pattern-list[aria-hidden='true'] {
+  pointer-events: none;
+  animation: kk-list-out 150ms linear forwards;
+}
+@keyframes kk-list-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes kk-list-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+.kk-maker .kk-pattern-list .kk-viewport {
+  width: 103px;
+  height: 512px;
+}
+.kk-maker .kk-pattern-list .kk-scroll {
+  left: 98px;
+  top: 2px;
+  height: 508px;
+}
+.kk-maker .kk-pattern-list .kk-scroll div {
+  left: 1px;
+  width: 18px;
+}
+.kk-maker .kk-options {
+  padding: 2px 4px 2px 2px;
+}
+.kk-maker .kk-options button {
+  position: relative;
+  display: block;
+  width: 100%;
+  color: #323232;
+  padding: 3px 8px 4px 5px;
+  border-image: var(--kk-list_line_a03) 5 fill / 5px stretch;
+}
+.kk-maker .kk-options button[aria-selected='true']::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-image: var(--kk-sel_01) 12 fill / 12px stretch;
+}
+.kk-maker .kk-options span {
+  position: relative;
+  line-height: 1;
 }
 .kk-maker .kk-expression {
   position: absolute;

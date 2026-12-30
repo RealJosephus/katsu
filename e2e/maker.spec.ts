@@ -18,7 +18,7 @@ async function openMaker(
   unlock = false,
   overview = false,
   images?: 'empty' | 'gallery',
-  expression?: 'stock' | 'sidebar',
+  expression?: 'stock' | 'sidebar' | 'patterns',
 ) {
   await page.setViewportSize({ width: 1920, height: 1080 })
   await openRuntime(page)
@@ -118,7 +118,13 @@ async function openMaker(
           overview,
           expression
             ? encode(
-                { version: '0.0.0', eyesOpenMax: 0.75, eyesBlink: true, mouthOpenMax: 0.25 },
+                {
+                  version: '0.0.0',
+                  eyesOpenMax: 0.75,
+                  eyesBlink: true,
+                  mouthOpenMax: 0.25,
+                  ...(expression === 'patterns' && { eyebrowPtn: 0, mouthPtn: 0, tongueState: 0 }),
+                },
                 { forceFloat32: true },
               )
             : undefined,
@@ -627,3 +633,78 @@ for (const unlock of [false, true])
       expect(await changes()).toEqual([{ field: 'b24', value: 0.5 }])
     },
   )
+
+test('selects complete Maker pattern lists with wraparound, scroll, keyboard and history', async ({
+  page,
+}) => {
+  await openMaker(page, false, false, 'empty', 'patterns')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const brow = button('Eyebrow pattern')
+  const mouth = button('Mouth pattern')
+  const popup = page.getByRole('listbox')
+  const options = popup.getByRole('option')
+  const bar = page.getByRole('scrollbar')
+  const revision = () => page.evaluate(() => window.makerDocument.revision)
+  const before = await revision()
+  expect(await brow.boundingBox()).toEqual({ x: 1764, y: 232, width: 120, height: 24 })
+  expect(await mouth.boundingBox()).toEqual({ x: 1764, y: 384, width: 120, height: 24 })
+  await button('Previous eyebrow pattern').click()
+  await expect(brow).toHaveText('Wink R')
+  await button('Next eyebrow pattern').click()
+  await expect(brow).toHaveText('Default')
+  await brow.click()
+  expect(await popup.boundingBox()).toEqual({ x: 1764, y: 254, width: 120, height: 476 })
+  await expect(options).toHaveCount(17)
+  await expect(bar).toHaveCount(0)
+  await expect(options.first()).toHaveAttribute('aria-selected', 'true')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('ArrowLeft')
+  await expect(options.nth(1)).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(brow).toBeFocused()
+  expect(await revision()).toBe(before + 2)
+  await brow.press('Enter')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await expect(brow).toHaveText('Angry')
+  await mouth.click()
+  await expect(options).toHaveCount(40)
+  expect(await popup.boundingBox()).toEqual({ x: 1764, y: 406, width: 120, height: 512 })
+  await expect(bar).toHaveAttribute('aria-valuemax', '608')
+  const handle = bar.locator('div')
+  const box = await handle.boundingBox()
+  expect(box).toMatchObject({ x: 1863, y: 409, width: 18 })
+  expect(box!.height).toBeCloseTo(22 + (484 * 512) / 1120, 1)
+  await popup.evaluate((node) =>
+    node.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, cancelable: true })),
+  )
+  await expect(bar).toHaveAttribute('aria-valuenow', '20')
+  await page.mouse.move(1872, 435)
+  await page.mouse.down()
+  await page.mouse.move(1872, 870, { steps: 5 })
+  await page.mouse.up()
+  await expect(bar).toHaveAttribute('aria-valuenow', '608')
+  await options.last().click()
+  await expect(mouth).toHaveText('Cartoon smile')
+  await button('Next mouth pattern').click()
+  await expect(mouth).toHaveText('Default')
+  await button('Previous mouth pattern').click()
+  await expect(mouth).toHaveText('Cartoon smile')
+  await mouth.click()
+  await expect(bar).toHaveAttribute('aria-valuenow', '0')
+  await expect(options.last()).toHaveAttribute('aria-selected', 'true')
+  await page.mouse.click(100, 300)
+  await expect(popup).toHaveCount(0)
+  expect(await revision()).toBe(before + 6)
+  await page.evaluate(() => window.makerDocument.undo())
+  await expect(mouth).toHaveText('Default')
+  await page.evaluate(() => window.makerDocument.redo())
+  await expect(mouth).toHaveText('Cartoon smile')
+  await page.setViewportSize({ width: 960, height: 540 })
+  await mouth.click()
+  expect(await popup.boundingBox()).toEqual({ x: 882, y: 203, width: 60, height: 256 })
+  await options.nth(3).click()
+  await expect(mouth).toHaveText('Happy S')
+  expect(await revision()).toBe(before + 9)
+})

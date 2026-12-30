@@ -1,7 +1,23 @@
 import { useLayoutEffect, useRef, useId, type ReactNode } from 'react'
 
-const height = 952
-const travel = height - 20
+const overview = {
+  height: 952,
+  travel: 932,
+  minimum: 20,
+  inset: 0,
+  handleInset: 0,
+  wheel: 50,
+  elastic: true,
+}
+const dropdown = {
+  height: 512,
+  travel: 484,
+  minimum: 22,
+  inset: 3,
+  handleInset: 1,
+  wheel: 20,
+  elastic: false,
+}
 const clamp = (x: number, maximum: number) => Math.max(0, Math.min(x, maximum))
 
 type Drag = {
@@ -19,7 +35,9 @@ function bind(
   length: number,
   memory: Map<string, number>,
   key: string,
+  profile: typeof overview,
 ) {
+  const { height, travel, minimum, inset, elastic } = profile
   const inner = view.firstElementChild as HTMLElement
   const handle = bar.firstElementChild as HTMLElement
   const maximum = length - height
@@ -34,13 +52,14 @@ function bind(
     return ((pointer.clientY - rect.top) * height) / rect.height
   }
   function show(next: number) {
-    offset = next
     const limit = clamp(next, maximum)
-    const size = 20 + (travel * Math.max(0, height - Math.abs(next - limit))) / length
+    offset = elastic ? next : limit
+    if (!elastic && limit !== next) speed = 0
+    const size = minimum + (travel * Math.max(0, height - Math.abs(offset - limit))) / length
     memory.set(key, limit)
     inner.style.transform = 'translateY(' + -offset + 'px)'
     handle.style.height = size + 'px'
-    handle.style.top = ((height - size) * limit) / maximum + 'px'
+    handle.style.top = profile.handleInset + ((travel + minimum - size) * limit) / maximum + 'px'
     bar.setAttribute('aria-valuenow', String(Math.round(limit)))
   }
   function stop() {
@@ -59,8 +78,8 @@ function bind(
     last = now
     const target = clamp(offset, maximum)
     if (drag?.kind === 'track') {
-      const size = 20 + (travel * height) / length
-      const top = ((height - size) * target) / maximum
+      const size = minimum + (travel * height) / length
+      const top = inset + ((travel + minimum - size) * target) / maximum
       const sign = drag.y < top ? -1 : drag.y > top + size ? 1 : 0
       if (!sign) return
       show(clamp(offset + (sign * maximum * height) / length, maximum))
@@ -95,7 +114,7 @@ function bind(
     if (!delta) return
     e.preventDefault()
     stop()
-    show(offset + (50 * delta) / (e.deltaMode === 0 ? 100 : e.deltaMode === 1 ? 3 : 1))
+    show(offset + (profile.wheel * delta) / (e.deltaMode === 0 ? 100 : e.deltaMode === 1 ? 3 : 1))
     if (offset !== clamp(offset, maximum)) schedule()
   }
   function down(e: PointerEvent) {
@@ -132,7 +151,9 @@ function bind(
     const next = drag.start - dy
     const limit = clamp(next, maximum)
     const over = next - limit
-    const rubber = height * (1 - 1 / (1 + (0.55 * Math.abs(over)) / height)) * Math.sign(over)
+    const rubber = !elastic
+      ? 0
+      : height * (1 - 1 / (1 + (0.55 * Math.abs(over)) / height)) * Math.sign(over)
     const dt = Math.max(0.001, (e.timeStamp - drag.last) / 1000)
     speed += Math.min(1, 10 * dt) * ((limit + rubber - offset) / dt - speed)
     drag.last = e.timeStamp
@@ -201,20 +222,23 @@ export function MakerScroll({
   memory,
   name,
   label,
+  variant = 'overview',
   children,
 }: {
   length: number
   memory: Map<string, number>
   name: string
   label: string
+  variant?: 'overview' | 'dropdown'
   children: ReactNode
 }) {
+  const profile = variant === 'dropdown' ? dropdown : overview
   const id = useId()
   const view = useRef<HTMLDivElement>(null)
   const bar = useRef<HTMLDivElement>(null)
   useLayoutEffect(
-    () => bind(view.current!, bar.current!, length, memory, name),
-    [length, memory, name],
+    () => bind(view.current!, bar.current!, length, memory, name, profile),
+    [length, memory, name, profile],
   )
   return (
     <>
@@ -228,7 +252,7 @@ export function MakerScroll({
         aria-controls={id}
         aria-label={label}
         aria-valuemin={0}
-        aria-valuemax={length - height}
+        aria-valuemax={length - profile.height}
         tabIndex={0}
       >
         <div />

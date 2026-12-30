@@ -31,6 +31,7 @@ import {
   type MakerCategory,
   type MakerPage,
 } from './pages'
+import { PatternDropdown } from './patterns'
 import { ShapeSlider, ExpressionSlider } from './slider'
 import { skinProperties } from './skin'
 import styles from './maker.css?inline'
@@ -233,6 +234,20 @@ function Maker({
                 <DisplayPanel library={options.backgrounds} messages={messages.display}>
                   {expression && options.expressions && (
                     <div key={item.id + '/' + item.asset.source.version}>
+                      {(['browPattern', 'mouthPattern'] as const).map((kind) => {
+                        const field = expression[kind]
+                        return (
+                          field && (
+                            <PatternDropdown
+                              key={kind}
+                              workspace={workspace}
+                              field={field}
+                              kind={kind}
+                              messages={messages.patterns[kind]}
+                            />
+                          )
+                        )
+                      })}
                       {(['eyes', 'mouth'] as const).map((key) => (
                         <div className={'kk-expression kk-' + key} key={key}>
                           <ExpressionSlider
