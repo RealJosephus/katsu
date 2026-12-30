@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { expect, it } from 'vitest'
 import { createDecoders } from '../../src/assets/blocks'
 import { readMakerEyes } from '../../src/assets/makerEyes'
+import { makerMipLayout, readMakerTextures } from '../../src/assets/makerTextures'
 import { memorySource } from '../../src/io/source'
 import { words } from './archive'
 import { treeBuilder } from './linkedBundle'
@@ -29,8 +30,10 @@ type Fault =
   | 'path'
   | 'external'
   | 'filter'
+  | 'aniso'
+  | 'bias'
 
-function archive(fault?: Fault) {
+function archive(fault?: Fault, image?: { type: number; count: number; pixels: Buffer }) {
   const { prefix } = sceneRecords()
   const { field, string, build } = treeBuilder()
   field(0, 'Texture2D', 'Base')
@@ -46,9 +49,11 @@ function archive(fault?: Fault) {
     'm_ColorSpace',
   ])
     field(1, 'int', name, 4)
-  field(1, 'GLTextureSettings', 'm_TextureSettings', 8)
+  field(1, 'GLTextureSettings', 'm_TextureSettings', 16)
   field(2, 'int', 'm_WrapMode', 4)
   field(2, 'int', 'm_FilterMode', 4)
+  field(2, 'int', 'm_Aniso', 4)
+  field(2, 'float', 'm_MipBias', 4)
   field(1, 'TypelessData', 'image data')
   field(2, 'int', 'size', 4)
   field(2, 'UInt8', 'data', 1)
@@ -62,22 +67,25 @@ function archive(fault?: Fault) {
     fault === 'missing' ? 'Else' : 'Tint',
     fault === 'duplicate' ? 'Tint' : 'Other',
   ].map((name, i) => {
+    const pixels = image?.pixels ?? Buffer.of(255, 0, 0, 0, 0, 0, 0, 0, 0, 248, 0, 0, 0, 0, 0, 0)
     const data = Buffer.concat([
       label(name),
       words(
         4,
         4,
-        fault === 'size' ? 15 : 16,
-        i === 0 || fault === 'format' ? 1 : 12,
-        fault === 'mip' ? 2 : 1,
+        fault === 'size' ? 15 : pixels.length,
+        i === 0 || fault === 'format' ? 1 : (image?.type ?? 12),
+        fault === 'mip' ? 2 : (image?.count ?? 1) >>> 0,
         fault === 'count' ? 3 : 1,
         fault === 'dimension' ? 3 : 2,
         fault === 'space' ? 2 : 0,
         fault === 'wrap' ? 2 : 1,
         fault === 'filter' ? 0 : 1,
-        fault === 'length' ? 32 : 16,
+        fault === 'aniso' ? 2 : 1,
+        fault === 'bias' ? 0x3f800000 : 0,
+        fault === 'length' ? 32 : pixels.length,
       ),
-      Buffer.of(255, 0, 0, 0, 0, 0, 0, 0, 0, 248, 0, 0, 0, 0, 0, 0),
+      pixels,
       words(0, fault === 'external' ? 16 : 0),
       label(fault === 'path' ? 'file' : ''),
     ])
@@ -100,6 +108,77 @@ it('reads only referenced embedded images and preserves the source when transfer
   expect(expanded.get('Tint')?.pixels).toEqual(
     Uint8Array.from({ length: 64 }, (_, i) => (i % 4 === 0 || i % 4 === 3 ? 255 : 0)),
   )
+})
+
+it('retains independently authored BC tail blocks and expands each at its logical size', async () => {
+  const pixels = Buffer.alloc(48)
+  for (const [i, color] of [0xf800, 0x07e0, 0x001f].entries()) {
+    pixels[i * 16] = 255
+    pixels.writeUInt16LE(color, i * 16 + 8)
+  }
+  const names = new Set(['Tint'])
+  const source = archive(undefined, { type: 12, count: 3, pixels })
+  const compressed = (await readMakerTextures(source, names, block, undefined)).get('Tint')!
+  for (const fault of ['aniso', 'bias'] as const) {
+    const invalid = archive(fault, { type: 12, count: 3, pixels })
+    await expect(readMakerTextures(invalid, names, block, undefined)).rejects.toThrow(/Unsupported/)
+  }
+  expect(compressed.mipCount).toBe(3)
+  expect(compressed.pixels).toEqual(new Uint8Array(pixels))
+  const decoded = await readMakerTextures(source, names, block, async (...args) => texture(...args))
+  const image = decoded.get('Tint')!
+  expect(image.format).toBe('rgba8')
+  expect(image.pixels).toHaveLength(84)
+  expect([...image.pixels.slice(-8)]).toEqual([0, 255, 0, 255, 0, 0, 255, 255])
+  await expect(readMakerEyes(source, [row], block, undefined)).rejects.toThrow()
+  for (const count of [1, 2, 4, 0, -1]) {
+    const damaged = archive(undefined, { type: 12, count, pixels })
+    await expect(readMakerTextures(damaged, names, block, undefined)).rejects.toThrow()
+  }
+  const controller = new AbortController()
+  let calls = 0
+  await expect(
+    readMakerTextures(
+      source,
+      names,
+      block,
+      async (...args) => {
+        calls++
+        controller.abort(new Error('Stopped at first level'))
+        return texture(...args)
+      },
+      controller.signal,
+    ),
+  ).rejects.toThrow(/Stopped/)
+  expect(calls).toBe(1)
+})
+
+it('keeps linear RGB24 ramp samples in source order without a display transfer', async () => {
+  const pixels = Buffer.from(Array.from({ length: 48 }, (_, i) => i * 5))
+  const source = archive(undefined, { type: 3, count: 1, pixels })
+  const ramp = (await readMakerTextures(source, new Set(['Tint']), block, undefined)).get('Tint')!
+  expect(ramp).toMatchObject({ srgb: false, repeat: false, format: 'rgba8', mipCount: 1 })
+  expect([...ramp.pixels]).toEqual(
+    Array.from({ length: 16 }, (_, i) => [15 * i, 15 * i + 5, 15 * i + 10, 255]).flat(),
+  )
+  await expect(readMakerEyes(source, [row], block, undefined)).rejects.toThrow()
+  for (const [w, h, n] of [
+    [4, 4, 0],
+    [4, 4, 4],
+    [4, 0, 1],
+    [4, 1, 1.5],
+    [4096, 4096, 2],
+    [8, NaN, 1],
+  ] as const)
+    expect(() => makerMipLayout(w, h, n)).toThrow()
+  const { levels, bytes, texels } = makerMipLayout(12, 4, 4)
+  expect(levels.map(({ width, height, offset }) => [width, height, offset])).toEqual([
+    [12, 4, 0],
+    [6, 2, 48],
+    [3, 1, 80],
+    [1, 1, 96],
+  ])
+  expect([bytes, texels]).toEqual([112, 64])
 })
 
 it('rejects invalid texture layout, unresolvable links and inconsistent decoder output', async () => {

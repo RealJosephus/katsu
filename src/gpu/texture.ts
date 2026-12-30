@@ -1,22 +1,20 @@
-import type { EyeTexture } from '../assets/makerEyes'
+import { makerMipLayout, type MakerTexture } from '../assets/makerTextures'
 
-/** One bilinear mip, in Unity row order. A compressed block is four
- * texels wide and four rows high. writeTexture accepts a tight row pitch. */
-export function uploadEyeTexture(device: GPUDevice, image: EyeTexture) {
-  const { width, height, pixels, format, srgb, repeat } = image
+/** Preserve source mip levels and bilinear sampling in Unity row order. */
+export function uploadMakerTexture(device: GPUDevice, image: MakerTexture) {
+  const { width, height, pixels, format, srgb, repeat, mipCount = 1 } = image
+  const layout = makerMipLayout(width, height, mipCount)
   const compressed = format !== 'rgba8'
+  if (compressed && format !== 'bc3' && format !== 'bc7')
+    throw new Error('Unsupported Maker texture format')
   if (compressed && !device.features.has('texture-compression-bc'))
-    throw new Error('Expected expanded Maker eye texture')
+    throw new Error('Expected expanded Maker texture')
   if (
-    !Number.isInteger(width) ||
-    !Number.isInteger(height) ||
-    width < 1 ||
-    height < 1 ||
     Math.max(width, height) > device.limits.maxTextureDimension2D ||
     (compressed && (width % 4 || height % 4)) ||
-    pixels.byteLength !== width * height * (compressed ? 1 : 4)
+    pixels.byteLength !== (compressed ? layout.bytes : layout.texels * 4)
   )
-    throw new RangeError('Invalid Maker eye texture extent')
+    throw new RangeError('Invalid Maker texture extent')
   const target: GPUTextureFormat =
     format === 'bc3'
       ? srgb
@@ -35,18 +33,33 @@ export function uploadEyeTexture(device: GPUDevice, image: EyeTexture) {
     addressModeV: mode,
     magFilter: 'linear',
     minFilter: 'linear',
+    mipmapFilter: 'nearest',
   })
   const size: GPUExtent3D = [width, height]
   const texture = device.createTexture({
     size,
+    mipLevelCount: mipCount,
     format: target,
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
   })
   try {
-    device.queue.writeTexture({ texture }, pixels, { bytesPerRow: width * 4 }, size)
+    for (const { mipLevel, width, height, row, offset, texel } of layout.levels) {
+      // Copies into BC tails use physical extents, even at 2x2 and 1x1.
+      device.queue.writeTexture(
+        { texture, mipLevel },
+        pixels,
+        compressed ? { offset, bytesPerRow: row } : { offset: texel * 4, bytesPerRow: width * 4 },
+        compressed ? [row / 4, Math.ceil(height / 4) * 4] : [width, height],
+      )
+    }
     return { view: texture.createView(), sampler, destroy: () => texture.destroy() }
   } catch (error) {
     texture.destroy()
     throw error
   }
+}
+
+export function uploadEyeTexture(device: GPUDevice, image: MakerTexture) {
+  if ((image.mipCount ?? 1) !== 1) throw new RangeError('Expected a single Maker eye level')
+  return uploadMakerTexture(device, image)
 }

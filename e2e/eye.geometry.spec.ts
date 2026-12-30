@@ -16,7 +16,8 @@ for (const level of ['core', 'compatibility'] as const) {
         device.pushErrorScope('validation')
         try {
           const path = '/gpu/texture.js'
-          const { uploadEyeTexture }: typeof import('../src/gpu/texture') = await import(path)
+          const { uploadEyeTexture, uploadMakerTexture }: typeof import('../src/gpu/texture') =
+            await import(path)
           // The first consumer in Maker is a fragment shader. SwiftShader can
           // expose stale BC samples to compute before the first draw. Verify
           // both the first draw and the full-precision compute readback.
@@ -28,6 +29,9 @@ for (const level of ['core', 'compatibility'] as const) {
               return vec4f(array<vec2f,3>(vec2f(-1,-1),vec2f(3,-1),vec2f(-1,3))[n],0,1);
             }
             @fragment fn fs(@builtin(position) p:vec4f) -> @location(0) vec4f {
+              if textureNumLevels(t) > 1u {
+                return textureSampleLevel(t,s,vec2f(0.5),floor(p.x));
+              }
               return textureSample(t,s,vec2f(0.5,p.x*0.5));
             }`,
           })
@@ -72,11 +76,14 @@ for (const level of ['core', 'compatibility'] as const) {
             pixels: Uint8Array<ArrayBuffer>,
             repeat: boolean,
             srgb: boolean,
+            mipCount = 1,
           ) {
-            const image = uploadEyeTexture(device, {
+            const upload = mipCount === 1 ? uploadEyeTexture : uploadMakerTexture
+            const image = upload(device, {
               pixels,
               width: 4,
-              height: 8,
+              height: mipCount === 1 ? 8 : 4,
+              mipCount,
               format,
               repeat,
               srgb,
@@ -136,6 +143,23 @@ for (const level of ['core', 'compatibility'] as const) {
             new DataView(packed.buffer).setBigUint64(16 * i, bits, true)
           }
           const bc7 = bc ? await sample('bc7', packed, false, false) : null
+          // Each smaller mip has a distinct color. Both BC tails occupy a
+          // full block even though the last level contains only one pixel.
+          const levels = new Uint8Array(84)
+          for (let i = 0; i < 21; i++)
+            levels.set(
+              i < 16 ? [255, 0, 0, 255] : i < 20 ? [0, 255, 0, 255] : [0, 0, 255, 255],
+              4 * i,
+            )
+          await sample('rgba8', levels, false, false, 3)
+          if (bc) {
+            const mips = new Uint8Array(48)
+            for (const [i, color] of [0xf800, 0x07e0, 0x001f].entries()) {
+              mips[16 * i] = 255
+              new DataView(mips.buffer).setUint16(16 * i + 8, color, true)
+            }
+            await sample('bc3', mips, false, false, 3)
+          }
           const error = await device.popErrorScope()
           if (error) throw new Error(error.message)
           return { clamped, repeated, dxt, bc7, bc, rows }
@@ -148,6 +172,8 @@ for (const level of ['core', 'compatibility'] as const) {
       if (!result) return
       expect(result.rows[0]).toEqual([55, 0, 0, 255, 0, 255, 0, 0, 0, 255, 0, 0])
       expect(result.rows[1]).toEqual([128, 0, 0, 255, 0, 255, 0, 0, 128, 0, 0, 255])
+      const mips = [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255]
+      expect(result.rows.slice(2 + (result.bc ? 2 : 0))).toEqual(result.bc ? [mips, mips] : [mips])
       expect(result.clamped).toEqual([expect.closeTo(0.21586, 2), 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 0])
       expect(result.repeated).toEqual([
         expect.closeTo(128 / 255, 3),

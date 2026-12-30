@@ -10,7 +10,7 @@ const worker = self as unknown as {
 worker.onmessage = async ({ data }) => {
   try {
     const response = await execute(data)
-    if (response.kind === 'makerEyes') {
+    if (response.kind === 'makerEyes' || response.kind === 'makerTextures') {
       worker.postMessage(
         response,
         Array.from(response.textures.values(), (image) => image.pixels.buffer),

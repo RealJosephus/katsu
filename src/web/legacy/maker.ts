@@ -82,6 +82,21 @@ export async function loadMakerPatterns(menus: File, characters: File, signal: A
   return catalog
 }
 
+/** The assembly resolves the archive and each exact image name together. */
+export async function loadMakerTextures(
+  archive: File,
+  names: readonly string[],
+  compressed: boolean,
+  signal: AbortSignal,
+) {
+  const { textures } = await run(
+    { kind: 'makerTextures', source: snapshot(archive), names, compressed },
+    signal,
+  )
+  signal.throwIfAborted()
+  return textures
+}
+
 export async function loadMakerEyes(
   archive: File,
   catalog: MakerPatternCatalog,

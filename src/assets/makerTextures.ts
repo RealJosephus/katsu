@@ -1,0 +1,157 @@
+import { maxWindow, type ByteSource } from '../io/source'
+import type { TextureDecoder, TextureFormat } from './blocks'
+import { readObjectFields, type ObjectFields } from './objectFields'
+import { readObjectLinks } from './objectLinks'
+import { readSerializedFile } from './serialized'
+import { cachedUnityFile, readUnityDirectory, type UnityDecoder } from './unity'
+
+export interface MakerTexture {
+  readonly width: number
+  readonly height: number
+  readonly srgb: boolean
+  readonly repeat: boolean
+  readonly format: TextureFormat | 'rgba8'
+  /** Levels are contiguous, largest first, with V=0 at the first row. */
+  readonly pixels: Uint8Array<ArrayBuffer>
+  readonly mipCount?: number
+}
+
+type Expand = (...args: Parameters<TextureDecoder>) => Promise<Uint8Array<ArrayBuffer>>
+
+/** Even a single texel at the tail of a BC chain occupies an entire block. */
+export function makerMipLayout(width: number, height: number, count: number) {
+  if (
+    !Number.isSafeInteger(width) ||
+    !Number.isSafeInteger(height) ||
+    width < 1 ||
+    height < 1 ||
+    width * height > maxWindow / 4 ||
+    !Number.isInteger(count) ||
+    count < 1 ||
+    count > 1 + Math.floor(Math.log2(Math.max(width, height)))
+  )
+    throw new RangeError('Invalid Maker texture dimensions or level count')
+  const levels = []
+  let texels = 0,
+    bytes = 0
+  for (let mipLevel = 0; mipLevel < count; ++mipLevel) {
+    const row = Math.ceil(width / 4) * 16
+    const length = row * Math.ceil(height / 4)
+    levels.push({ mipLevel, width, height, row, length, offset: bytes, texel: texels })
+    bytes += length
+    texels += width * height
+    width = Math.max(1, Math.floor(width / 2))
+    height = Math.max(1, Math.floor(height / 2))
+  }
+  if (texels * 4 > maxWindow || bytes > maxWindow) throw new RangeError('Oversized Maker mip chain')
+  return { levels, bytes, texels }
+}
+
+function readImage(fields: ObjectFields, name: string, singleBC: boolean) {
+  const width = fields.int('m_Width'),
+    height = fields.int('m_Height')
+  const type = fields.int('m_TextureFormat'),
+    space = fields.int('m_ColorSpace')
+  const mipCount = fields.int('m_MipCount')
+  const wrap = fields.int('m_TextureSettings.m_WrapMode')
+  const streams = fields.links.streams,
+    stream = streams[0]
+  if (
+    (singleBC && (mipCount !== 1 || type === 3)) ||
+    fields.int('m_ImageCount') !== 1 ||
+    fields.int('m_TextureDimension') !== 2 ||
+    fields.int('m_TextureSettings.m_FilterMode') !== 1 ||
+    (mipCount > 1 &&
+      (fields.float('m_TextureSettings.m_MipBias') !== 0 ||
+        fields.int('m_TextureSettings.m_Aniso') !== 1)) ||
+    (space !== 0 && space !== 1) ||
+    (wrap !== 0 && wrap !== 1) ||
+    (type !== 3 && type !== 12 && type !== 25) ||
+    streams.length !== 1 ||
+    stream?.field !== 'm_StreamData' ||
+    stream.offset !== 0n ||
+    stream.size !== 0 ||
+    stream.path !== ''
+  )
+    throw new Error('Unsupported Maker texture: ' + name)
+  const layout = makerMipLayout(width, height, mipCount)
+  const pixels = fields.bytes('image data')
+  if (
+    pixels.byteLength !== fields.int('m_CompleteImageSize') ||
+    pixels.byteLength !== (type === 3 ? layout.texels * 3 : layout.bytes)
+  )
+    throw new Error('Invalid Maker image length: ' + name)
+  const info = { width, height, srgb: space === 1, repeat: wrap === 0, mipCount }
+  return { info, type, layout, pixels }
+}
+
+async function unpack(
+  image: ReturnType<typeof readImage>,
+  expand?: Expand,
+  signal?: AbortSignal,
+): Promise<MakerTexture> {
+  const { info, type, layout, pixels } = image
+  if (type === 3) {
+    const rgba = new Uint8Array(layout.texels * 4)
+    for (let i = 0, j = 0; i < pixels.length; i += 3, j += 4) {
+      rgba[j] = pixels[i]!
+      rgba[j + 1] = pixels[i + 1]!
+      rgba[j + 2] = pixels[i + 2]!
+      rgba[j + 3] = 255
+    }
+    return { ...info, format: 'rgba8', pixels: rgba }
+  }
+  const format: TextureFormat = type === 12 ? 'bc3' : 'bc7'
+  if (!expand) {
+    if (info.width % 4 || info.height % 4) throw new Error('Unaligned compressed Maker texture')
+    return { ...info, format, pixels }
+  }
+  const all = info.mipCount > 1 ? new Uint8Array(layout.texels * 4) : undefined
+  for (const { width, height, offset, length, texel } of layout.levels) {
+    signal?.throwIfAborted()
+    const level = await expand(format, pixels.subarray(offset, offset + length), width, height)
+    if (level.byteLength !== width * height * 4)
+      throw new RangeError('Invalid expanded texture length')
+    if (!all) return { ...info, format: 'rgba8', pixels: level }
+    all.set(level, texel * 4)
+  }
+  return { ...info, format: 'rgba8', pixels: all! }
+}
+
+/** Resolve exact names in one selected archive. Do not mix high and low
+ * variants or reconstruct smaller levels from the top image. */
+export async function readMakerTextures(
+  source: ByteSource,
+  names: ReadonlySet<string>,
+  decode: UnityDecoder,
+  expand: Expand | undefined,
+  signal?: AbortSignal,
+  singleBC = false,
+): Promise<ReadonlyMap<string, MakerTexture>> {
+  if (!names.size || names.size > 66 || names.has('')) throw new Error('Invalid Maker texture list')
+  const tree = await readUnityDirectory(source, decode, signal)
+  const files = tree.files.filter((f) => (f.flags & 4) !== 0)
+  if (files.length !== 1) throw new Error('Expected one serialized Maker texture file')
+  const stream = cachedUnityFile(source, tree, files[0]!.ordinal, decode)
+  const textures = new Map<string, MakerTexture>()
+  try {
+    const file = await readSerializedFile(stream, signal)
+    let budget = maxWindow
+    for (const { classId, pathId } of file.objects.values()) {
+      if (classId !== 28) continue
+      const { name } = await readObjectLinks(stream, file, pathId, signal)
+      if (!name || !names.has(name)) continue
+      if (textures.has(name)) throw new Error('Ambiguous Maker texture: ' + name)
+      const image = readImage(await readObjectFields(stream, file, pathId, signal), name, singleBC)
+      budget -= Math.max(image.layout.texels * 4, image.pixels.byteLength)
+      if (budget < 0) throw new RangeError('Oversized Maker texture set')
+      textures.set(name, await unpack(image, expand, signal))
+    }
+    for (const name of names)
+      if (!textures.has(name)) throw new Error('Missing Maker texture: ' + name)
+    signal?.throwIfAborted()
+    return textures
+  } finally {
+    stream.clearCache()
+  }
+}
