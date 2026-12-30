@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { snapshot } from '../../src/io/patch'
 import { blobSource, byteSource, maxWindow, memorySource } from '../../src/io/source'
 import { readStudio } from '../../src/formats/studio'
+import { rootFolder } from '../../src/formats/studio/folder'
 import {
   locatePlugin,
   readPlugin,
@@ -39,6 +40,68 @@ async function opened(blob: Blob) {
 }
 
 describe('Studio hierarchy and scene extensions', () => {
+  it('resumes nested lists in native order and retains the complete byte range at every level', async () => {
+    const depth = 1024
+    const source = sampleStudioWithFolders([{ key: 12, name: 'Next root' }])
+    const base = await readStudio(memorySource(source))
+    const child = base.objects[1]!.range
+    const folders = Array.from({ length: depth }, (_, i) => {
+      const row = Buffer.from(rootFolder({ key: 100 + i, name: 'Path' }).subarray(4))
+      row.writeInt32LE(1, row.length - 4)
+      return row
+    })
+    const input = Buffer.concat([
+      source.subarray(0, child.offset),
+      ...folders,
+      source.subarray(child.offset),
+    ])
+    const scene = await readStudio(memorySource(input))
+    expect(scene.rootCount).toBe(2)
+    expect(scene.objectCount).toBe(depth + 3)
+    let start = child.offset
+    const end = child.offset + child.length + folders.reduce((n, row) => n + row.length, 0)
+    for (const [i, row] of folders.entries()) {
+      const node = scene.objects[1 + i]!
+      expect([node.key, node.parent, node.range.offset, node.range.length]).toEqual([
+        100 + i,
+        i === 0 ? 10 : 99 + i,
+        start,
+        end - start,
+      ])
+      start += row.length
+    }
+    expect(scene.objects[depth + 1]).toMatchObject({
+      key: 11,
+      parent: 99 + depth,
+      range: { offset: start, length: child.length },
+    })
+    expect(scene.objects.at(-1)).toMatchObject({
+      key: 12,
+      parent: null,
+      range: { offset: end + 4 },
+    })
+    const copy = await writeStudio(snapshot(new Blob([input])), {
+      folders: [{ key: scene.nextKey, name: 'After' }],
+    })
+    const reopened = await readStudio(blobSource(copy))
+    expect(reopened.objects.at(-1)).toMatchObject({ key: 100 + depth, parent: null, name: 'After' })
+    expect(reopened.objects[0]!.range.length).toBe(scene.objects[0]!.range.length)
+    input.writeInt32LE(10, start + 4)
+    await expect(readStudio(memorySource(input))).rejects.toThrow('Invalid object key')
+  })
+
+  it('reserves the keys for pending siblings before traversing a large child list', async () => {
+    const source = sampleStudioWithFolders([{ key: 12, name: 'Pending' }])
+    const base = await readStudio(memorySource(source))
+    const header = Buffer.from(source.subarray(0, base.objects[1]!.range.offset))
+    const count = 99999
+    header.writeInt32LE(count, header.length - 4)
+    const input = Buffer.concat([header, Buffer.alloc(49 * count)])
+    await expect(readStudio(memorySource(input))).rejects.toThrow(
+      'Object tree exceeds traversal limits',
+    )
+  })
+
   it('distinguishes roots from children with the same name and reserves hidden target keys', async () => {
     const rows = [
       { key: 13, name: 'Close-up', visible: false },

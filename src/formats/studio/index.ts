@@ -182,17 +182,21 @@ async function objects(r: SceneReader, version: string) {
   const routeIndex = new Map<number, StudioRouteIndex>()
   const objects: StudioObject[] = []
 
-  async function children(depth: number, parent: number, attachment: number | null = null) {
-    for (let n = await r.count(49); n > 0; n--) await object(depth + 1, parent, attachment)
+  let budget = 100000
+  async function reserve(minimumBytes: number) {
+    const count = await r.count(minimumBytes)
+    if (count > budget) r.fail('Object tree exceeds traversal limits')
+    budget -= count
+    return count
   }
 
-  async function object(
-    depth: number,
-    parent: number | null,
-    attachment: number | null,
-    root?: number,
-  ): Promise<void> {
-    if (depth > 128 || keys.size >= 100000) r.fail('Object tree exceeds traversal limits')
+  async function children(parent: number, attachment: number | null = null) {
+    return { parent, attachment, remaining: await reserve(49) }
+  }
+
+  // Suspend this record at each child list. Actor settings and route controls
+  // follow their descendants, and each object's range includes the entire subtree.
+  async function* object(parent: number | null, attachment: number | null, root?: number) {
     const start = r.offset
     const kind = await r.int()
     const key = await r.key()
@@ -237,7 +241,7 @@ async function objects(r: SceneReader, version: string) {
           }
         }
         const controls = span(r.source, controlStart, r.offset - controlStart)
-        for (let n = await r.count(8); n > 0; n--) await children(depth, key, await r.int())
+        for (let n = await r.count(8); n > 0; n--) yield await children(key, await r.int())
         const settings = await pose(r, key, fields)
         const parameter = blocks.find((b) => b.name === 'Parameter')!
         controlIndex.set(key, { key, controls, settings, savedSex, parameter })
@@ -247,7 +251,7 @@ async function objects(r: SceneReader, version: string) {
         const { entry, controls } = await item(r, version, key)
         itemIndex.set(key, entry)
         itemControlIndex.set(key, controls)
-        await children(depth, key)
+        yield await children(key)
         break
       }
       case 2: // Light
@@ -255,10 +259,10 @@ async function objects(r: SceneReader, version: string) {
         await r.flags(3)
         break
       case 3: // Folder
-        await children(depth, key)
+        yield await children(key)
         break
       case 4: // Route
-        await children(depth, key)
+        yield await children(key)
         routeIndex.set(key, await indexRoute(r, key, version))
         break
       case 5: // Camera object, independent of the working camera and slots
@@ -277,9 +281,27 @@ async function objects(r: SceneReader, version: string) {
     node.range = span(r.source, start, r.offset - start)
   }
 
-  const rootCount = await r.count(53)
+  const rootCount = await reserve(53)
   const start = r.offset
-  for (let i = 0; i < rootCount; i++) await object(0, null, null, await r.int())
+  const stack: {
+    record: ReturnType<typeof object>
+    list?: Awaited<ReturnType<typeof children>>
+  }[] = []
+  for (let i = 0; i < rootCount; i++) {
+    stack.push({ record: object(null, null, await r.int()) })
+    while (stack.length) {
+      const current = stack[stack.length - 1]!
+      const list = current.list
+      if (list && list.remaining > 0) {
+        list.remaining--
+        stack.push({ record: object(list.parent, list.attachment) })
+      } else {
+        const next = await current.record.next()
+        if (next.done) stack.pop()
+        else current.list = next.value
+      }
+    }
+  }
   return {
     rootCount,
     objectCount: keys.size,
