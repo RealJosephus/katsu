@@ -230,6 +230,7 @@ it('solves animated scale guides through rotated parents and keeps disabled guid
   })
   const p = mountStudioMotion(bound, sceneId, tree.mounts)
   expect(p.unbound).toEqual([])
+  expect(p.world.reflectRotations).toBe(true)
   expect(p.guideOnly.map((g) => g.mount)).toEqual(['object/30', 'object/40'])
   const child = p.channels.get('object/20')!
   const folder = p.channels.get('object/30')!

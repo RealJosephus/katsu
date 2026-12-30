@@ -39,6 +39,8 @@ export interface WorldLink {
 export interface WorldGraph {
   readonly nodes: readonly TransformBinding[]
   readonly links: readonly WorldLink[]
+  /** Unity carries each ancestor's local scale signs into descendant rotations. */
+  readonly reflectRotations?: boolean
 }
 
 export interface WorldIssue {
@@ -48,9 +50,27 @@ export interface WorldIssue {
   readonly path?: readonly string[]
 }
 
-interface World {
+interface Basis {
   matrix: Float64Array
   rotation: Quaternion
+}
+
+interface World extends Basis {
+  signs: Vector
+}
+
+// Conjugating a rotation by the diagonal sign matrix is its own inverse.
+// The signs compose independently of shear, even when a projection crosses zero.
+function reflect(q: Quaternion, signs: Vector): Quaternion {
+  if (signs === ones) return q
+  const [x, y, z] = signs
+  return [q[0] * y * z, q[1] * x * z, q[2] * x * y, q[3]]
+}
+
+function inheritSigns(scale: Vector, parent: Vector): Vector {
+  if (scale[0] >= 0 && scale[1] >= 0 && scale[2] >= 0) return parent
+  const sign = (i: 0 | 1 | 2) => (scale[i] < 0 ? -parent[i] : parent[i])
+  return [sign(0), sign(1), sign(2)]
 }
 
 function vector(v: Property | undefined): Vector | undefined {
@@ -97,7 +117,7 @@ function localPoint(m: Float64Array, [x, y, z]: Vector): Vector | undefined {
 const ones: Vector = [1, 1, 1]
 // diag(R^T M) keeps the sign of each axis. A generic scale constraint still
 // requires an aligned basis unless its source format specifies a projection.
-function worldScale({ matrix, rotation }: World, mode: WorldLink['scaleMode']): Vector | undefined {
+function worldScale({ matrix, rotation }: Basis, mode: WorldLink['scaleMode']): Vector | undefined {
   const basis = transformMatrix({ id: 'axes', position: [0, 0, 0], rotation, scale: ones })
   const scale: number[] = []
   for (const i of [0, 4, 8]) {
@@ -152,6 +172,7 @@ type Write = (link: WorldWriter, target: string, value: Property) => void
 
 /** Hierarchy edges always outrank constraints. Build world matrices after all incoming writes. */
 export function worldSolver(graph: WorldGraph) {
+  const { reflectRotations } = graph
   const nodes = new Map<string, TransformBinding>()
   const hierarchy: Parent[] = []
   const channels = new Set<string>()
@@ -223,7 +244,7 @@ export function worldSolver(graph: WorldGraph) {
           let rotation = multiplyRotation(source.rotation, link.rotationOffset)
           if (parent) {
             const [x, y, z, w] = parent.rotation
-            rotation = multiplyRotation([-x, -y, -z, w], rotation)
+            rotation = reflect(multiplyRotation([-x, -y, -z, w], rotation), parent.signs)
           }
           write(link, node.rotation, rotation)
         }
@@ -247,7 +268,9 @@ export function worldSolver(graph: WorldGraph) {
         issues.push({ id, target: id, reason: 'missing-input' })
         continue
       }
-      const worldRotation = parent ? unit(...multiplyRotation(parent.rotation, rotation)) : rotation
+      const worldRotation = parent
+        ? unit(...multiplyRotation(parent.rotation, reflect(rotation, parent.signs)))
+        : rotation
       // An explicit constraint has already supplied the final local scale.
       if (node.scaleGuide && parent && !scaleWritten) {
         const guide = node.scaleGuide
@@ -269,6 +292,7 @@ export function worldSolver(graph: WorldGraph) {
       worlds.set(id, {
         matrix: transformMatrix({ id, position, rotation, scale }, parent?.matrix),
         rotation: worldRotation,
+        signs: reflectRotations ? inheritSigns(scale, parent?.signs ?? ones) : ones,
       })
     }
     return issues

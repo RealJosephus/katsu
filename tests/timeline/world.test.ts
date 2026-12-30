@@ -138,7 +138,7 @@ it('inverts shear for positions and diagnoses only the indeterminate scales or s
   close(singular.value('receiver/rot'), [0, 0, 0, 1])
 })
 
-it('projects both signed bases for native scale links and isolates vanishing divisors', () => {
+it('projects both signed bases in a quaternion hierarchy and isolates vanishing divisors', () => {
   const { base, nodes } = hierarchy()
   const graph = nodes.map((n) => (n.id === 'anchor' ? { ...n, parent: 'result' } : n))
   base.set('result/scale', [-5, 1, 3])
@@ -165,6 +165,51 @@ it('projects both signed bases for native scale links and isolates vanishing div
   ])
   expect(failed.writer('receiver/scale')).toBeUndefined()
   expect(failed.writer('receiver/pos')?.id).toBe('sender->receiver')
+})
+
+it('accumulates reflection signs on each axis for Unity rotation reads, writes and guide scales', () => {
+  const { base, nodes } = hierarchy()
+  const s = Math.sin(Math.PI / 8),
+    c = Math.cos(Math.PI / 8),
+    h = Math.SQRT1_2
+  const graph = nodes.map((n) => (n.id === 'result' ? { ...n, parent: 'receiver' } : n))
+  base.set('anchor/rot', [0, 0, 0, 1])
+  base.set('anchor/scale', [-4, 2, 1])
+  base.set('receiver/rot', [0, 0, s, c])
+  base.set('receiver/scale', [1, -2, 1])
+  base.set('result/rot', [h, 0, 0, h])
+  const world = { nodes: graph, reflectRotations: true }
+  const read = (source: string, target: string): WorldLink => ({
+    ...link(source, target),
+    rotationOffset: [0, 0, 0, 1],
+    scaleOffset: [1, 1, 1],
+    scaleMode: 'projected',
+  })
+  const sample = (source: string, target: string) =>
+    createMotion({
+      base,
+      tracks: [],
+      world: { ...world, links: [read(source, target)] },
+    }).sample(createPlayback().current)
+  const reflected = sample('receiver', 'sender')
+  expect(reflected.issues).toEqual([])
+  close(reflected.value('sender/rot'), [0, 0, -s, c])
+  close(reflected.value('sender/scale'), [-3, -6, 1])
+  // The second reflection is on Y. Both signs survive even with positive determinant.
+  const goal = [-c * h, s * h, -s * h, c * h] as const
+  close(sample('result', 'sender').value('sender/rot'), [...goal])
+  base.set('sender/rot', goal)
+  close(sample('sender', 'result').value('result/rot'), [h, 0, 0, h])
+  base.set('desired', [2, -6, 1])
+  const guide = { id: 'scale', owner: 'guide', priority: 0, source: 'desired' }
+  const guided = graph.map((n) => (n.id === 'receiver' ? { ...n, scaleGuide: guide } : n))
+  const frame = createMotion({
+    base,
+    tracks: [],
+    world: { ...world, nodes: guided, links: [] },
+  }).sample(createPlayback().current)
+  expect(frame.issues).toEqual([])
+  close(frame.value('receiver/scale'), [-2 / 3, -2, 1])
 })
 
 it('validates a guide writer and diagnoses missing or singular scale inputs per channel', () => {

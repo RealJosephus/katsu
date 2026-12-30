@@ -300,7 +300,7 @@ export function mountStudioMotion(
   return {
     tracks,
     base,
-    world: { nodes, links },
+    world: { nodes, links, reflectRotations: true },
     channels,
     unbound,
     guideOnly,
