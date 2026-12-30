@@ -1,14 +1,22 @@
 import { pupilKeys, type PupilKey } from '../formats/kk/labels'
-import { makerPupils, type PupilTransforms } from '../scene/makerPupils'
+import {
+  advancePupilShake,
+  initialShake,
+  makerPupils,
+  type PupilShake,
+  type PupilTransforms,
+} from '../scene/makerPupils'
 import type { EyeRates } from '../scene/makerGaze'
 import { makerFields, makerValue } from './maker'
 import type { Asset, Workspace } from './workspace'
 
-/** Only bind complete, non-shaking eyes. Slots are ordered by anatomical side. */
-export function bindPupilControls(asset: Asset, slots: readonly number[]) {
+/** Animated highlights require a host that advances both iris clocks.
+ * Slots are ordered by anatomical side. */
+export function bindPupilControls(asset: Asset, slots: readonly number[], animated = false) {
   const available = makerFields(asset)
   if (
-    asset.eyesShaking !== false ||
+    asset.eyesShaking === undefined ||
+    (asset.eyesShaking && !animated) ||
     !available.has('status.eyesPtn') ||
     slots.length !== 2 ||
     slots[0] === slots[1] ||
@@ -21,16 +29,41 @@ export function bindPupilControls(asset: Asset, slots: readonly number[]) {
       throw new Error('Missing Maker pupil control: ' + key)
     return field
   })
+  const shaking = asset.eyesShaking
+  let owner: string | undefined
+  let left: PupilShake = initialShake,
+    right: PupilShake = initialShake
   let last:
-    | { values: number[]; rates: EyeRates; transforms: ReadonlyMap<number, PupilTransforms> }
+    | {
+        values: number[]
+        rates: EyeRates
+        left: PupilShake['scale']
+        right: PupilShake['scale']
+        transforms: ReadonlyMap<number, PupilTransforms>
+      }
     | undefined
   return {
     fields,
-    select(workspace: Workspace, rates: EyeRates) {
+    shaking,
+    select(workspace: Workspace, rates: EyeRates, seconds?: number) {
       if (workspace.selected?.asset !== asset) throw new Error('Unbound Maker pupil controls')
+      if (owner !== workspace.selected.id) {
+        owner = workspace.selected.id
+        left = right = initialShake
+        last = undefined
+      }
+      const a = left.scale,
+        b = right.scale
+      if (shaking) {
+        if (seconds === undefined) throw new Error('Missing Maker pupil clock')
+        left = advancePupilShake(left, true, seconds)
+        right = advancePupilShake(right, true, seconds)
+      }
       const values = fields.map((field) => makerValue(workspace, field))
       if (
         last &&
+        last.left === a &&
+        last.right === b &&
         last.rates.left === rates.left &&
         last.rates.right === rates.right &&
         last.rates.vertical === rates.vertical &&
@@ -39,9 +72,9 @@ export function bindPupilControls(asset: Asset, slots: readonly number[]) {
         return last.transforms
       const input = {} as Record<PupilKey, number>
       for (const [i, key] of pupilKeys.entries()) input[key] = values[i]!
-      const eyes = makerPupils(input, rates)
+      const eyes = makerPupils(input, rates, shaking ? [a, b] : undefined)
       const transforms = new Map(eyes.map((eye, i) => [slots[i]!, eye]))
-      last = { values, rates: { ...rates }, transforms }
+      last = { values, rates: { ...rates }, left: a, right: b, transforms }
       return transforms
     },
   }

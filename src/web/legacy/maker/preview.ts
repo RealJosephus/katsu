@@ -2,6 +2,7 @@ import type { EyeTexture } from '../../../assets/makerEyes'
 import type { ForegroundSettings } from '../../../formats/kk/foreground'
 import { bindForegroundControls } from '../../../document/makerForeground'
 import { bindPupilControls } from '../../../document/makerPupils'
+import type { PupilTransforms } from '../../../scene/makerPupils'
 import type { MakerPatternCatalog } from '../../../assets/makerPatterns'
 import { bindMakerEyes, type EyeSelection } from '../../../scene/makerEyes'
 import { mountCameraSlots, type MakerCamOptions } from './slots'
@@ -43,6 +44,7 @@ export type MakerModel = (
     /** Captured alongside the left and vertical rates in the face rig. */
     readonly rightHorizontal?: number
     readonly tracking?: MakerTracking
+    readonly shaking?: boolean
   }
   readonly highlights?: {
     readonly settings: SliderHighlight
@@ -103,9 +105,11 @@ export async function mountMakerPreview(
         }
       : undefined
   const pupilControls =
-    eyes && (look || frozen) ? bindPupilControls(model.asset, eyes.iris) : undefined
-  let pupils = frozen && pupilControls?.select(workspace, frozen)
-  let lastPupils: typeof pupils
+    eyes && (look || frozen)
+      ? bindPupilControls(model.asset, eyes.iris, model.eyes?.shaking)
+      : undefined
+  let lastPupils: ReadonlyMap<number, PupilTransforms> | undefined
+  let materialTime: number | undefined
   let blendTime = performance.now()
   const canvas = document.createElement('canvas')
   canvas.width = 1296
@@ -183,8 +187,15 @@ export async function mountMakerPreview(
     const tracking = position ? look?.advance(shape, position, now) : undefined
     const world = tracking?.world ?? shape.world
     const rates = tracking?.material ?? frozen
-    if (rates) pupils = pupilControls!.select(workspace, rates)
-    if (look?.active) schedule()
+    const pupils =
+      rates &&
+      pupilControls?.select(
+        workspace,
+        rates,
+        materialTime === undefined ? 0 : (now - materialTime) / 1000,
+      )
+    materialTime = now
+    if (look?.active || pupilControls?.shaking) schedule()
     let deltas: ReadonlyMap<number, FaceDelta> | undefined
     if (face && expression && evaluate && blink && patterns) {
       const rate = expression.blink ? blink(now / 1000) : 1
@@ -245,6 +256,7 @@ export async function mountMakerPreview(
       canvas.hidden = true
       navigation?.cancel()
       look?.suspend()
+      materialTime = undefined
       hover = undefined
       previous = undefined
     } else if (patterns) {
@@ -287,6 +299,7 @@ export async function mountMakerPreview(
       eyeMenu: model.eyes?.catalog.eyes,
       foreground: controls?.fields,
       pupils: pupilControls?.fields,
+      shaking: pupilControls?.shaking,
       tracking: look?.fields,
       canvas,
       destroy,

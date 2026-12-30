@@ -107,6 +107,69 @@ it('requires a verified stationary pupil state before reusing a live assembly', 
   }
 })
 
+for (const edition of ['KK', 'KK SP'] as const) {
+  it(
+    'admits only a verified ' + edition + ' shake flag difference for a clocked assembly',
+    async () => {
+      const before = card(edition, full)
+      const on = card(edition, full, true)
+      const animated = { ...live, shaking: true }
+      expect(await matchesMakerAssembly(before, on, undefined, live)).toBe(false)
+      expect(await matchesMakerAssembly(before, on, undefined, animated)).toBe(true)
+      expect(await matchesMakerAssembly(on, before, undefined, animated)).toBe(true)
+      expect(await matchesMakerAssembly(on, on, undefined, { ...animated, pupils: false })).toBe(
+        false,
+      )
+      for (const flag of [0, null, '1']) {
+        const bad = card(edition, full, flag)
+        expect(await matchesMakerAssembly(bad, bad, undefined, animated)).toBe(false)
+        const asset = await inspectFile(bad, 'bad.png')
+        expect(() => bindPupilControls(asset, [0, 1], true)).toThrow()
+      }
+      const { copy } = await prepareCopy(on, [{ field: 'face.hlUpY', value: 0.75 }])
+      const asset = await inspectFile(snapshot(copy), 'edited.png')
+      expect(asset.eyesShaking).toBe(true)
+      expect(await matchesMakerAssembly(before, asset.source, undefined, animated)).toBe(true)
+      const bytes = new Uint8Array(await copy.arrayBuffer())
+      bytes[bytes.length - 1] = 0
+      expect(
+        await matchesMakerAssembly(before, snapshot(new Blob([bytes])), undefined, animated),
+      ).toBe(false)
+    },
+  )
+}
+
+it('keeps animated highlights across edits and resets their state on actor changes', async () => {
+  const asset = await inspectFile(card('KK', full, true), 'live.png')
+  const workspace = new Workspace()
+  workspace.add([asset])
+  const clock = bindPupilControls(asset, [0, 1], true)
+  const rates = { left: 0.375, right: -0.625, vertical: 0.125 }
+  const revision = workspace.revision
+  expect(clock.shaking).toBe(true)
+  expect(() => clock.select(workspace, rates)).toThrow(/clock/)
+  const a = clock.select(workspace, rates, 0.125)
+  const b = clock.select(workspace, rates, 0.01)
+  expect(b).toBe(a)
+  const c = clock.select(workspace, rates, 0.01)
+  expect(c).not.toBe(a)
+  for (const [slot, eye] of c) {
+    expect(eye.base).toEqual(a.get(slot)!.base)
+    expect(eye.lower.slice(0, 2)).toEqual(eye.upper.slice(0, 2))
+  }
+  expect(workspace.revision).toBe(revision)
+  workspace.begin('face.hlUpY')
+  workspace.move(0.25)
+  const d = clock.select(workspace, rates, 0.01)
+  for (const [slot, eye] of d) {
+    expect(eye.lower).toEqual(c.get(slot)!.lower)
+    expect(eye.upper).not.toEqual(c.get(slot)!.upper)
+  }
+  workspace.cancel()
+  workspace.duplicate()
+  expect(clock.select(workspace, rates, 0)).toEqual(a)
+})
+
 it('binds per-side transforms to previews, history and the current eye rates', async () => {
   const asset = await inspectFile(card('KK', full), 'eyes.png')
   const workspace = new Workspace()

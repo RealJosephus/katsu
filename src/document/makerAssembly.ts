@@ -11,6 +11,7 @@ export interface MakerLiveBindings {
   readonly foreground?: boolean
   readonly pupils?: boolean
   readonly tracking?: boolean
+  readonly shaking?: boolean
 }
 
 /** Reread both snapshots. Only a live face binding can replace the baked
@@ -23,7 +24,7 @@ export async function matchesMakerAssembly(
 ) {
   signal?.throwIfAborted()
   if ((live.eyes && !live.face) || ((live.foreground || live.pupils) && !live.eyes)) return false
-  if (live.tracking && !live.pupils) return false
+  if ((live.tracking || live.shaking) && !live.pupils) return false
   if (reference.size !== candidate.size) return false
   const read = (file: Snapshot) => readCard(blobSource(file.blob, file.token, file.version), signal)
   const [before, after] = await Promise.all([read(reference), read(candidate)])
@@ -106,14 +107,24 @@ export async function matchesMakerAssembly(
       edits.push({ at: span(reference, field.offset, data.length), data })
     }
   }
-  if (
-    live.pupils &&
-    (before.eyesShaking !== false ||
-      after.eyesShaking !== false ||
-      before.pupils.length !== pupilKeys.length ||
-      after.pupils.length !== pupilKeys.length)
-  )
-    return false
+  if (live.pupils) {
+    if (before.pupils.length !== pupilKeys.length || after.pupils.length !== pupilKeys.length)
+      return false
+    if (live.shaking) {
+      if (
+        before.eyesShaking === undefined ||
+        after.eyesShaking === undefined ||
+        before.eyesShakingOffset === undefined ||
+        before.eyesShakingOffset !== after.eyesShakingOffset
+      )
+        return false
+      if (before.eyesShaking !== after.eyesShaking)
+        edits.push({
+          at: span(reference, before.eyesShakingOffset, 1),
+          data: Uint8Array.of(after.eyesShaking ? 0xc3 : 0xc2),
+        })
+    } else if (before.eyesShaking !== false || after.eyesShaking !== false) return false
+  }
   const floats = live.pupils ? [...before.fields, ...before.pupils] : before.fields
   const next = live.pupils ? [...after.fields, ...after.pupils] : after.fields
   for (const [index, field] of floats.entries()) {

@@ -52,6 +52,7 @@ export interface MakerOptions {
     readonly eyeMenu?: MakerPatternCatalog['eyes']
     readonly foreground?: Readonly<Record<'eyes' | 'brows', Field>>
     readonly pupils?: readonly Field[]
+    readonly shaking?: boolean | undefined
     readonly tracking?: MakerLookFields
     readonly sidebarScroll?: boolean
   }
@@ -172,7 +173,8 @@ function Maker({
     expression &&
     expression.eyePattern &&
     options.expressions?.eyeMenu &&
-    asset?.eyesShaking === false &&
+    (asset?.eyesShaking === false ||
+      (asset?.eyesShaking === true && options.expressions.shaking)) &&
     pupilFields?.length === pupilKeys.length &&
     pupilKeys.every((key, index) => profile?.has(key) && fields?.get(key) === pupilFields[index])
   const tracking = options.expressions?.tracking

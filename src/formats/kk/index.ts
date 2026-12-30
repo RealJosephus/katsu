@@ -40,6 +40,7 @@ export interface CharacterCard {
   readonly scalars: readonly ShapeField[]
   readonly pupils: readonly ShapeField[]
   readonly eyesShaking?: boolean
+  readonly eyesShakingOffset?: number
   readonly foreground: readonly ChoiceField[]
   readonly expressions: readonly ExpressionField[]
   readonly patterns: readonly PatternField[]
@@ -54,14 +55,16 @@ async function statusFields(
   source: ByteSource,
   block: CardBlock,
   signal?: AbortSignal,
-): Promise<Pick<CharacterCard, 'expressions' | 'patterns' | 'tracking' | 'eyesShaking'>> {
+): Promise<
+  Pick<CharacterCard, 'expressions' | 'patterns' | 'tracking' | 'eyesShaking' | 'eyesShakingOffset'>
+> {
   if (block.formatVersion !== '0.0.0' || block.length > 1024 * 1024) return opaqueStatus
   const bytes = await source.read(block.offset, block.length, signal)
   const reader = new PackedReader(bytes, block.offset)
   const fields: ExpressionField[] = []
   const patterns: PatternField[] = []
   const tracking = trackingFields()
-  let eyesShaking: boolean | undefined
+  let shake: { eyesShaking: boolean; eyesShakingOffset: number } | undefined
   let eye: PatternField | undefined
   let mouth: PatternField | undefined
   let tongue: { value: number; offset: number } | undefined
@@ -103,7 +106,7 @@ async function statusFields(
     } else if (key === 'tongueState' && (tag === 0 || tag === 1)) {
       tongue = { value: reader.natural(), offset }
     } else if (key === 'eyesYure' && (tag === 0xc2 || tag === 0xc3)) {
-      eyesShaking = reader.boolean()
+      shake = { eyesShaking: reader.boolean(), eyesShakingOffset: offset }
     } else if (key === 'eyesBlink' && (tag === 0xc2 || tag === 0xc3)) {
       fields.push({
         id: 'status.eyesBlink',
@@ -138,7 +141,7 @@ async function statusFields(
     expressions: fields.length === 3 ? fields : [],
     patterns,
     tracking: tracking.finish(),
-    ...(eyesShaking !== undefined && { eyesShaking }),
+    ...shake,
   }
 }
 
