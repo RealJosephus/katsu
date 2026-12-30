@@ -86,8 +86,18 @@ test('cold starts route motion before the native constraints and clock restore',
   expect(result.flatMap((r) => r.issues)).toEqual([])
   expect(result.findIndex((r) => r.registered)).toBe(8)
   expect(result.findIndex((r) => r.writer)).toBe(9)
-  expect(result[9]!.held).toEqual(result[8]!.path)
-  expect(result[9]!.held).not.toEqual(result[9]!.path)
+  // Elastic easing undershoots at both registration and the first guide pass.
+  // The clamped position leaves the origin on the following step.
+  expect(result[8]!.path).toEqual([0, 0, 0])
+  expect(result[9]!.path).toEqual([0, 0, 0])
+  for (let j = 9; j <= 22; j++) expect(result[j]!.held).toEqual(result[j - 1]!.path)
+  expect(result[10]!.path).toEqual([
+    expect.closeTo(-0.00882834, 6),
+    expect.closeTo(0.00882834, 6),
+    expect.closeTo(0.01324251, 6),
+  ])
+  expect(result[10]!.held).not.toEqual(result[10]!.path)
+  expect(result[11]!.held).not.toEqual(result[11]!.path)
   expect(result.slice(20).map((r) => r.seconds)).toEqual([1, 0.5, 0.5, 0.25, 0.25, 0.25])
   expect(result.slice(22).map((r) => r.writer)).toEqual([
     'nodesConstraints/0',
