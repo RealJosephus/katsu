@@ -46,6 +46,9 @@ export function patch(source: Snapshot, edits: readonly Replacement[]) {
   return new Blob(parts, { type: source.blob.type })
 }
 
+// A byte mismatch is distinct from an I/O failure or an invalid edit plan.
+export class PatchMismatch extends Error {}
+
 /** Check the staged artifact against the original and the allowed field bytes.
  * This walks the entire output in bounded chunks, including opaque extensions.
  */
@@ -57,7 +60,7 @@ export async function verifyPatch(
 ) {
   signal?.throwIfAborted()
   if (copy.size !== source.size)
-    throw new Error('Saved length changed from ' + source.size + ' to ' + copy.size)
+    throw new PatchMismatch('Saved length changed from ' + source.size + ' to ' + copy.size)
   const patches = ordered(source, edits)
   const original = blobSource(source.blob, source.token, source.version)
   const staged = blobSource(copy)
@@ -80,7 +83,7 @@ export async function verifyPatch(
         if (local + 1 === edit.at.length) index++
       }
       if (after[i] !== expected)
-        throw new Error(
+        throw new PatchMismatch(
           'Unexpected output at byte ' +
             absolute +
             ' (expected ' +

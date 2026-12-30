@@ -131,12 +131,15 @@ test('loads both shape menus in native positions and saves one field through a w
       signal,
     )
     const { asset } = await run({ kind: 'open', source: snapshot(copy), name: 'Saved.png' }, signal)
+    const path = '/web/legacy/maker.js'
+    const { sharesMakerAssembly }: typeof import('../src/web/legacy/maker') = await import(path)
     return {
+      matches: await sharesMakerAssembly(item.asset, asset, signal),
       revision: w.revision,
       fields: asset.fields.filter((f) => f.value !== 0.5).map((f) => [f.id, f.value]),
     }
   })
-  expect(result).toEqual({ revision: 5, fields: [['f6', 0.125]] })
+  expect(result).toEqual({ matches: true, revision: 5, fields: [['f6', 0.125]] })
 })
 
 test('keeps a single drag revision and cancels capture on blur and selection changes', async ({

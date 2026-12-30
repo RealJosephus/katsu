@@ -1,4 +1,5 @@
 import type { PackageInput } from '../../assets/catalog'
+import type { Asset } from '../../document/workspace'
 import { snapshot } from '../../io/patch'
 import { run } from '../client'
 export { initialMakerCamera, type MakerCamera } from '../../scene/makerCamera'
@@ -47,4 +48,25 @@ export async function loadMakerCurves(masks: File, base: File, head: File, signa
   )
   signal.throwIfAborted()
   return curves
+}
+
+/** Reuse a character assembly within the same resource library only when the
+ * actual reopened bytes differ exclusively at supported shape locations. */
+export async function sharesMakerAssembly(reference: Asset, reopened: Asset, signal: AbortSignal) {
+  signal.throwIfAborted()
+  if (
+    reference.format !== 'card' ||
+    reopened.format !== 'card' ||
+    reference.makerSex === undefined ||
+    reference.makerSex !== reopened.makerSex ||
+    reference.version !== reopened.version ||
+    reference.source.size !== reopened.source.size
+  )
+    return false
+  const { matches } = await run(
+    { kind: 'makerAssembly', source: reference.source, candidate: reopened.source },
+    signal,
+  )
+  signal.throwIfAborted()
+  return matches
 }

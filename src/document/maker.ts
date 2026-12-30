@@ -14,11 +14,15 @@ export type MakerShape =
   | `b${number}`
   | `f${number}`
 
+export function supportsMakerVersion(version: string) {
+  return version === 'KK 0.0.0' || version === 'KK SP 0.0.0'
+}
+
 export function makerFields(asset: Asset) {
   if (
     asset.format !== 'card' ||
     asset.makerSex === undefined ||
-    !['KK 0.0.0', 'KK SP 0.0.0'].includes(asset.version)
+    !supportsMakerVersion(asset.version)
   )
     throw new Error('Expected a KK character with a supported Maker profile')
   return new Map(asset.fields.map((field) => [field.id, field]))
