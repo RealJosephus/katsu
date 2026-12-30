@@ -14,10 +14,14 @@ import {
   type Rational,
 } from './time'
 
-/** Preserve the binary fraction stored by the game, including subnormal rates. */
-export function binary32(value: number) {
+function checkBinary32(value: number) {
   if (!Number.isFinite(value) || Math.fround(value) !== value)
     throw new Error('Expected a finite binary32 value')
+}
+
+/** Preserve the binary fraction stored by the game, including subnormal rates. */
+export function binary32(value: number) {
+  checkBinary32(value)
   const view = new DataView(new ArrayBuffer(4))
   view.setFloat32(0, value)
   const bits = view.getUint32(0)
@@ -74,7 +78,13 @@ export function animatorSampler(state: AnimatorState, clip: TransformClip, norma
     end = binary32(clip.end)
   const duration = difference(end, start)
   if (duration.numerator <= 0n) throw new Error('Invalid animation duration')
-  const initial = scaleTime(duration, binary32(normalizedTime))
+  // Unity converts a saved state phase to clip seconds and back in binary32
+  // before wrapping. A large loop count can change the fractional part here.
+  // Apply this only on import. Later seeks use absolute project time.
+  checkBinary32(normalizedTime)
+  const length = Math.fround(clip.end - clip.start)
+  const phase = Math.fround(Math.fround(normalizedTime * length) / length)
+  const initial = scaleTime(duration, binary32(phase))
   const rate = binary32(state.speed)
   const zero = rational(0n)
   let previous: { elapsed: Rational; values: Readonly<ReturnType<typeof pose>> } | undefined

@@ -48,6 +48,21 @@ it('wraps saved phases using the original binary32 interval in either direction'
   expect(() => animatorSampler(state, { ...clip, id: 1n }, 0)).toThrow('Stale')
 })
 
+it('rounds saved phase through clip seconds once and retains sub-frame project advances', async () => {
+  const { state, clip } = await animation()
+  const short = { ...clip, end: 0.75 }
+  // The product with 3/4 is halfway between floats at 5376. Rounding to
+  // even moves the phase from 2 to 3 units of 1/2048 beyond loop 7168.
+  const saved = 7168 + 2 / 2048
+  const sample = animatorSampler(state, short, saved)
+  const at = (delta: bigint) => sample(r(delta, 65536n))[0]![0]
+  expect(at(0n)).toBe(9 / 8192)
+  expect(at(1n)).toBe(9 / 8192 + 1 / 131072)
+  expect(at(-1n)).toBe(9 / 8192 - 1 / 131072)
+  expect(at(0n)).toBe(9 / 8192)
+  expect(() => animatorSampler(state, short, saved + 1 / 65536)).toThrow('finite binary32')
+})
+
 it('projects animated attachments into world constraints and falls back to saved speed on mute', async () => {
   const { state, clip, source } = await animation()
   const item = { group: 6, category: 3, number: 8, speed: 0.25 }
