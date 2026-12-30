@@ -11,6 +11,14 @@ export type { MakerCamOptions } from './maker/slots'
 export type { MakerBackgrounds } from './maker/display'
 export type { MakerOptions } from './maker/view'
 export type { MakerMessages } from '../i18n/maker'
+export type { ForegroundSettings } from '../../formats/kk/foreground'
+
+export async function loadMakerForeground(config: File, signal: AbortSignal) {
+  if (config.name !== 'system.xml') throw new Error('Select the Maker system.xml configuration')
+  const { settings } = await run({ kind: 'makerForeground', source: snapshot(config) }, signal)
+  signal.throwIfAborted()
+  return settings
+}
 
 /** Read only the character editor resources from the user's selected library. */
 export async function loadMakerSkin(assets: File, resource: File, signal: AbortSignal) {

@@ -1,4 +1,5 @@
 import { matchesMakerAssembly } from '../document/makerAssembly'
+import { readForegroundSettings } from '../formats/kk/foreground'
 import { readMakerCurves } from '../assets/makerCurves'
 import type { EyePattern } from '../formats/kk/eyePatterns'
 import { readMakerEyes } from '../assets/makerEyes'
@@ -69,6 +70,7 @@ export type Request =
   | { kind: 'makerFace'; source: Snapshot }
   | { kind: 'makerPatterns'; source: Snapshot; characters: Snapshot }
   | { kind: 'makerSkin'; source: Snapshot; resource: Snapshot }
+  | { kind: 'makerForeground'; source: Snapshot }
   | { kind: 'open'; source: Snapshot; name: string }
   | ({ kind: 'objects' } & BundleInput)
   | ({ kind: 'hierarchy' } & BundleInput)
@@ -118,6 +120,12 @@ export async function execute(request: Request) {
   }
   const { source } = request
   switch (request.kind) {
+    case 'makerForeground': {
+      const settings = await readForegroundSettings(
+        blobSource(source.blob, source.token, source.version),
+      )
+      return { kind: request.kind, settings }
+    }
     case 'makerAssembly':
       return {
         kind: request.kind,

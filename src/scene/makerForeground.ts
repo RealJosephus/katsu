@@ -1,11 +1,7 @@
 import type { EyePattern } from '../formats/kk/eyePatterns'
+import type { ForegroundSettings } from '../formats/kk/foreground'
 
 export type ForegroundLayer = 'brow' | 'sclera' | 'iris' | 'eyeline' | 'special' | 'frontHair'
-
-export interface ForegroundSettings {
-  readonly eyes: boolean
-  readonly brows: boolean
-}
 
 export interface MakerForeground extends ForegroundSettings {
   readonly pattern: number
