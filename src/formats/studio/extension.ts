@@ -4,12 +4,15 @@ import { blobSource } from '../../io/source'
 import { rootFolder, type StudioFolder } from './folder'
 import { readStudio, type StudioScene } from './index'
 import { checkedPlugin, pluginIndex, pluginValue, type PluginIndex } from './plugins'
+import { routeChanges, type StudioRouteEdit } from './routeEdits'
 
 export { locatePlugin, readPlugin } from './plugins'
 export type { StudioFolder } from './folder'
+export type { StudioRouteEdit, StudioRoutePointEdit } from './routeEdits'
 
 export interface StudioEdit {
   readonly folders?: readonly StudioFolder[]
+  readonly routes?: readonly StudioRouteEdit[]
   readonly plugin?: {
     readonly name: string
     /** Exact MessagePack [version, data]. Null deletes an existing entry. */
@@ -80,8 +83,19 @@ async function plan(source: Snapshot, edit: StudioEdit, signal?: AbortSignal) {
     previous: edit.plugin.previous && new Uint8Array(edit.plugin.previous),
   }
   const folders = structuredClone(edit.folders ?? [])
+  const routes = structuredClone(edit.routes ?? [])
   const original = blobSource(source.blob, source.token, source.version)
   const scene = await readStudio(original, signal)
+  const changes = await routeChanges(original, scene, routes, 'original', signal)
+  let end = scene.roots.offset
+  for (const change of changes) {
+    if (
+      change.offset < end ||
+      change.offset + change.length > scene.roots.offset + scene.roots.length
+    )
+      throw new Error('Invalid Studio route edit range')
+    end = change.offset + change.length
+  }
   if (scene.objectCount + folders.length > 100000) throw new Error('Too many Studio objects')
   const keys = new Set<number>()
   const rows = folders.map((folder) => {
@@ -100,7 +114,7 @@ async function plan(source: Snapshot, edit: StudioEdit, signal?: AbortSignal) {
         throw new Error('KKEx plugin already exists or has changed')
     }
   }
-  return { original, scene, folders, rows, plugin, index }
+  return { original, scene, folders, rows, plugin, index, routes, changes }
 }
 
 type Plan = Awaited<ReturnType<typeof plan>>
@@ -136,7 +150,22 @@ async function verify(plan: Plan, copy: Blob, signal?: AbortSignal) {
   )
     throw new Error('Saved Studio section length changed')
   await retained(0, 0, scene.roots.offset - 4)
-  await retained(scene.roots.offset, after.roots.offset, scene.roots.length)
+  let before = scene.roots.offset
+  let result = after.roots.offset
+  for (const { offset, length, data } of plan.changes) {
+    const gap = offset - before
+    await retained(before, result, gap)
+    result += gap
+    if (!sameBytes(await staged.read(result, data.length, signal), data))
+      throw new Error('Unexpected Studio route data at byte ' + result)
+    result += data.length
+    before = offset + length
+  }
+  if (result + end - before + plan.rows.reduce((total, row) => total + row.length, 0) !== newEnd)
+    throw new Error('Saved Studio root length mismatch')
+  await retained(before, result, end - before)
+  if ((await routeChanges(staged, after, plan.routes, 'saved', signal)).length)
+    throw new Error('Saved Studio route does not match the requested edit')
   await retained(end, newEnd, frameStart(scene) - end)
 
   for (const [i, folder] of folders.entries()) {
@@ -191,18 +220,26 @@ export async function verifyStudio(
   return verify(await plan(source, edit, signal), copy, signal)
 }
 
-/** Append native root folders and change at most one named scene plugin in a single copy. */
+/** Edit routes, append root folders and change at most one named plugin in a single copy. */
 export async function writeStudio(source: Snapshot, edit: StudioEdit, signal?: AbortSignal) {
   const request = await plan(source, edit, signal)
   const { scene, rows, index, plugin } = request
   const { blob } = source
   const { offset, length } = scene.roots
   const frame = frameStart(scene)
+  const roots: BlobPart[] = []
+  let cursor = offset
+  for (const change of request.changes) {
+    if (change.offset > cursor) roots.push(blob.slice(cursor, change.offset))
+    roots.push(change.data)
+    cursor = change.offset + change.length
+  }
+  roots.push(blob.slice(cursor, offset + length))
   const copy = new Blob(
     [
       blob.slice(0, offset - 4),
       countBytes(scene.rootCount + rows.length),
-      blob.slice(offset, offset + length),
+      ...roots,
       ...rows,
       blob.slice(offset + length, frame),
       ...(plugin ? pluginParts(blob, index, plugin.name, plugin.value) : [blob.slice(frame)]),

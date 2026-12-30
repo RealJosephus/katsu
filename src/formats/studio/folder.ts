@@ -20,6 +20,22 @@ export function stringBytes(value: string) {
   return bytes
 }
 
+/** .NET BinaryWriter prefixes the UTF-8 byte length as a 7-bit integer. */
+export function studioString(value: string) {
+  const text = stringBytes(value)
+  const prefix: number[] = []
+  let length = text.length
+  while (length >= 128) {
+    prefix.push((length & 127) | 128)
+    length >>>= 7
+  }
+  prefix.push(length)
+  const result = new Uint8Array(prefix.length + text.length)
+  result.set(prefix)
+  result.set(text, prefix.length)
+  return result
+}
+
 export function rootFolder(folder: StudioFolder) {
   const {
     key,
@@ -32,16 +48,9 @@ export function rootFolder(folder: StudioFolder) {
   if (!Number.isInteger(key) || key < 0 || key > 0x7fffffff)
     throw new Error('Invalid Studio folder key ' + key)
   if (typeof visible !== 'boolean') throw new Error('Invalid Studio folder visibility')
-  const text = stringBytes(name)
-  const prefix: number[] = []
-  let length = text.length
-  while (length >= 128) {
-    prefix.push((length & 127) | 128)
-    length >>>= 7
-  }
-  prefix.push(length)
+  const text = studioString(name)
   // Root key, folder type, object base, .NET string and an empty child list.
-  const bytes = new Uint8Array(53 + prefix.length + text.length + 4)
+  const bytes = new Uint8Array(53 + text.length + 4)
   const view = new DataView(bytes.buffer)
   view.setInt32(0, key, true)
   view.setInt32(4, 3, true)
@@ -58,7 +67,6 @@ export function rootFolder(folder: StudioFolder) {
     }
   }
   bytes[52] = Number(visible)
-  bytes.set(prefix, 53)
-  bytes.set(text, 53 + prefix.length)
+  bytes.set(text, 53)
   return bytes
 }
