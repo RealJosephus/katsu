@@ -1,3 +1,5 @@
+mod texture;
+
 use std::{cell::RefCell, io::Read, ptr};
 
 const WINDOW: usize = 64 * 1024 * 1024;
@@ -108,11 +110,17 @@ fn validate_lz4(input: &[u8], size: usize) -> Result<(), Error> {
     }
 }
 
+enum Request {
+    Lzma(usize),
+    Lz4(usize),
+    Texture(texture::Texture),
+}
+
 #[derive(Default)]
 struct Decoder {
     input: Vec<u8>,
     output: Vec<u8>,
-    request: Option<(u32, usize)>,
+    request: Option<Request>,
     error: Option<Error>,
 }
 
@@ -125,23 +133,47 @@ impl Decoder {
         if !(1..=WINDOW).contains(&packed) || !(1..=WINDOW).contains(&size) {
             return Err(Error("Invalid or oversized block length", 0));
         }
+        self.reserve(
+            packed,
+            if kind == 1 {
+                Request::Lzma(size)
+            } else {
+                Request::Lz4(size)
+            },
+        )
+    }
+
+    fn prepare_texture(
+        &mut self,
+        kind: u32,
+        packed: usize,
+        width: usize,
+        height: usize,
+    ) -> Result<*mut u8, Error> {
+        self.request = None;
+        let texture = texture::Texture::new(kind, packed, width, height)?;
+        self.reserve(packed, Request::Texture(texture))
+    }
+
+    fn reserve(&mut self, packed: usize, request: Request) -> Result<*mut u8, Error> {
         self.input.clear();
         resize(&mut self.input, packed)?;
-        self.request = Some((kind, size));
+        self.request = Some(request);
         Ok(self.input.as_mut_ptr())
     }
 
     fn decode(&mut self) -> Result<*const u8, Error> {
-        let (kind, size) = self.request.take().ok_or(Error("No prepared block", 0))?;
-        if kind == 1 {
-            lzma(&self.input, &mut self.output, size)?;
-        } else {
-            validate_lz4(&self.input, size)?;
-            resize(&mut self.output, size)?;
-            let written = lz4_flex::block::decompress_into(&self.input, &mut self.output)
-                .map_err(|_| Error("Invalid LZ4 block", 0))?;
-            if written != size {
-                return Err(Error("LZ4 output length mismatch", self.input.len()));
+        match self.request.take().ok_or(Error("No prepared block", 0))? {
+            Request::Texture(texture) => texture.decode(&self.input, &mut self.output)?,
+            Request::Lzma(size) => lzma(&self.input, &mut self.output, size)?,
+            Request::Lz4(size) => {
+                validate_lz4(&self.input, size)?;
+                resize(&mut self.output, size)?;
+                let written = lz4_flex::block::decompress_into(&self.input, &mut self.output)
+                    .map_err(|_| Error("Invalid LZ4 block", 0))?;
+                if written != size {
+                    return Err(Error("LZ4 output length mismatch", self.input.len()));
+                }
             }
         }
         Ok(self.output.as_ptr())
@@ -158,6 +190,20 @@ thread_local! {
 pub extern "C" fn block_prepare(kind: u32, packed: usize, size: usize) -> *mut u8 {
     DECODER.with_borrow_mut(|decoder| {
         let result = decoder.prepare(kind, packed, size);
+        decoder.error = result.err();
+        result.unwrap_or(ptr::null_mut())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn texture_prepare(
+    kind: u32,
+    packed: usize,
+    width: usize,
+    height: usize,
+) -> *mut u8 {
+    DECODER.with_borrow_mut(|decoder| {
+        let result = decoder.prepare_texture(kind, packed, width, height);
         decoder.error = result.err();
         result.unwrap_or(ptr::null_mut())
     })
@@ -209,6 +255,36 @@ mod tests {
             assert_eq!(decoder.decode(), Err(Error("No prepared block", 0)));
         }
         assert!(decoder.output.is_empty());
+    }
+
+    #[test]
+    fn texture_and_archive_requests_invalidate_each_other() {
+        let mut decoder = Decoder::default();
+        for (kind, packed, width, height) in [
+            (0, 16, 4, 4),
+            (3, 15, 4, 4),
+            (7, 17, 4, 4),
+            (7, 16, 0, 4),
+            (7, 16, 4, 0),
+            (3, 16, usize::MAX, usize::MAX),
+            (3, WINDOW, 1, WINDOW / 4 + 1),
+        ] {
+            decoder.prepare(1, 1, 1).unwrap();
+            assert!(
+                decoder
+                    .prepare_texture(kind, packed, width, height)
+                    .is_err()
+            );
+            assert!(decoder.decode().is_err());
+        }
+        decoder.prepare_texture(3, 16, 4, 4).unwrap();
+        assert!(decoder.prepare(0, 1, 1).is_err());
+        assert!(decoder.decode().is_err());
+        assert!(decoder.output.is_empty());
+        decoder.prepare_texture(7, 16, 1, 1).unwrap();
+        decoder.decode().unwrap();
+        assert_eq!(decoder.output, [0; 4]);
+        assert!(decoder.decode().is_err());
     }
 
     #[test]

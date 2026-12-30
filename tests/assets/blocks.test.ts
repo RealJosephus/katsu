@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { expect, it } from 'vitest'
-import { createBlockDecoder } from '../../src/assets/blocks'
+import { createBlockDecoder, createDecoders } from '../../src/assets/blocks'
 import { maxWindow } from '../../src/io/source'
 
 // Independently encoded with Python lzma.FORMAT_RAW and lz4.block (no stored size).
@@ -90,4 +90,65 @@ it('rebuilds views on memory growth and returns independently owned results', as
 it('refuses a module with no decoder exports', async () => {
   const empty = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0)
   await expect(createBlockDecoder(empty)).rejects.toThrow('Invalid block decoder module')
+})
+
+function bc3Block(first: number, last: number) {
+  const block = Buffer.alloc(16)
+  block.set([first, last])
+  // Selector numbers 0..7, twice. Each 24-bit group crosses a byte boundary.
+  block.set([0x88, 0xc6, 0xfa, 0x88, 0xc6, 0xfa], 2)
+  block.writeUInt16LE(0x001f, 8)
+  block.writeUInt16LE(0xf800, 10)
+  block.fill(0xe4, 12)
+  return block
+}
+
+it('decodes both BC3 palettes, including selectors above bit 31 on wasm32', async () => {
+  const { texture, block } = await createDecoders(wasm)
+  const rgb = [
+    [0, 0, 255],
+    [255, 0, 0],
+    [85, 0, 170],
+    [170, 0, 85],
+  ]
+  for (const alpha of [
+    [250, 5, 215, 180, 145, 110, 75, 40],
+    [5, 250, 54, 103, 152, 201, 0, 255],
+  ]) {
+    const pixels = texture('bc3', bc3Block(alpha[0]!, alpha[1]!), 4, 4)
+    expect(block(2, lz4, plain.length)).toEqual(plain)
+    for (let i = 0; i < 16; ++i)
+      expect([...pixels.subarray(i * 4, i * 4 + 4)]).toEqual([...rgb[i % 4]!, alpha[i % 8]])
+  }
+})
+
+it('preserves BC7 RGBA order and crops the last block of each row and column', async () => {
+  const { texture } = await createDecoders(wasm)
+  const data = Buffer.alloc(64)
+  for (let i = 0; i < 4; i++) {
+    // Constant mode 6 endpoints with both low bits zero.
+    let bits = 1n << 6n
+    for (const [index, value] of [5 + i, 19, 65, 123].entries()) {
+      bits |= (BigInt(value) * 129n) << BigInt(7 + 14 * index)
+    }
+    data.writeBigUInt64LE(bits, i * 16)
+  }
+  const pixels = texture('bc7', data, 6, 5)
+  expect(pixels.byteLength).toBe(120)
+  for (let i = 0; i < 30; i++) {
+    const block = Number(i % 6 >= 4) + 2 * Number(i >= 24)
+    expect([...pixels.subarray(i * 4, i * 4 + 4)]).toEqual([10 + block * 2, 38, 130, 246])
+  }
+})
+
+it('bounds texture dimensions and requires an exact compressed payload before decoding', async () => {
+  const { texture } = await createDecoders(wasm)
+  const data = bc3Block(1, 2)
+  for (const n of [0, -1, 1.1, NaN, Infinity, 2 ** 32 + 4, maxWindow / 4 + 1]) {
+    expect(() => texture('bc3', data, n, 1)).toThrow(/dimensions/)
+    expect(() => texture('bc7', data, 1, n)).toThrow(/dimensions/)
+  }
+  for (const length of [15, 17, 32])
+    expect(() => texture('bc7', new Uint8Array(length), 4, 4)).toThrow(/texture block length/)
+  expect(texture('bc3', data, 1, 1)).toEqual(Uint8Array.of(0, 0, 255, 1))
 })
