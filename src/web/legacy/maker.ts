@@ -53,8 +53,13 @@ export async function loadMakerCurves(masks: File, base: File, head: File, signa
 }
 
 /** Reuse a character assembly within the same resource library only when the
- * actual reopened bytes differ exclusively at supported shape locations. */
-export async function sharesMakerAssembly(reference: Asset, reopened: Asset, signal: AbortSignal) {
+ * actual reopened bytes differ exclusively at live control locations. */
+export async function sharesMakerAssembly(
+  reference: Asset,
+  reopened: Asset,
+  signal: AbortSignal,
+  liveFace = false,
+) {
   signal.throwIfAborted()
   if (
     reference.format !== 'card' ||
@@ -66,7 +71,7 @@ export async function sharesMakerAssembly(reference: Asset, reopened: Asset, sig
   )
     return false
   const { matches } = await run(
-    { kind: 'makerAssembly', source: reference.source, candidate: reopened.source },
+    { kind: 'makerAssembly', source: reference.source, candidate: reopened.source, liveFace },
     signal,
   )
   signal.throwIfAborted()

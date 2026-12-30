@@ -53,7 +53,7 @@ export interface BundleInput {
 export type Request =
   | { kind: 'kkProfile'; host: PluginHost; files: readonly PackageInput[] }
   | { kind: 'digest'; file: Blob }
-  | { kind: 'makerAssembly'; source: Snapshot; candidate: Snapshot }
+  | { kind: 'makerAssembly'; source: Snapshot; candidate: Snapshot; liveFace?: boolean }
   | { kind: 'makerCurves'; source: Snapshot; base: Snapshot; head: Snapshot }
   | { kind: 'makerSkin'; source: Snapshot; resource: Snapshot }
   | { kind: 'open'; source: Snapshot; name: string }
@@ -106,7 +106,10 @@ export async function execute(request: Request) {
   const { source } = request
   switch (request.kind) {
     case 'makerAssembly':
-      return { kind: request.kind, matches: await matchesMakerAssembly(source, request.candidate) }
+      return {
+        kind: request.kind,
+        matches: await matchesMakerAssembly(source, request.candidate, undefined, request.liveFace),
+      }
     case 'makerCurves': {
       const data = (input: Snapshot) => blobSource(input.blob, input.token, input.version)
       const curves = await readMakerCurves(

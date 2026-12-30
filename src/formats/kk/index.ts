@@ -15,6 +15,11 @@ interface ShapeField {
   readonly offset: number
 }
 
+interface ExpressionField extends ShapeField {
+  readonly unit: 'weight' | 'flag'
+  readonly encoding: 'f32be' | 'bool'
+}
+
 export interface CharacterCard {
   readonly version: string
   readonly sex?: 0 | 1
@@ -22,6 +27,52 @@ export interface CharacterCard {
   readonly tail: Span
   readonly fields: readonly ShapeField[]
   readonly scalars: readonly ShapeField[]
+  readonly expressions: readonly ExpressionField[]
+}
+
+/** Only expose the complete set of fixed-width controls. Preserve other
+ * Status layouts and nonstandard numeric encodings as opaque card data. */
+async function expressionFields(
+  source: ByteSource,
+  block: CardBlock,
+  signal?: AbortSignal,
+): Promise<ExpressionField[]> {
+  if (block.formatVersion !== '0.0.0' || block.length > 1024 * 1024) return []
+  const bytes = await source.read(block.offset, block.length, signal)
+  const reader = new PackedReader(bytes, block.offset)
+  const fields: ExpressionField[] = []
+  let version = ''
+  reader.map((key) => {
+    if (key === 'version') {
+      version = reader.string()
+      return
+    }
+    const offset = reader.offset
+    const tag = bytes[offset - block.offset]
+    if (key === 'eyesBlink' && (tag === 0xc2 || tag === 0xc3)) {
+      fields.push({
+        id: 'status.eyesBlink',
+        label: 'Blinking',
+        value: Number(reader.boolean()),
+        offset,
+        encoding: 'bool',
+        unit: 'flag',
+      })
+    } else if ((key === 'eyesOpenMax' || key === 'mouthOpenMax') && tag === 0xca) {
+      const value = reader.float()
+      if (value >= 0 && value <= 1)
+        fields.push({
+          id: 'status.' + key,
+          label: key === 'eyesOpenMax' ? 'Eye openness' : 'Mouth openness',
+          value,
+          offset: offset + 1,
+          encoding: 'f32be',
+          unit: 'weight',
+        })
+    } else reader.skip()
+  })
+  reader.finish()
+  return version === block.formatVersion && fields.length === 3 ? fields : []
 }
 
 /** Only the verified Parameter schema can choose a Maker default profile.
@@ -237,6 +288,14 @@ export async function readCard(source: ByteSource, signal?: AbortSignal): Promis
   return {
     version: edition + ' ' + version,
     ...customData,
+    expressions:
+      (edition === 'KK' || edition === 'KK SP') && version === '0.0.0'
+        ? await expressionFields(
+            source,
+            blocks.find((block) => block.name === 'Status')!,
+            signal,
+          )
+        : [],
     blocks,
     tail,
     ...(sex !== undefined && { sex }),

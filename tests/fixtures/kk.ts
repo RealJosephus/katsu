@@ -45,7 +45,11 @@ export function sampleCoordinate(sun = false) {
 }
 
 // An independent shape-editing fixture.
-export function sampleCard(edition: 'KK' | 'KK SP' | 'KKS' = 'KK', withScalars = false) {
+export function sampleCard(
+  edition: 'KK' | 'KK SP' | 'KKS' = 'KK',
+  withScalars = false,
+  status?: Uint8Array,
+) {
   const preview = samplePreview()
   const sun = edition === 'KKS'
   const suffix = sun ? 'Sun' : edition === 'KK SP' ? 'SP' : ''
@@ -87,7 +91,7 @@ export function sampleCard(edition: 'KK' | 'KK SP' | 'KKS' = 'KK', withScalars =
     ['Custom', '0.0.0', custom],
     ['Coordinate', '0.0.0', encode([outfit])],
     ['Parameter', '0.0.5', encode({ version: '0.0.5', sex: 1, firstname: 'Sample' })],
-    ['Status', '0.0.0', encode({ version: '0.0.0', coordinateType: 0 })],
+    ['Status', '0.0.0', status ?? encode({ version: '0.0.0', coordinateType: 0 })],
   ]
   if (sun) blocks.push(['About', '0.0.0', encode({ version: '0.0.0' })])
   let total = 0
