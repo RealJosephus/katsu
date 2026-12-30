@@ -3,6 +3,10 @@ import type { Vector } from '../../src/assets/transforms'
 import { studioRouteEase } from '../../src/timeline/studioRouteEase'
 import { studioRoutePath, studioRouteSegments } from '../../src/timeline/studioRoutePath'
 import type { StudioRouteGuide } from '../../src/timeline/studioRoute'
+import { studioRotation } from '../../src/timeline/studioRig'
+import { studioRouteGeometry, studioRoutePlayback } from '../../src/timeline/studioRoutePlayback'
+import { studioRouteLook } from '../../src/timeline/studioRouteLook'
+import { studioRouteSpace } from '../../src/timeline/studioRouteSpace'
 
 function guide(index: number, curve: boolean, linked: boolean): StudioRouteGuide {
   const point = {
@@ -156,4 +160,105 @@ it('maps all 32 native easing IDs, including nonzero exponential endpoints', () 
     )
   }
   expect(() => studioRouteEase(21, NaN)).toThrow('progress')
+})
+
+const parent = { position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] } as const
+function program(xs = [0, 3, 6]) {
+  const points = xs.map((x, i) => {
+    const source = guide(i, false, false)
+    return {
+      ...source,
+      point: { ...source.point, position: [x, 0, 0] as const },
+      speed: 9,
+      easeType: 21,
+    }
+  })
+  return { points, loop: false, orient: 0, ...studioRouteGeometry(parent, points) }
+}
+
+it('applies the previous percentage, discards excess time and preserves independent checkpoints', () => {
+  const idle = studioRoutePlayback(program(), false)
+  expect(idle.status).toBe('stopped')
+  const start = idle.play()
+  const a = start.advance(0.5)
+  expect(a.position).toEqual([0, 0, 0])
+  const b = a.advance(0.5)
+  expect(b.position[0]).toBeCloseTo(1.5, 5)
+  const paused = b.pause()
+  expect(paused.advance(60)).toBe(paused)
+  const c = paused.resume().advance(0.2)
+  expect(c.position[0]).toBeLessThan(3)
+  expect(c.elapsed).toBeGreaterThan(c.duration)
+  expect(c.segment).toBe(0)
+  const d = c.advance(0.1)
+  expect(d).toMatchObject({ segment: 1, elapsed: 0, progress: 0, position: [3, 0, 0] })
+  const end = d.advance(100).advance(0.1)
+  expect(end).toMatchObject({ status: 'ended', position: [6, 0, 0], lookTarget: null })
+  expect(end.advance(1)).toBe(end)
+  expect(b.stop(false).position).toEqual(b.position)
+  expect(b.stop(true).position).toEqual(idle.position)
+  expect(end.play().advance(0.5).advance(0.5).position).toEqual(b.position)
+  expect(start.elapsed).toBe(0)
+  expect(() => a.advance(-1)).toThrow('step')
+  expect(() => a.advance(NaN)).toThrow('step')
+})
+
+it('advances degenerate sections one at a time and wraps only after the closing segment', () => {
+  expect(studioRoutePlayback(program([0]), true).status).toBe('stopped')
+  const start = studioRoutePlayback({ ...program([0, 0, 3]), loop: true }, true)
+  expect(start.duration).toBe(0)
+  const first = start.advance(0.1)
+  expect(first.segment).toBe(0)
+  const next = first.advance(0.1)
+  expect(next.segment).toBe(1)
+  const back = next.advance(5).advance(0.1)
+  expect(back).toMatchObject({ segment: 2, lap: 0, position: [3, 0, 0] })
+  const again = back.advance(5).advance(0.1)
+  expect(again).toMatchObject({ segment: 0, lap: 1, position: [0, 0, 0], duration: 0 })
+})
+
+it('reads evaluated guides only at launch and carries the child orientation with the parent', () => {
+  const source = program()
+  const solved = new Map([['p2', { ...parent, position: [9, 0, 0] as const }]])
+  const geometry = studioRouteGeometry(parent, source.points, solved)
+  const at = studioRoutePlayback(source, true).advance(2)
+  const changed = at.advance(0.1, geometry)
+  expect(changed.duration).toBeCloseTo(2, 5)
+  expect(changed.advance(4).advance(0.1).position).toEqual([9, 0, 0])
+  expect(at.advance(0.1).advance(4, geometry).advance(0.1).position).toEqual([6, 0, 0])
+  const turned = { ...parent, rotation: studioRotation([0, 90, 0]) }
+  const moving = studioRouteGeometry(turned, source.points)
+  const pose = changed.advance(0.5, moving)
+  expect(pose.position[0]).toBeCloseTo(3, 5)
+  expect(pose.localPosition[2]).toBeCloseTo(3, 5)
+  expect(pose.rotation[1]).toBeCloseTo(Math.SQRT1_2, 6)
+  expect(pose.stop(true, moving).rotation).toEqual(moving.rotation)
+})
+
+it('looks ahead in world space with a fresh damped turn and optional yaw lock', () => {
+  const { rotation: q, position: p } = parent
+  const step = 1 / 30
+  const launch = studioRoutePlayback({ ...program(), orient: 1 }, true, step)
+  expect(launch.lookTarget?.[0]).toBeCloseTo(0.15, 6)
+  expect(launch.beforeLook).toEqual(q)
+  expect(launch.rotation[1]).toBeCloseTo(0.291585624, 6)
+  expect(launch.rotation[3]).toBeCloseTo(0.956544757, 6)
+  expect(studioRouteLook(q, p, [0, 1, 0], 1, step)[0]).toBeCloseTo(-0.291585624, 6)
+  expect(studioRouteLook(q, p, [0, 1, 0], 2, step)).toEqual(q)
+  expect(studioRouteLook(q, p, [0, 0, -1], 1, step)[1]).toBeCloseTo(0.5578294, 6)
+  expect(studioRouteLook(q, p, p, 1, step)).toEqual(q)
+  expect(studioRouteLook(q, p, [1, 0, 0], 1, 0)).toEqual(q)
+  expect(() => studioRouteLook(q, p, p, 3, step)).toThrow('orientation')
+})
+
+it('rounds each native parent transform separately before reading the child position back', () => {
+  const space = studioRouteSpace({
+    position: [3, -1, 7],
+    rotation: studioRotation([25, 80, -15]),
+    scale: [1.25, 2, 0.75],
+  })
+  const world = space.world([1.5, -2, 4])
+  expect(world).toEqual([4.002299785614014, -6.209377288818359, 6.38892936706543])
+  expect(space.local(world)).toEqual([1.5, -1.9999998807907104, 4])
+  expect(() => studioRouteSpace({ ...parent, scale: [1, 0, 1] })).toThrow('transform')
 })
