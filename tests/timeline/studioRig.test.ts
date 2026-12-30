@@ -7,6 +7,7 @@ import { readTimeline } from '../../src/timeline'
 import { studioMotion } from '../../src/timeline/studio'
 import {
   mountStudioMotion,
+  studioHierarchy,
   studioRoot,
   studioRotation,
   type StudioMount,
@@ -16,6 +17,60 @@ import { createMotion } from '../../src/timeline/motion'
 import { transformMatrix } from '../../src/assets/transforms'
 
 const identity = { position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] } as const
+it('follows folder transforms without silently parenting attachments to an item, route or actor root', () => {
+  const group = {
+    key: 10,
+    kind: 3,
+    parent: null,
+    position: [1, 2, 0],
+    rotation: [0, 0, 90],
+    scale: [1, 1, 1],
+    attachment: null,
+  } as const
+  const nested = { ...group, key: 7, parent: 10, position: [2, 0, 0] } as const
+  const item = { ...group, key: 5, parent: 7, kind: 1 }
+  const actor = { ...group, key: 11, parent: 10, kind: 0 }
+  const route = { ...group, key: 15, parent: 7, kind: 4 }
+  const detached = [
+    { ...group, key: 6, parent: 5 },
+    { ...group, key: 12, parent: 11, attachment: 4 },
+    { ...group, key: 16, parent: 15 },
+    { ...group, key: 18, parent: 12 },
+  ]
+  const objects = [...detached, nested, actor, item, route, group]
+  const axes = () => ['position', 'rotation'] as const
+  const { mounts, unmounted } = studioHierarchy(objects, axes, new Map([[11, { generation: 7 }]]))
+  expect(unmounted).toEqual(detached)
+  expect(mounts.find((m) => m.id === 'object/11')!.address?.generation).toBe(7)
+  expect(mounts.find((m) => m.id === 'object/5')!.parent).toBe('object/7')
+  expect(() => studioHierarchy([...objects, item], axes)).toThrow('Duplicate Studio object key')
+  const mounted = mountStudioMotion(
+    studioMotion([], { sceneId: 'folder', objects }),
+    'folder',
+    mounts,
+  )
+  const sample = createMotion({
+    ...mounted,
+    world: {
+      ...mounted.world,
+      links: [
+        {
+          id: 'follow',
+          owner: 'editor',
+          priority: 0,
+          source: 'object/7',
+          target: 'object/11',
+          positionOffset: [1, 0, 0],
+          enabled: true,
+        },
+      ],
+    },
+  }).sample(createPlayback().current)
+  expect(sample.issues).toEqual([])
+  const p = sample.value(mounted.channels.get('object/11')!.position)
+  expect(p).toEqual([expect.closeTo(2, 12), expect.closeTo(1, 12), expect.closeTo(0, 12)])
+})
+
 const child: StudioMount = {
   ...identity,
   id: 'arm',

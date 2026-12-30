@@ -46,7 +46,7 @@ test('loads native motion in the worker and keeps subframe samples through histo
           time = '/timeline/time.js'
         const { studioMotion }: typeof import('../src/timeline/studio') = await import(studio)
         const rig = '/timeline/studioRig.js'
-        const { mountStudioMotion, studioRoot }: typeof import('../src/timeline/studioRig') =
+        const { mountStudioMotion, studioHierarchy }: typeof import('../src/timeline/studioRig') =
           await import(rig)
         const { createMotion }: typeof import('../src/timeline/motion') = await import(motion)
         const { documentPlayback }: typeof import('../src/document/playback') = await import(
@@ -68,9 +68,7 @@ test('loads native motion in the worker and keeps subframe samples through histo
         const mounted = mountStudioMotion(
           bound,
           id,
-          animation.objects
-            .filter((o) => o.parent === null)
-            .map((o) => studioRoot(o, ['position'])),
+          studioHierarchy(animation.objects, () => ['position']).mounts,
         )
         const program = createMotion(mounted)
         const position = mounted.channels.get('object/20')!.position

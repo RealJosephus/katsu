@@ -31,22 +31,62 @@ export function studioRotation([x, y, z]: Vector): Quaternion {
   return multiplyRotation(qy, multiplyRotation(qx, qz))
 }
 
-/** Only top-level objects have an unambiguous scene parent before mounting attachments. */
-export function studioRoot(
-  object: Pick<StudioObject, 'parent' | 'key' | 'position' | 'rotation' | 'scale'>,
+type ObjectTransform = Pick<StudioObject, 'parent' | 'key' | 'position' | 'rotation' | 'scale'>
+
+function objectMount(
+  object: ObjectTransform,
+  parent: string | null,
   localGuide: readonly Channel[],
   generation: number | null = null,
 ): StudioMount {
-  if (object.parent !== null) throw new Error('Expected a Studio root')
   return {
     id: 'object/' + object.key,
-    parent: null,
+    parent,
     position: object.position,
     rotation: studioRotation(object.rotation),
     scale: object.scale,
     address: { objectKey: object.key, generation, kind: 'root', path: '', slot: null },
     localGuide,
   }
+}
+
+export function studioRoot(
+  object: ObjectTransform,
+  localGuide: readonly Channel[],
+  generation: number | null = null,
+) {
+  if (object.parent !== null) throw new Error('Expected a Studio root')
+  return objectMount(object, null, localGuide, generation)
+}
+
+type HierarchyObject = ObjectTransform & Pick<StudioObject, 'kind' | 'attachment'>
+
+/** Folder children attach directly. Items, actors and routes need their actual child transform. */
+export function studioHierarchy(
+  objects: readonly HierarchyObject[],
+  axes: (object: HierarchyObject) => readonly Channel[],
+  rigs?: ReadonlyMap<number, { readonly generation: number }>,
+) {
+  const children = new Map<number | null, HierarchyObject[]>()
+  const pending = new Map<number, HierarchyObject>()
+  for (const object of objects) {
+    if (pending.has(object.key)) throw new Error('Duplicate Studio object key')
+    pending.set(object.key, object)
+    if (object.attachment !== null) continue
+    const group = children.get(object.parent) ?? []
+    group.push(object)
+    children.set(object.parent, group)
+  }
+  const queue = [...(children.get(null) ?? [])]
+  const mounts: StudioMount[] = []
+  for (const object of queue) {
+    const parent = object.parent === null ? null : 'object/' + object.parent
+    const generation = object.kind === 0 ? rigs?.get(object.key)?.generation : null
+    mounts.push(objectMount(object, parent, axes(object), generation))
+    pending.delete(object.key)
+    if (object.kind === 3) for (const child of children.get(object.key) ?? []) queue.push(child)
+  }
+  return { mounts, unmounted: [...pending.values()] }
 }
 
 function channel({ channel }: StudioTarget): Channel | undefined {
