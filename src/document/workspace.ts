@@ -3,7 +3,7 @@ import type { Span } from '../io/source'
 import type { ZipEntry } from '../assets/zip'
 import type { UnityDirectory } from '../assets/unity'
 import type { ZipManifest } from '../assets/manifest'
-import type { TimelineTrack } from '../timeline'
+import type { Timeline, TimelineTrack } from '../timeline'
 import type { SceneBindings } from '../formats/studio/bindings'
 import { History } from './history'
 import type { Avatar } from '../formats/vrm/avatar'
@@ -44,6 +44,7 @@ export interface Asset {
   readonly fields: readonly Field[]
   readonly sections: readonly string[]
   readonly timeScales?: readonly TimelineTrack[]
+  readonly timelineRoot?: Timeline['root']
   readonly cast?: SceneBindings
   readonly inspection?: {
     readonly range: Span

@@ -46,6 +46,17 @@ export function difference(a: Rational, b: Rational) {
   )
 }
 
+export function addTime(a: Rational, b: Rational) {
+  return rational(
+    a.numerator * b.denominator + b.numerator * a.denominator,
+    a.denominator * b.denominator,
+  )
+}
+
+export function scaleTime(time: Rational, factor: Rational) {
+  return rational(time.numerator * factor.numerator, time.denominator * factor.denominator)
+}
+
 function asRate(rate: Rate): Rational {
   if (typeof rate === 'number') {
     if (!Number.isSafeInteger(rate) || rate <= 0)
@@ -59,12 +70,7 @@ function asRate(rate: Rate): Rational {
 export function frameTime(frame: bigint, rate: Rate, origin?: Rational) {
   const fps = asRate(rate)
   const offset = rational(frame * fps.denominator, fps.numerator)
-  return origin
-    ? rational(
-        origin.numerator * offset.denominator + offset.numerator * origin.denominator,
-        origin.denominator * offset.denominator,
-      )
-    : offset
+  return origin ? addTime(origin, offset) : offset
 }
 
 /** Nearest frame with ties to even, including on the negative side of the origin. */

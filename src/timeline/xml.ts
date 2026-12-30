@@ -99,6 +99,7 @@ export function isTimeScale(track: TimelineTrack) {
 /** SAX validates the XML. Keep lexical positions in its UTF-16 input for literal splices. */
 export function parseXml(xml: string, ids?: readonly (readonly string[])[]) {
   const tracks: TimelineTrack[] = []
+  let root: Attributes = {}
   const spans: TrackSpan[] = []
   const parser = new SaxesParser({ xmlns: false })
   const stack: string[] = []
@@ -166,6 +167,7 @@ export function parseXml(xml: string, ids?: readonly (readonly string[])[]) {
     const group = parent === 'root' || parent === 'interpolableGroup'
     if (name === 'root') {
       if (parent) throw new Error('Nested Timeline root')
+      root = Object.freeze(attributes)
     } else if (name === 'interpolableGroup') {
       if (!group) throw new Error('Misplaced Timeline group')
     } else if (name === 'interpolable') {
@@ -256,7 +258,7 @@ export function parseXml(xml: string, ids?: readonly (readonly string[])[]) {
   ) {
     throw new Error('Timeline record count changed unexpectedly')
   }
-  return { tracks, spans }
+  return { tracks, spans, root }
 }
 
 /** Duplicate source records are legal on import. Registering a new one requires a free instant. */

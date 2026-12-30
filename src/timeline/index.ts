@@ -6,6 +6,7 @@ import {
   isTimeScale,
   maxBytes,
   parseXml,
+  type Attributes,
   type TimelineTrack,
 } from './xml'
 
@@ -20,6 +21,7 @@ export {
 } from './xml'
 
 export interface Timeline {
+  readonly root: Attributes
   readonly tracks: readonly TimelineTrack[]
   serialize(): Uint8Array<ArrayBuffer>
   edit(keyId: string, value: number): Timeline
@@ -64,7 +66,7 @@ export function readTimeline(bytes: Uint8Array): Timeline {
 }
 
 function snapshot(xml: string, ids?: string[][]): Timeline {
-  const { tracks, spans } = parseXml(xml, ids)
+  const { tracks, spans, root } = parseXml(xml, ids)
   function find(keyId: string) {
     for (const [i, track] of tracks.entries()) {
       const j = track.keys.findIndex((key) => key.id === keyId)
@@ -85,6 +87,7 @@ function snapshot(xml: string, ids?: string[][]): Timeline {
     return tracks.map((track) => track.keys.map((key) => key.id))
   }
   const doc: Timeline = {
+    root,
     tracks,
     serialize: () => encoder.encode(xml),
     edit(keyId, value) {

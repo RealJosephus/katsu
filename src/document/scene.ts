@@ -10,7 +10,7 @@ import {
 import { locatePlugin, verifyStudio, type StudioEdit } from '../formats/studio/extension'
 import { blobSource, type ByteSource, type Span } from '../io/source'
 import type { Snapshot } from '../io/patch'
-import { isTimeScale, type TimelineTrack } from '../timeline'
+import { isTimeScale, type Timeline, type TimelineTrack } from '../timeline'
 import {
   readTimelinePlugin,
   writeTimelinePlugin,
@@ -68,7 +68,7 @@ async function links(
   })
 }
 
-export function readTracks(tracks: readonly TimelineTrack[], base = 0) {
+export function readTracks({ tracks, root }: Timeline, base = 0) {
   const timeScales = tracks.filter(isTimeScale)
   const fields = timeScales.flatMap((track) =>
     track.keys.map((key) => ({
@@ -83,6 +83,7 @@ export function readTracks(tracks: readonly TimelineTrack[], base = 0) {
   const count = tracks.reduce((n, track) => n + track.keys.length, 0)
   return {
     timeScales,
+    timelineRoot: root,
     fields,
     sections: ['Tracks ' + tracks.length, 'Keys ' + count, 'Time scale keys ' + fields.length],
   }
@@ -97,6 +98,7 @@ export async function inspectScene(source: ByteSource, signal?: AbortSignal) {
   ]
   const fields: Field[] = [...scene.fields]
   const timeScales: TimelineTrack[] = []
+  let timelineRoot: Timeline['root'] | undefined
   let cast: SceneBindings | undefined
   let trackLinks: TrackLink[] = []
   if (scene.extension) {
@@ -122,7 +124,8 @@ export async function inspectScene(source: ByteSource, signal?: AbortSignal) {
         if (entry.length > maxTimelinePluginBytes) throw new RangeError('Oversized Timeline plugin')
         const raw = await source.read(entry.offset, entry.length, signal)
         const { timeline, offset } = readTimelinePlugin(raw)
-        const result = readTracks(timeline.tracks, entry.offset + offset)
+        const result = readTracks(timeline, entry.offset + offset)
+        timelineRoot = result.timelineRoot
         for (const field of result.fields) fields.push(field)
         sections.push(...result.sections)
         for (const track of result.timeScales) timeScales.push(track)
@@ -185,6 +188,7 @@ export async function inspectScene(source: ByteSource, signal?: AbortSignal) {
     fields,
     sections,
     timeScales,
+    ...(timelineRoot && { timelineRoot }),
     trackLinks,
     ...(cast && { cast }),
   }

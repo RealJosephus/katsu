@@ -151,7 +151,7 @@ async function parse(
         if (source.size > maxTimelineBytes) throw new RangeError('Oversized Timeline XML')
         const doc = readTimeline(await source.read(0, source.size, signal))
         if (!doc.tracks.length) throw new Error('No Timeline tracks found in this XML file.')
-        return { format: 'timeline', version: 'Timeline XML', ...readTracks(doc.tracks) }
+        return { format: 'timeline', version: 'Timeline XML', ...readTracks(doc) }
       }
       throw new Error(
         'Unsupported signature at byte 0. Choose VMD, PMX, VRM, VRMA, Timeline XML, ZIP, UnityFS or a supported PNG.',
