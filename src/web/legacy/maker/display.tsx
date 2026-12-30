@@ -1,4 +1,11 @@
-import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import {
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
 import type { MakerMessages } from '../../i18n/maker'
 
 export interface MakerBackgrounds {
@@ -63,14 +70,13 @@ function useBackdrop({ layer, onError }: MakerBackgrounds, file: File | undefine
   }, [file, layer, onError])
 }
 
-export function DisplayPanel({
+function Backgrounds({
   library,
   messages,
 }: {
   library: MakerBackgrounds
   messages: MakerMessages['display']
 }) {
-  const [expanded, expand] = useState(true)
   const [position, setPosition] = useState(0)
   const files = useMemo(() => library.files.filter((f) => /\.png$/i.test(f.name)), [library.files])
   const total = files.length
@@ -91,6 +97,45 @@ export function DisplayPanel({
     }
   }
   return (
+    <>
+      <div className="kk-display-heading">{messages.background}</div>
+      <div
+        className="kk-background-images"
+        role="group"
+        aria-label={messages.background}
+        onKeyDown={navigate}
+      >
+        <button
+          type="button"
+          className="kk-previous"
+          aria-label={messages.previous}
+          disabled={!total}
+          onClick={() => move(-1)}
+        />
+        <output>{total ? count(index + 1) + ' / ' + count(total) : messages.empty}</output>
+        <button
+          type="button"
+          className="kk-next"
+          aria-label={messages.next}
+          disabled={!total}
+          onClick={() => move(1)}
+        />
+      </div>
+    </>
+  )
+}
+
+export function DisplayPanel({
+  library,
+  messages,
+  children,
+}: {
+  library: MakerBackgrounds | undefined
+  messages: MakerMessages['display']
+  children?: ReactNode
+}) {
+  const [expanded, expand] = useState(true)
+  return (
     <aside className="kk-display" aria-label={messages.title}>
       <button
         className="kk-display-toggle"
@@ -101,29 +146,8 @@ export function DisplayPanel({
         <span>{messages.title}</span>
       </button>
       <div hidden={!expanded} className="kk-display-body">
-        <div className="kk-display-heading">{messages.background}</div>
-        <div
-          className="kk-background-images"
-          role="group"
-          aria-label={messages.background}
-          onKeyDown={navigate}
-        >
-          <button
-            type="button"
-            className="kk-previous"
-            aria-label={messages.previous}
-            disabled={!total}
-            onClick={() => move(-1)}
-          />
-          <output>{total ? count(index + 1) + ' / ' + count(total) : messages.empty}</output>
-          <button
-            type="button"
-            className="kk-next"
-            aria-label={messages.next}
-            disabled={!total}
-            onClick={() => move(1)}
-          />
-        </div>
+        {expanded && children}
+        {library && <Backgrounds library={library} messages={messages} />}
       </div>
     </aside>
   )

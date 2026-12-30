@@ -12,7 +12,13 @@ import type { ExpandMaleMaker } from '../../../formats/kk/expandMaleMaker'
 import { DisplayPanel, type MakerBackgrounds } from './display'
 import { MakerScroll } from './scroll'
 import type { MakerSkin } from '../../../assets/makerSkin'
-import { makerDefaults, makerFields, supportsMakerVersion } from '../../../document/maker'
+import {
+  expressionFields,
+  makerValue,
+  makerDefaults,
+  makerFields,
+  supportsMakerVersion,
+} from '../../../document/maker'
 import type { Asset, Workspace } from '../../../document/workspace'
 import type { SliderLimits } from '../../../formats/kk/sliderUnlocker'
 import { englishMaker, type MakerMessages } from '../../i18n/maker'
@@ -25,13 +31,15 @@ import {
   type MakerCategory,
   type MakerPage,
 } from './pages'
-import { ShapeSlider } from './slider'
+import { ShapeSlider, ExpressionSlider } from './slider'
 import { skinProperties } from './skin'
 import styles from './maker.css?inline'
 
 export interface MakerOptions {
   readonly skin: MakerSkin
   readonly backgrounds?: MakerBackgrounds
+  /** Expose controls only for the character with a live face binding. */
+  readonly expressions?: { readonly asset: Asset; readonly sidebarScroll?: boolean }
   readonly highlight?: (field?: string) => void
   /** Initial characters supplied by the library, one per available profile. */
   readonly defaults: readonly Asset[]
@@ -94,6 +102,7 @@ function Maker({
       ? undefined
       : profiles.get(asset.makerSex)
   const fields = useMemo(() => profile && asset && makerFields(asset), [asset, profile])
+  const expression = fields && options.expressions?.asset === asset && expressionFields(fields)
   const current = active[category]
   const memory = useMemo(() => new Map<string, number>(), [asset, item?.id])
   const male = profile?.sex === 0
@@ -155,9 +164,6 @@ function Maker({
         <div className="kk-canvas">
           {fields && item && profile && (
             <>
-              {options.backgrounds && (
-                <DisplayPanel library={options.backgrounds} messages={messages.display} />
-              )}
               <div className="kk-categories">
                 {(['face', 'body'] as const).map((id) => (
                   <button
@@ -222,6 +228,40 @@ function Maker({
                     pages[current].fields.map(slider)
                   )}
                 </section>
+              )}
+              {(options.backgrounds || expression) && (
+                <DisplayPanel library={options.backgrounds} messages={messages.display}>
+                  {expression && options.expressions && (
+                    <div key={item.id + '/' + item.asset.source.version}>
+                      {(['eyes', 'mouth'] as const).map((key) => (
+                        <div className={'kk-expression kk-' + key} key={key}>
+                          <ExpressionSlider
+                            workspace={workspace}
+                            field={expression[key]}
+                            label={messages.expression[key]}
+                            wheel={!options.expressions?.sidebarScroll}
+                          />
+                        </div>
+                      ))}
+                      <label className="kk-no-blink">
+                        <input
+                          type="checkbox"
+                          checked={!makerValue(workspace, expression.blink)}
+                          onChange={(event) => {
+                            if (!workspace.preview && item === workspace.selected)
+                              workspace.commitFields([
+                                {
+                                  field: expression.blink.id,
+                                  value: Number(!event.target.checked),
+                                },
+                              ])
+                          }}
+                        />
+                        {messages.expression.noBlink}
+                      </label>
+                    </div>
+                  )}
+                </DisplayPanel>
               )}
             </>
           )}

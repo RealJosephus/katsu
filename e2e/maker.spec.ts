@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { encode } from '@msgpack/msgpack'
 import type { Workspace } from '../src/document/workspace'
 import { sampleCard } from '../tests/fixtures/kk'
 import { makerSkinFiles } from '../tests/fixtures/maker'
@@ -17,12 +18,13 @@ async function openMaker(
   unlock = false,
   overview = false,
   images?: 'empty' | 'gallery',
+  expression?: 'stock' | 'sidebar',
 ) {
   await page.setViewportSize({ width: 1920, height: 1080 })
   await openRuntime(page)
   const { assets, resource } = makerSkinFiles()
   await page.evaluate(
-    async ({ index, stream, card, unlock, images }) => {
+    async ({ index, stream, card, unlock, images, expression }) => {
       const path = '/web/legacy/maker.js'
       const {
         loadMakerProfile,
@@ -90,6 +92,9 @@ async function openMaker(
         w,
         {
           defaults: [asset],
+          ...(expression && {
+            expressions: { asset: original, sidebarScroll: expression === 'sidebar' },
+          }),
           ...(images && {
             backgrounds: {
               layer,
@@ -106,11 +111,23 @@ async function openMaker(
       index: Array.from(assets),
       stream: Array.from(resource),
       images,
-      card: Array.from(sampleCard('KK', overview)),
+      expression,
+      card: Array.from(
+        sampleCard(
+          'KK',
+          overview,
+          expression
+            ? encode(
+                { version: '0.0.0', eyesOpenMax: 0.75, eyesBlink: true, mouthOpenMax: 0.25 },
+                { forceFloat32: true },
+              )
+            : undefined,
+        ),
+      ),
       unlock,
     },
   )
-  await expect(page.getByRole('slider')).toHaveCount(5)
+  await expect(page.getByRole('slider')).toHaveCount(expression ? 7 : 5)
 }
 
 test('loads both shape menus in native positions and saves one field through a worker', async ({
@@ -437,3 +454,78 @@ test('prevents a zero-length background cycle without blocking other controls', 
   await page.getByRole('button', { name: 'Chin', exact: true }).click()
   await expect(page.getByRole('slider')).toHaveCount(8)
 })
+
+for (const mode of ['stock', 'sidebar'] as const) {
+  test(
+    'edits the ' + mode + ' preview controls through gestures, history and a reopened card',
+    async ({ page }) => {
+      await openMaker(page, mode === 'sidebar', false, 'empty', mode)
+      const eyes = page.getByRole('slider', { name: 'Eye openness' })
+      const mouth = page.getByRole('slider', { name: 'Mouth openness' })
+      const disabled = page.getByRole('checkbox', { name: 'No blinking' })
+      expect(await eyes.boundingBox()).toEqual({ x: 1744, y: 322, width: 160, height: 16 })
+      expect(await mouth.boundingBox()).toEqual({ x: 1744, y: 430, width: 160, height: 16 })
+      expect(await disabled.boundingBox()).toEqual({ x: 1736, y: 344, width: 20, height: 20 })
+      await expect(eyes).toHaveAttribute('aria-valuenow', '75')
+      await expect(eyes).toHaveAttribute('aria-valuemax', '100')
+      await expect(disabled).not.toBeChecked()
+      await disabled.check()
+      await mouth.press('ArrowRight')
+      await expect(mouth).toHaveAttribute('aria-valuenow', '35')
+      await mouth.evaluate((node) =>
+        node.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, cancelable: true })),
+      )
+      await expect(mouth).toHaveAttribute('aria-valuenow', mode === 'stock' ? '36' : '35')
+      const revision = () => page.evaluate(() => window.makerDocument.revision)
+      const before = await revision()
+      await page.mouse.move(1861, 330)
+      await page.mouse.down()
+      await page.mouse.move(1790, 330)
+      await page.keyboard.press('Escape')
+      await page.mouse.up()
+      expect(await revision()).toBe(before)
+      await expect(eyes).toHaveAttribute('aria-valuenow', '75')
+      await page.mouse.move(1824, 330)
+      await page.mouse.down()
+      await page.mouse.move(1809, 330)
+      await expect(eyes).toHaveAttribute('aria-valuenow', '40')
+      expect(await revision()).toBe(before)
+      await page.mouse.up()
+      expect(await revision()).toBe(before + 1)
+      await page.evaluate(() => window.makerDocument.undo())
+      await expect(eyes).toHaveAttribute('aria-valuenow', '75')
+      await page.evaluate(() => window.makerDocument.redo())
+      const toggle = page.getByRole('button', { name: 'Preview controls' })
+      await toggle.click()
+      await expect(eyes).toHaveCount(0)
+      await toggle.click()
+      await expect(eyes).toHaveAttribute('aria-valuenow', '40')
+      await expect(disabled).toBeChecked()
+      const result = await page.evaluate(async () => {
+        const { run, changes, snapshot } = window.runtime
+        const item = window.makerDocument.selected!
+        const signal = new AbortController().signal
+        const { copy } = await run(
+          { kind: 'copy', source: item.asset.source, edits: changes(item) },
+          signal,
+        )
+        const { asset } = await run(
+          { kind: 'open', source: snapshot(copy), name: 'Edited.png' },
+          signal,
+        )
+        const path = '/web/legacy/maker.js'
+        const { sharesMakerAssembly }: typeof import('../src/web/legacy/maker') = await import(path)
+        return {
+          live: await sharesMakerAssembly(item.asset, asset, signal, true),
+          frozen: await sharesMakerAssembly(item.asset, asset, signal),
+          values: asset.fields.filter((f) => f.id.startsWith('status.')).map((f) => f.value),
+        }
+      })
+      expect(result).toEqual({
+        live: true,
+        frozen: false,
+        values: [Math.fround(0.4), 0, expect.closeTo(mode === 'stock' ? 0.36 : 0.35, 6)],
+      })
+    },
+  )
+}

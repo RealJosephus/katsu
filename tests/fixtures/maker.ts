@@ -20,6 +20,8 @@ export function makerSkinFiles() {
     'down',
     'prev',
     'next',
+    'toggle_back',
+    'toggle_check',
   ]
   const output = Buffer.alloc(4096)
   let pos = 20

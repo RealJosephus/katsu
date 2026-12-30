@@ -14,6 +14,19 @@ function input(path: string, text: string) {
 }
 const list = (entry = plugin) => input('BepInEx/Koikatu_PluginList.json', JSON.stringify([entry]))
 const file = input(plugin.Path, 'test')
+it('routes sidebar scroll events only for the verified Maker API profile', async () => {
+  const api = {
+    Name: 'Modding API',
+    GUID: 'marco.kkapi',
+    Version: '1.36.0.1',
+    Path: 'BepInEx/plugins/KKAPI.dll',
+  }
+  const dll = input(api.Path, 'test')
+  expect((await readKKProfile('Koikatu', [list(api), dll])).sidebarScroll).toBe(true)
+  for (const files of [[list(api)], [list({ ...api, Version: '1.36' }), dll], [list(), file]]) {
+    expect((await readKKProfile('Koikatu', files)).sidebarScroll).toBeUndefined()
+  }
+})
 const config = input(
   'BepInEx/config/' + plugin.GUID + '.cfg',
   '[Slider Limits]\nMinimum slider value = -150\nMaximum slider value = 225',

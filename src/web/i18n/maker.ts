@@ -13,6 +13,7 @@ export interface MakerMessages {
     readonly load: (slot: number) => string
   }
   readonly display: Record<'title' | 'background' | 'previous' | 'next' | 'empty', string>
+  readonly expression: Record<'eyes' | 'mouth' | 'noBlink', string>
   readonly summary: string
   readonly presets: Record<'minimum' | 'defaults' | 'maximum', string>
   readonly reset: string
@@ -42,6 +43,7 @@ export const englishMaker: MakerMessages = {
     save: (slot) => 'Save camera ' + slot,
     load: (slot) => 'Load camera ' + slot,
   },
+  expression: { eyes: 'Eye openness', mouth: 'Mouth openness', noBlink: 'No blinking' },
   display: {
     title: 'Preview controls',
     background: 'Background type',

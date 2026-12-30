@@ -333,3 +333,54 @@
 .kk-maker .kk-background-images output:active {
   filter: brightness(0.7843);
 }
+.kk-maker .kk-expression {
+  position: absolute;
+  left: 8px;
+  width: 176px;
+  text-align: center;
+  color: #ffe7ab;
+  line-height: 18px;
+}
+.kk-maker .kk-eyes {
+  top: 277px;
+}
+.kk-maker .kk-mouth {
+  top: 385px;
+}
+.kk-maker .kk-expression .kk-slider {
+  top: 21px;
+  left: 8px;
+  width: 160px;
+  height: 16px;
+}
+.kk-maker .kk-expression :is(.kk-track, .kk-fill) {
+  top: 4px;
+  height: 8px;
+  width: 160px;
+  border-image-width: 4px 10px;
+}
+.kk-maker .kk-expression .kk-thumb {
+  width: 16px;
+  height: 16px;
+}
+.kk-maker .kk-no-blink {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  left: 8px;
+  top: 320px;
+  width: 128px;
+  height: 20px;
+}
+.kk-maker .kk-no-blink input {
+  width: 20px;
+  height: 20px;
+  background: var(--kk-toggle_back) center / contain no-repeat;
+}
+.kk-maker .kk-no-blink input:checked {
+  background-image: var(--kk-toggle_check), var(--kk-toggle_back);
+}
+.kk-maker .kk-no-blink:hover input {
+  filter: brightness(0.9608);
+}

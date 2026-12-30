@@ -14,6 +14,7 @@ export interface KKProfile {
   readonly host: PluginHost
   readonly plugins: ReadonlyMap<string, HostPlugin>
   readonly sliderUnlocker?: SliderLimits
+  readonly sidebarScroll?: true
   readonly makerCam?: MakerCam
   readonly sliderHighlight?: SliderHighlight
   readonly expandMaleMaker?: ExpandMaleMaker
@@ -102,6 +103,9 @@ export async function readKKProfile(
     else makerCam = readMakerCam(camera, json ? await metadata(json, signal) : undefined)
   }
   const limits = await settings(unlocker, '18.2')
+  const api = plugins.get('marco.kkapi')
+  const sidebarScroll =
+    host === 'Koikatu' && api?.location === 'present' && api.version === '1.36.0.1'
   const male = await settings(expansion, '1.1')
   let hover = await settings(highlight, '2.1.1.1')
   if (
@@ -116,6 +120,7 @@ export async function readKKProfile(
     host,
     plugins,
     issues,
+    ...(sidebarScroll && { sidebarScroll: true as const }),
     ...(makerCam && { makerCam }),
     ...(hover !== undefined && { sliderHighlight: readSliderHighlight(hover) }),
     ...(limits !== undefined && { sliderUnlocker: readSliderLimits(limits) }),

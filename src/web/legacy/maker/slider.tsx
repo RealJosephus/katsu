@@ -29,22 +29,26 @@ type Drag = {
   gesture: NonNullable<ReturnType<typeof makerGesture>>
 }
 
-function pointer(event: PointerEvent<HTMLDivElement>) {
-  const box = event.currentTarget.getBoundingClientRect()
-  return ((event.clientX - box.left) * 144) / box.width - 10
-}
-
+const shapeTrack = { width: 144, origin: 10, travel: 124, radius: 10, fill: 124 }
+const expressionTrack = { width: 160, origin: 5, travel: 150, radius: 8, fill: 145 }
 const f = Math.fround
 
-export function ShapeSlider({
-  workspace,
-  field,
-  label,
-  reset,
-  messages,
-  limits,
-  highlight,
-}: Props) {
+function useSlider(
+  {
+    workspace,
+    field,
+    label,
+    limits,
+    highlight,
+  }: Pick<Props, 'workspace' | 'field' | 'label' | 'limits' | 'highlight'>,
+  track: typeof shapeTrack,
+  wheelEnabled: boolean,
+  interrupt?: () => void,
+) {
+  function pointer(event: PointerEvent<HTMLDivElement>) {
+    const box = event.currentTarget.getBoundingClientRect()
+    return ((event.clientX - box.left) * track.width) / box.width - track.origin
+  }
   const over = useRef(false)
   function leave() {
     if (!over.current) return
@@ -53,8 +57,6 @@ export function ShapeSlider({
   }
   const element = useRef<HTMLDivElement>(null)
   const drag = useRef<Drag | null>(null)
-  const [draft, setDraft] = useState<string | null>(null)
-  const editing = useRef<ReturnType<Workspace['capture']> | null>(null)
   // Direct manipulation retains the expanded range until the next input or
   // reset. An external write or a history change rebinds the controller.
   const [retained, retain] = useState<{ revision: number; range: SliderLimits } | null>(null)
@@ -88,8 +90,7 @@ export function ShapeSlider({
     function interrupted() {
       leave()
       cancel()
-      editing.current = null
-      setDraft(null)
+      interrupt?.()
     }
     window.addEventListener('blur', interrupted)
     window.addEventListener('pagehide', interrupted)
@@ -102,6 +103,7 @@ export function ShapeSlider({
   }, [])
 
   useLayoutEffect(() => {
+    if (!wheelEnabled) return
     const node = element.current!
     function wheel(event: WheelEvent) {
       if (event.ctrlKey || !event.deltaY) return
@@ -117,7 +119,7 @@ export function ShapeSlider({
   function move(event: PointerEvent<HTMLDivElement>) {
     const active = drag.current
     if (!active || active.id !== event.pointerId) return
-    const t = Math.max(0, Math.min(1, f((pointer(event) - active.offset) / 124)))
+    const t = Math.max(0, Math.min(1, f((pointer(event) - active.offset) / track.travel)))
     const { minimum, maximum } = active.range
     active.gesture.move(f(minimum + f(t * f(maximum - minimum))))
   }
@@ -129,13 +131,91 @@ export function ShapeSlider({
     node.focus({ preventScroll: true })
     const gesture = makerGesture(workspace, field, range)
     if (!gesture) return
-    const delta = pointer(event) - 124 * normalized
-    const hit = Math.abs(delta) <= 10
+    const delta = pointer(event) - track.travel * normalized
+    const hit = Math.abs(delta) <= track.radius
     drag.current = { id: event.pointerId, offset: hit ? delta : 0, gesture, range }
     node.setPointerCapture(event.pointerId)
     if (!hit) move(event)
   }
 
+  const slider = (
+    <div
+      className="kk-slider"
+      role="slider"
+      tabIndex={0}
+      ref={element}
+      aria-label={label}
+      aria-valuemin={minimum * 100}
+      aria-valuemax={maximum * 100}
+      aria-valuenow={percent}
+      onPointerEnter={(event) => {
+        if (event.pointerType === 'touch' || !event.isPrimary) return
+        over.current = true
+        highlight?.(field.id)
+      }}
+      onPointerLeave={leave}
+      onPointerDown={start}
+      onPointerMove={move}
+      onPointerUp={(event) => {
+        const active = drag.current
+        if (!active || active.id !== event.pointerId || event.button !== 0) return
+        drag.current = null
+        active.gesture.finish()
+        retain({ revision: workspace.revision, range: active.range })
+      }}
+      onPointerCancel={(event) => {
+        if (event.pointerId === drag.current?.id) cancel()
+      }}
+      onLostPointerCapture={(event) => {
+        if (event.pointerId === drag.current?.id) cancel()
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') cancel()
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+        event.preventDefault()
+        event.stopPropagation()
+        const step = f(f(maximum - minimum) * f(0.1))
+        set(f(value + (event.key === 'ArrowRight' ? step : -step)), range, true)
+      }}
+    >
+      <span className="kk-track" />
+      <span className="kk-fill" style={{ width: 10 + track.fill * normalized }} />
+      <span
+        className="kk-thumb"
+        style={{ left: track.origin - track.radius + track.travel * normalized }}
+      />
+    </div>
+  )
+  return { slider, percent, set }
+}
+
+export function ExpressionSlider({
+  workspace,
+  field,
+  label,
+  wheel,
+}: Pick<Props, 'workspace' | 'field' | 'label'> & { wheel: boolean }) {
+  const { slider } = useSlider(
+    { workspace, field, label, limits: undefined, highlight: undefined },
+    expressionTrack,
+    wheel,
+  )
+  return (
+    <>
+      <span>{label}</span>
+      {slider}
+    </>
+  )
+}
+
+export function ShapeSlider(props: Props) {
+  const { workspace, label, reset, messages, limits } = props
+  const [draft, setDraft] = useState<string | null>(null)
+  const editing = useRef<ReturnType<Workspace['capture']> | null>(null)
+  const { slider, percent, set } = useSlider(props, shapeTrack, true, () => {
+    editing.current = null
+    setDraft(null)
+  })
   function submit() {
     const session = editing.current
     editing.current = null
@@ -148,49 +228,7 @@ export function ShapeSlider({
   return (
     <div className="kk-row" role="group" aria-label={label}>
       <span className="kk-label">{label}</span>
-      <div
-        className="kk-slider"
-        role="slider"
-        tabIndex={0}
-        ref={element}
-        aria-label={label}
-        aria-valuemin={minimum * 100}
-        aria-valuemax={maximum * 100}
-        aria-valuenow={percent}
-        onPointerEnter={(event) => {
-          if (event.pointerType === 'touch' || !event.isPrimary) return
-          over.current = true
-          highlight?.(field.id)
-        }}
-        onPointerLeave={leave}
-        onPointerDown={start}
-        onPointerMove={move}
-        onPointerUp={(event) => {
-          const active = drag.current
-          if (!active || active.id !== event.pointerId || event.button !== 0) return
-          drag.current = null
-          active.gesture.finish()
-          retain({ revision: workspace.revision, range: active.range })
-        }}
-        onPointerCancel={(event) => {
-          if (event.pointerId === drag.current?.id) cancel()
-        }}
-        onLostPointerCapture={(event) => {
-          if (event.pointerId === drag.current?.id) cancel()
-        }}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape') cancel()
-          if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
-          event.preventDefault()
-          event.stopPropagation()
-          const step = f(f(maximum - minimum) * f(0.1))
-          set(f(value + (event.key === 'ArrowRight' ? step : -step)), range, true)
-        }}
-      >
-        <span className="kk-track" />
-        <span className="kk-fill" style={{ width: 10 + 124 * normalized }} />
-        <span className="kk-thumb" style={{ left: 124 * normalized }} />
-      </div>
+      {slider}
       <input
         className="kk-number"
         aria-label={messages.percentage(label)}
