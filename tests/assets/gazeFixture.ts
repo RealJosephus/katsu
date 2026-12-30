@@ -3,7 +3,21 @@ import { controllerScript } from './faceFixture'
 import { treeBuilder } from './linkedBundle'
 import { assembleScene, floats, label, pointer, sceneRecords } from './sceneFixture'
 
-type Fault = 'script' | 'side' | 'duplicate' | 'owner' | 'orphan' | 'range' | 'states' | 'transform'
+type Fault =
+  | 'script'
+  | 'side'
+  | 'duplicate'
+  | 'owner'
+  | 'orphan'
+  | 'range'
+  | 'states'
+  | 'transform'
+  | 'basis'
+  | 'speed'
+  | 'limit'
+  | 'spacing'
+  | 'parent'
+  | 'center'
 export function gazeFixture(fault?: Fault) {
   const { field, build } = treeBuilder()
   const scene = sceneRecords()
@@ -20,6 +34,13 @@ export function gazeFixture(fault?: Fault) {
   field(1, 'UInt8', 'm_Enabled', 1, true)
   link(1, '$Transform', 'rootNode')
   link(1, '$Transform', 'trfCenter')
+  field(1, 'UInt8', 'correct', 1, true)
+  field(1, 'float', 'centerEyeLength', 4)
+  field(1, 'float', 'sorasiRate', 4)
+  for (const name of ['headLookVector', 'headUpVector']) {
+    field(1, 'Vector3f', name, 12)
+    for (const axis of 'xyz') field(2, 'float', axis, 4)
+  }
   field(1, 'EyeObject', 'eyeObjs')
   field(2, 'Array', 'Array')
   field(3, 'int', 'size', 4)
@@ -29,9 +50,20 @@ export function gazeFixture(fault?: Fault) {
   field(1, 'EyeTypeState', 'eyeTypeStates')
   field(2, 'Array', 'Array')
   field(3, 'int', 'size', 4)
-  field(3, 'EyeTypeState', 'data', 20)
+  field(3, 'EyeTypeState', 'data', 52)
   field(4, 'int', 'lookType', 4)
   for (const key of ['min', 'max', 'up', 'down']) field(4, 'float', key + 'BendingAngle', 4)
+  for (const name of [
+    'thresholdAngleDifference',
+    'bendingMultiplier',
+    'maxAngleDifference',
+    'leapSpeed',
+    'forntTagDis',
+    'nearDis',
+    'hAngleLimit',
+    'vAngleLimit',
+  ])
+    field(4, 'float', name, 4)
   const count = fault === 'states' ? 3 : 4
   const data = Buffer.concat([
     pointer(fault === 'owner' ? 2n : 1n),
@@ -39,13 +71,31 @@ export function gazeFixture(fault?: Fault) {
     words(1),
     pointer(bones[0]),
     pointer(bones[1]),
+    words(1),
+    floats(fault === 'spacing' ? -1 : 0.0625, 0.75, 0, 0, 1, 0, fault === 'basis' ? 0 : 1, 0),
     words(2, 0),
     pointer(bones[2]),
     words(fault === 'side' ? 0 : 1),
     pointer(fault === 'duplicate' ? bones[2] : fault === 'transform' ? 3n : bones[3]),
     words(count),
     ...Array.from({ length: count }, (_, i) =>
-      Buffer.concat([words(4 - i), floats(-24, 16 + i, -20, fault === 'range' ? -10 : 10)]),
+      Buffer.concat([
+        words(4 - i),
+        floats(
+          -24,
+          16 + i,
+          -20,
+          fault === 'range' ? -10 : 10,
+          1,
+          0.5,
+          15,
+          fault === 'speed' ? -1 : 8 + i,
+          12,
+          1.5,
+          75,
+          fault === 'limit' ? 190 : 80,
+        ),
+      ]),
     ),
   ])
   scene.objects = [
@@ -61,7 +111,14 @@ export function gazeFixture(fault?: Fault) {
     const components = [pointer(bone)]
     if (i === (fault === 'owner' ? 1 : 0)) components.push(pointer(114n))
     if (i === 2 && fault === 'orphan') components.length = 0
-    const children = i === 0 ? bones.slice(1) : []
+    const children =
+      i === 0
+        ? fault === 'center'
+          ? bones.slice(1)
+          : [bones[1]]
+        : i === 1 && fault !== 'center'
+          ? bones.slice(2)
+          : []
     scene.objects.push(
       {
         id,
@@ -73,10 +130,18 @@ export function gazeFixture(fault?: Fault) {
         index: 1,
         data: Buffer.concat([
           pointer(id),
-          floats(0, 0, 0, 1, 1, 1, 0, 0, 0, 1),
+          floats(0, 0, 0, 1, 1, 1, 0, 0, i === 1 ? 0.6 : 0, i === 1 ? 0.8 : 1),
           words(children.length),
           ...children.map(pointer),
-          pointer(i === 0 ? 0n : bones[0]),
+          pointer(
+            i === 0
+              ? 0n
+              : i === 1 || fault === 'center'
+                ? bones[0]
+                : fault === 'parent'
+                  ? bone
+                  : bones[1],
+          ),
         ]),
       },
     )

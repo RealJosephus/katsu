@@ -13,6 +13,28 @@ it('resolves both gaze transforms and the active bending interval from the base 
   expect(rig.center.name).toBe('Target 1')
   expect(rig.left.name).toBe('Target 2')
   expect(rig.right).toEqual({ id: -9007199254740995n, object: 4n, name: 'Target 3' })
+  expect(rig.references[0]).toEqual({
+    original: [0, 0, 0, 1],
+    parent: [0, 0, Math.fround(0.6), Math.fround(0.8)],
+  })
+  expect(rig.references[1]).toEqual(rig.references[0])
+  expect(rig).toMatchObject({
+    forward: [0, 0, 1],
+    up: [0, 1, 0],
+    correct: true,
+    spacing: 0.0625,
+    away: 0.75,
+  })
+  expect(rig.states[3]).toMatchObject({
+    threshold: 1,
+    multiplier: 0.5,
+    maxDifference: 15,
+    speed: 11,
+    frontDistance: 12,
+    nearDistance: 1.5,
+    horizontalLimit: 75,
+    verticalLimit: 80,
+  })
   expect(rig.states.map((state) => state.lookType)).toEqual([4, 3, 2, 1])
   expect(rig.states[3]!.limits).toEqual({ minimum: -24, maximum: 19, up: -20, down: 10 })
   expect(makerGazeRates(rig.states[0]!.limits, -4, 4, -15)).toEqual({
@@ -32,6 +54,12 @@ it('rejects mismatched gaze scripts, side order, references and invalid limits',
     'range',
     'states',
     'transform',
+    'basis',
+    'speed',
+    'limit',
+    'spacing',
+    'center',
+    'parent',
   ] as const)
     await expect(readMakerGaze(memorySource(gazeFixture(fault)), decode)).rejects.toThrow(
       /controller|Maker/,

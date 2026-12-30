@@ -158,27 +158,13 @@ export function createRigReader(source: ByteSource, file: SerializedFile) {
     children.set(id, unique)
     return saved
   }
-  async function read(rendererId: bigint, signal?: AbortSignal): Promise<UnityRig> {
+  /** Resolve the ancestor closure of control points without loading unrelated subtrees. */
+  async function ancestors(targets: readonly (bigint | null)[], signal?: AbortSignal) {
     signal?.throwIfAborted()
     check()
-    const renderer = await fields(rendererId, 'SkinnedMeshRenderer', signal)
-    const gameObjectId = required(
-      renderer.pointer('m_GameObject', 'GameObject'),
-      'GameObject',
-      rendererId,
-    )
-    const meshId = required(renderer.pointer('m_Mesh', 'Mesh'), 'Mesh', rendererId)
-    const rootBone = renderer.pointer('m_RootBone', 'Transform')
-    const bones = renderer.pointers('m_Bones', 'Transform')
-    const materials = renderer.pointers('m_Materials', 'Material')
-    const blendShapeWeights = renderer.weights()
-    const owner = await gameObject(gameObjectId, signal)
-    if (!owner.components.has(rendererId))
-      throw new Error('Renderer missing from GameObject ' + gameObjectId)
-    const transformId = owner.transform
     const nodes = new Map<bigint, RigNode>()
     let visited = 0
-    for (const target of [transformId, rootBone, ...bones]) {
+    for (const target of targets) {
       if (target === null || nodes.has(target)) continue
       const chain = new Map<bigint, RigNode>()
       let next: bigint | null = target
@@ -198,6 +184,30 @@ export function createRigReader(source: ByteSource, file: SerializedFile) {
         nodes.set(node.id, node)
       }
     }
+    check()
+    signal?.throwIfAborted()
+    return nodes
+  }
+
+  async function read(rendererId: bigint, signal?: AbortSignal): Promise<UnityRig> {
+    signal?.throwIfAborted()
+    check()
+    const renderer = await fields(rendererId, 'SkinnedMeshRenderer', signal)
+    const gameObjectId = required(
+      renderer.pointer('m_GameObject', 'GameObject'),
+      'GameObject',
+      rendererId,
+    )
+    const meshId = required(renderer.pointer('m_Mesh', 'Mesh'), 'Mesh', rendererId)
+    const rootBone = renderer.pointer('m_RootBone', 'Transform')
+    const bones = renderer.pointers('m_Bones', 'Transform')
+    const materials = renderer.pointers('m_Materials', 'Material')
+    const blendShapeWeights = renderer.weights()
+    const owner = await gameObject(gameObjectId, signal)
+    if (!owner.components.has(rendererId))
+      throw new Error('Renderer missing from GameObject ' + gameObjectId)
+    const transformId = owner.transform
+    const nodes = await ancestors([transformId, rootBone, ...bones], signal)
     if (nodes.get(transformId)!.gameObjectId !== gameObjectId)
       throw new Error('Mismatched renderer Transform at GameObject ' + gameObjectId)
     check()
@@ -257,7 +267,7 @@ export function createRigReader(source: ByteSource, file: SerializedFile) {
     signal?.throwIfAborted()
     return { origin, roots: Object.freeze(roots), nodes }
   }
-  return { read, hierarchy }
+  return { read, hierarchy, ancestors }
 }
 
 export async function readRig(
