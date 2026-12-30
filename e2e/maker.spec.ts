@@ -19,7 +19,7 @@ async function openMaker(
   unlock = false,
   overview = false,
   images?: 'empty' | 'gallery',
-  expression?: 'stock' | 'sidebar' | 'patterns',
+  expression?: 'stock' | 'sidebar' | 'patterns' | 'foreground',
 ) {
   await page.setViewportSize({ width: 1920, height: 1080 })
   await openRuntime(page)
@@ -105,6 +105,12 @@ async function openMaker(
             expressions: {
               asset: original,
               ...(catalog && { catalog, eyeMenu: catalog.eyes }),
+              ...(expression === 'foreground' && {
+                foreground: {
+                  eyes: original.fields.find((f) => f.id === 'face.foregroundEyes')!,
+                  brows: original.fields.find((f) => f.id === 'face.foregroundEyebrow')!,
+                },
+              }),
               sidebarScroll: expression === 'sidebar',
             },
           }),
@@ -122,7 +128,7 @@ async function openMaker(
     },
     {
       patterns:
-        expression === 'patterns'
+        expression === 'patterns' || expression === 'foreground'
           ? { menus: Array.from(patternMenus()), characters: Array.from(characterList()) }
           : undefined,
       index: Array.from(assets),
@@ -140,7 +146,7 @@ async function openMaker(
                   eyesOpenMax: 0.75,
                   eyesBlink: true,
                   mouthOpenMax: 0.25,
-                  ...(expression === 'patterns' && {
+                  ...((expression === 'patterns' || expression === 'foreground') && {
                     eyebrowPtn: 0,
                     eyesPtn: 0,
                     mouthPtn: 0,
@@ -149,6 +155,9 @@ async function openMaker(
                 },
                 { forceFloat32: true },
               )
+            : undefined,
+          expression === 'patterns' || expression === 'foreground'
+            ? { foregroundEyes: 0, foregroundEyebrow: 2 }
             : undefined,
         ),
       ),
@@ -288,6 +297,22 @@ test('retains the extended slider span until a numeric submission or reset', asy
 
 test.describe('touch', () => {
   test.use({ hasTouch: true })
+  test('selects one foreground option per tap on a scaled menu', async ({ page }) => {
+    await openMaker(page, false, false, 'empty', 'foreground')
+    await page.setViewportSize({ width: 960, height: 540 })
+    const eyes = page.getByRole('button', { name: 'Eyes', exact: true })
+    await expect.poll(() => eyes.boundingBox()).toEqual({ x: 2, y: 168, width: 60, height: 16 })
+    await eyes.tap()
+    const rev = () => page.evaluate(() => window.makerDocument.revision)
+    const before = await rev()
+    await page.touchscreen.tap(288, 335)
+    await expect(page.getByRole('radio', { name: 'On', exact: true })).toBeChecked()
+    await page.touchscreen.tap(274, 335)
+    expect(await rev()).toBe(before + 1)
+    await page.touchscreen.tap(168, 335)
+    await expect(page.getByRole('radio', { name: 'Use configuration' })).toBeChecked()
+    expect(await rev()).toBe(before + 2)
+  })
   test('scales with the viewport and prevents a cancelled pointer from reaching history', async ({
     page,
   }) => {
@@ -749,6 +774,9 @@ test('matches eye pattern controls to menu IDs and reloads a live eye selection'
   await openMaker(page, false, false, 'empty', 'patterns')
   const button = (name: string) => page.getByRole('button', { name, exact: true })
   const eye = button('Eye pattern')
+  await expect(button('Eyes')).toHaveCount(0)
+  await button('Eyebrows').click()
+  await expect(page.getByRole('radio')).toHaveCount(0)
   expect(await eye.boundingBox()).toEqual({ x: 1764, y: 276, width: 120, height: 24 })
   await expect(eye).toHaveText('Default')
   // Menu rows in this user archive run from ID 32 to ID 0.
@@ -792,5 +820,121 @@ test('matches eye pattern controls to menu IDs and reloads a live eye selection'
     enabled: true,
     disabled: false,
     selected: 24,
+  })
+})
+
+test('binds eye and eyebrow controls to independent foreground settings and shape edits', async ({
+  page,
+}) => {
+  await openMaker(page, false, false, 'empty', 'foreground')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const radio = (name: string) => page.getByRole('radio', { name, exact: true })
+  const group = page.getByRole('radiogroup')
+  const value = () => page.evaluate(() => window.makerDocument.revision)
+  const bounds = async (label: string, y: number) => {
+    await expect(group).toHaveAccessibleName(label)
+    const labels = group.locator('label')
+    for (const [index, x, width] of [
+      [0, 324, 132],
+      [1, 456, 80],
+      [2, 536, 64],
+    ] as const) {
+      expect(await labels.nth(index).boundingBox()).toEqual({ x, y, width, height: 24 })
+      expect(await labels.nth(index).getByRole('radio').boundingBox()).toEqual({
+        x,
+        y,
+        width: 24,
+        height: 24,
+      })
+    }
+  }
+  for (const [label, y, n] of [
+    ['Eye shape', 296, 14],
+    ['Eyebrows', 256, 5],
+    ['Eyes', 336, 0],
+  ] as const) {
+    expect(await button(label).boundingBox()).toEqual({ x: 4, y, width: 120, height: 32 })
+    await button(label).click()
+    const panel = page.getByRole('region', { name: label, exact: true })
+    const sliders = panel.getByRole('slider')
+    await expect(sliders).toHaveCount(n)
+    for (let i = 0; i < n; ++i)
+      expect(await sliders.nth(i).boundingBox()).toEqual({
+        x: 324,
+        y: 104 + 36 * i,
+        width: 144,
+        height: 20,
+      })
+    if (n) {
+      const last = panel.getByRole('textbox').last()
+      await last.fill('75')
+      await last.press('Enter')
+      await expect(last).toHaveValue('75')
+    }
+    if (label === 'Eyebrows') {
+      await bounds('Brows in front of hair', 390)
+      await expect(radio('On')).toBeChecked()
+      await group.getByText('Off', { exact: true }).click()
+      await expect(radio('Off')).toBeChecked()
+    }
+  }
+  await bounds('Eyes in front of hair', 658)
+  await expect(radio('Use configuration')).toBeChecked()
+  const before = await value()
+  await radio('Use configuration').click()
+  expect(await value()).toBe(before)
+  await radio('Use configuration').press('ArrowRight')
+  await expect(radio('Off')).toBeChecked()
+  await radio('Off').press('ArrowDown')
+  await expect(radio('On')).toBeChecked()
+  expect(await value()).toBe(before + 2)
+  await page.evaluate(() => window.makerDocument.undo())
+  await expect(radio('Off')).toBeChecked()
+  await page.evaluate(() => window.makerDocument.redo())
+  await expect(radio('On')).toBeChecked()
+  await page.setViewportSize({ width: 960, height: 540 })
+  await expect
+    .poll(() => radio('On').boundingBox())
+    .toEqual({ x: 268, y: 329, width: 12, height: 12 })
+  await button('Eyebrows').click()
+  await expect(radio('Off')).toBeChecked()
+  await button('All shapes').click()
+  await expect(page.getByRole('textbox', { name: 'Outer eyebrow shape (%)' })).toHaveValue('75')
+  await expect(page.getByRole('textbox', { name: 'Outer corner height (%)' })).toHaveValue('75')
+  const result = await page.evaluate(async () => {
+    const item = window.makerDocument.selected!
+    const { snapshot, changes, run } = window.runtime
+    const signal = new AbortController().signal
+    const path = '/web/legacy/maker.js'
+    const { sharesMakerAssembly, loadMakerForeground }: typeof import('../src/web/legacy/maker') =
+      await import(path)
+    const config = new File(
+      [
+        '<System><Etc><ForegroundEyes>true</ForegroundEyes><ForegroundEyebrow>false</ForegroundEyebrow></Etc></System>',
+      ],
+      'system.xml',
+    )
+    const { copy } = await run(
+      { kind: 'copy', source: item.asset.source, edits: changes(item) },
+      signal,
+    )
+    const { asset } = await run(
+      { kind: 'open', source: snapshot(copy), name: 'Edited.png' },
+      signal,
+    )
+    return {
+      config: await loadMakerForeground(config, signal),
+      bound: await sharesMakerAssembly(item.asset, asset, signal, true, true, true),
+      frozen: await sharesMakerAssembly(item.asset, asset, signal, true, true),
+      values: ['f23', 'f37', 'face.foregroundEyebrow', 'face.foregroundEyes'].map(
+        (id) => asset.fields.find((f) => f.id === id)?.value,
+      ),
+    }
+  })
+  expect(result).toEqual({
+    config: { eyes: true, brows: false },
+    bound: true,
+    frozen: false,
+    values: [0.75, 0.75, 1, 2],
   })
 })

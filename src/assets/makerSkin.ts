@@ -25,6 +25,8 @@ const widths = {
   toggle_check: 32,
   list_line_a03: 32,
   sel_01: 32,
+  radio_back: 32,
+  radio_check: 32,
 } as const
 
 const atlasName = 'SpriteAtlasTexture-custom_ui_a-128x128-fmt4'

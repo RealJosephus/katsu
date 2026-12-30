@@ -25,6 +25,8 @@ export function makerSkinFiles() {
     'SpriteAtlasTexture-custom_ui_a-128x128-fmt4',
     'list_line_a03',
     'sel_01',
+    'radio_back',
+    'radio_check',
   ]
   const sprites = ['dd_main03', 'dd_sub03']
   const total = keys.length + sprites.length

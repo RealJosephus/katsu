@@ -217,6 +217,52 @@
   opacity: 0.502;
   border-image: var(--kk-separate) 3 4 4 fill / 3px 4px 4px stretch;
 }
+.kk-maker .kk-foreground {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 168px 132px 80px 64px;
+  padding-left: 8px;
+  height: 40px;
+  white-space: nowrap;
+  /* Keep the native offset below the eyebrow type and color rows. */
+  margin-top: 96px;
+}
+.kk-maker .kk-foreground span {
+  line-height: 22px;
+  width: 160px;
+}
+.kk-maker .kk-foreground label {
+  display: flex;
+  gap: 4px;
+  line-height: 24px;
+  touch-action: manipulation;
+}
+.kk-maker .kk-foreground label:first-of-type {
+  font-size: 13px;
+}
+.kk-maker .kk-foreground input {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  background: var(--kk-radio_back) center / contain no-repeat;
+}
+.kk-maker .kk-foreground input:checked {
+  background-image: var(--kk-radio_check), var(--kk-radio_back);
+}
+.kk-maker .kk-foreground input:focus-visible {
+  outline: 1px solid currentColor;
+}
+.kk-maker .kk-eye-materials {
+  top: 644px;
+}
+.kk-maker .kk-eye-materials .kk-foreground {
+  height: 36px;
+  margin-top: 0;
+}
+.kk-maker .kk-eye-materials .kk-divider {
+  height: 8px;
+  padding-block: 1px;
+}
 .kk-maker .kk-scroll {
   position: absolute;
   left: 452px;

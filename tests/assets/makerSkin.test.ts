@@ -6,7 +6,7 @@ import { makerSkinFiles } from '../fixtures/maker'
 it('resolves the full menu set from the selected sibling and flips texture rows once', async () => {
   const { assets, resource } = makerSkinFiles()
   const skin = await readMakerSkin(memorySource(assets), memorySource(resource))
-  expect(skin.size).toBe(25)
+  expect(skin.size).toBe(27)
   for (const name of [
     'menu_top',
     'up',
@@ -19,6 +19,8 @@ it('resolves the full menu set from the selected sibling and flips texture rows 
     'dd_sub03',
     'list_line_a03',
     'sel_01',
+    'radio_back',
+    'radio_check',
   ] as const)
     expect(skin.get(name)).toMatchObject({ width: 32, height: 32 })
   expect([...skin.get('dd_main03')!.rgba.slice(1, 4)]).toEqual([5, 43, 255])

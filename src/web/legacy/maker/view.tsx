@@ -1,6 +1,7 @@
 import type { MakerPatternCatalog } from '../../../assets/makerPatterns'
 import {
   Fragment,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -20,7 +21,7 @@ import {
   makerFields,
   supportsMakerVersion,
 } from '../../../document/maker'
-import type { Asset, Workspace } from '../../../document/workspace'
+import type { Asset, Field, Workspace } from '../../../document/workspace'
 import type { SliderLimits } from '../../../formats/kk/sliderUnlocker'
 import { englishMaker, type MakerMessages } from '../../i18n/maker'
 import {
@@ -46,6 +47,7 @@ export interface MakerOptions {
     readonly catalog?: MakerPatternCatalog
     /** Published by the mounted preview after binding the eye materials. */
     readonly eyeMenu?: MakerPatternCatalog['eyes']
+    readonly foreground?: Readonly<Record<'eyes' | 'brows', Field>>
     readonly sidebarScroll?: boolean
   }
   readonly highlight?: (field?: string) => void
@@ -61,6 +63,7 @@ type Profiles = ReadonlyMap<number, ReturnType<typeof makerDefaults>>
 
 function navigate(event: KeyboardEvent<HTMLElement>) {
   const node = event.target as HTMLElement
+  if (node instanceof HTMLInputElement && node.type === 'radio') return
   const grid = node.closest('.kk-menu, .kk-categories, .kk-properties')
   if (!grid) return
   const horizontal = grid.classList.contains('kk-categories')
@@ -81,6 +84,42 @@ function navigate(event: KeyboardEvent<HTMLElement>) {
     event.preventDefault()
     next.focus({ preventScroll: true })
   }
+}
+
+function Foreground({
+  workspace,
+  field,
+  title,
+  choices,
+}: {
+  workspace: Workspace
+  field: Field
+  title: string
+  choices: MakerMessages['foreground']['choices']
+}) {
+  const name = useId()
+  const item = workspace.selected
+  const selected = makerValue(workspace, field)
+  return (
+    <div className="kk-foreground" role="radiogroup" aria-label={title}>
+      <span>{title}</span>
+      {choices.map((label, value) => (
+        <label key={value}>
+          <input
+            type="radio"
+            name={name}
+            value={value}
+            checked={value === selected}
+            onChange={() => {
+              if (!workspace.preview && workspace.selected === item && value !== selected)
+                workspace.commitFields([{ field: field.id, value }])
+            }}
+          />
+          {label}
+        </label>
+      ))}
+    </div>
+  )
 }
 
 function Maker({
@@ -112,12 +151,23 @@ function Maker({
   const fields = useMemo(() => profile && asset && makerFields(asset), [asset, profile])
   const expression = fields && options.expressions?.asset === asset && expressionFields(fields)
   const catalog = options.expressions?.catalog
+  const binding = options.expressions?.foreground
+  const foreground =
+    expression &&
+    expression.eyePattern &&
+    options.expressions?.eyeMenu &&
+    binding &&
+    fields?.get('face.foregroundEyes') === binding.eyes &&
+    fields.get('face.foregroundEyebrow') === binding.brows
+      ? binding
+      : undefined
   const current = active[category]
   const memory = useMemo(() => new Map<string, number>(), [asset, item?.id])
   const male = profile?.sex === 0
   const overview = current === 'faceShapes' || current === 'bodyShapes' ? current : undefined
   const groups = overview ? overviewGroups(overview, male) : undefined
   const complete = (id: MakerPage) =>
+    (id !== 'eyes' || !!foreground) &&
     pages[id].fields.every((field) => fields?.has(field) && profile?.has(field))
   function slider(id: MakerControl) {
     return (
@@ -207,7 +257,10 @@ function Maker({
               </div>
               {complete(current) && (
                 <section
-                  className={'kk-properties' + (overview ? ' kk-overview' : '')}
+                  className={
+                    'kk-properties' +
+                    (overview ? ' kk-overview' : current === 'eyes' ? ' kk-eye-materials' : '')
+                  }
                   aria-label={messages.menu[current]}
                   key={item.id + '/' + item.asset.source.version + '/' + current}
                 >
@@ -235,6 +288,20 @@ function Maker({
                     </MakerScroll>
                   ) : (
                     pages[current].fields.map(slider)
+                  )}
+                  {foreground && (current === 'eyes' || current === 'eyebrows') && (
+                    <>
+                      <div className="kk-divider" />
+                      <Foreground
+                        workspace={workspace}
+                        field={current === 'eyes' ? foreground.eyes : foreground.brows}
+                        title={
+                          current === 'eyes' ? messages.foreground.eyes : messages.foreground.brows
+                        }
+                        choices={messages.foreground.choices}
+                      />
+                      <div className="kk-divider" />
+                    </>
                   )}
                 </section>
               )}

@@ -24,6 +24,11 @@ export interface MakerMessages {
     }
   >
   readonly expression: Record<'eyes' | 'mouth' | 'noBlink', string>
+  readonly foreground: {
+    readonly eyes: string
+    readonly brows: string
+    readonly choices: readonly [string, string, string]
+  }
   readonly summary: string
   readonly presets: Record<'minimum' | 'defaults' | 'maximum', string>
   readonly reset: string
@@ -40,6 +45,9 @@ export const englishMaker: MakerMessages = {
     ears: 'Ears',
     chin: 'Chin',
     cheeks: 'Cheeks',
+    eyebrows: 'Eyebrows',
+    eyeShape: 'Eye shape',
+    eyes: 'Eyes',
     upper: 'Upper body',
     lower: 'Lower body',
     arms: 'Arms',
@@ -74,6 +82,11 @@ export const englishMaker: MakerMessages = {
     },
   },
   expression: { eyes: 'Eye openness', mouth: 'Mouth openness', noBlink: 'No blinking' },
+  foreground: {
+    eyes: 'Eyes in front of hair',
+    brows: 'Brows in front of hair',
+    choices: ['Use configuration', 'Off', 'On'],
+  },
   display: {
     title: 'Preview controls',
     background: 'Background type',
