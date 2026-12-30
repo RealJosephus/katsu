@@ -117,6 +117,7 @@ export function sampleCard(
 export function trackingCard(
   overrides: Record<string, unknown> = {},
   edition: 'KK' | 'KK SP' | 'KKS' = 'KK',
+  face: Record<string, unknown> = {},
 ) {
   // Keep the five target properties apart. Integral Single values retain
   // their float32 tags even at the ends of the sliders.
@@ -147,7 +148,7 @@ export function trackingCard(
     ]),
   ])
   return join(
-    sampleCard(edition, true, data, { foregroundEyes: 0, foregroundEyebrow: 0 }),
+    sampleCard(edition, true, data, { foregroundEyes: 0, foregroundEyebrow: 0, ...face }),
     Uint8Array.of(32, 22),
   )
 }

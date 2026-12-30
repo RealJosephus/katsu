@@ -4,6 +4,8 @@ import { readMakerMenus } from './makerMenus'
 import type { ObjectFields } from './objectFields'
 import type { UnityDecoder } from './unity'
 
+export type MakerTrackingMenus = Awaited<ReturnType<typeof readMakerTracking>>
+
 function trackingMenu(table: ObjectFields, part: LookPart) {
   const count = lookLabels[part].length
   if (table.count('list') !== count + 1 || table.count('list[0].list') !== 0)

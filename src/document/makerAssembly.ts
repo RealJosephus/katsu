@@ -10,6 +10,7 @@ export interface MakerLiveBindings {
   readonly eyes?: boolean
   readonly foreground?: boolean
   readonly pupils?: boolean
+  readonly tracking?: boolean
 }
 
 /** Reread both snapshots. Only a live face binding can replace the baked
@@ -22,6 +23,7 @@ export async function matchesMakerAssembly(
 ) {
   signal?.throwIfAborted()
   if ((live.eyes && !live.face) || ((live.foreground || live.pupils) && !live.eyes)) return false
+  if (live.tracking && !live.pupils) return false
   if (reference.size !== candidate.size) return false
   const read = (file: Snapshot) => readCard(blobSource(file.blob, file.token, file.version), signal)
   const [before, after] = await Promise.all([read(reference), read(candidate)])
@@ -36,6 +38,31 @@ export async function matchesMakerAssembly(
     return false
 
   const edits: Replacement[] = []
+  if (live.tracking) {
+    if (before.tracking.length !== 4 || after.tracking.length !== 4) return false
+    for (const [index, field] of before.tracking.entries()) {
+      const current = after.tracking[index]!
+      if (field.id !== current.id || field.offset !== current.offset) return false
+      if (field.encoding === 'fixint') {
+        if (
+          current.encoding !== 'fixint' ||
+          field.look.targetOffset !== current.look.targetOffset ||
+          field.look.angleOffset !== current.look.angleOffset
+        )
+          return false
+        if (field.value !== current.value)
+          edits.push(...choicePatches(reference, field, current.value))
+      } else {
+        if (current.encoding !== 'f32be') return false
+        if (!Object.is(field.value, current.value)) replaceFloat(field.offset, current.value)
+      }
+    }
+  }
+  function replaceFloat(offset: number, value: number) {
+    const data = new Uint8Array(4)
+    new DataView(data.buffer).setFloat32(0, value)
+    edits.push({ at: span(reference, offset, 4), data })
+  }
   if (live.foreground) {
     if (before.foreground.length !== 2 || after.foreground.length !== 2) return false
     for (const [index, field] of before.foreground.entries()) {
@@ -93,9 +120,7 @@ export async function matchesMakerAssembly(
     const current = next[index]!
     if (current.id !== field.id || current.offset !== field.offset) return false
     if (Object.is(current.value, field.value)) continue
-    const data = new Uint8Array(4)
-    new DataView(data.buffer).setFloat32(0, current.value)
-    edits.push({ at: span(reference, field.offset, 4), data })
+    replaceFloat(field.offset, current.value)
   }
   try {
     await verifyPatch(reference, candidate.blob, edits, signal)
