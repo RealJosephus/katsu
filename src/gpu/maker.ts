@@ -1,3 +1,6 @@
+import type { EyeTexture } from '../assets/makerEyes'
+import { eyeTransform, type EyeSelection } from '../scene/makerEyes'
+import { uploadEyeTexture } from './texture'
 import { highlightWeights, type HighlightSelection } from '../scene/sliderHighlight'
 import type { FaceDelta } from '../scene/makerFace'
 import { createSkinPipeline, skinVertexLayout, type SkinSource, type SkinPart } from './skin'
@@ -53,6 +56,7 @@ export async function createMakerRenderer(
   format: GPUTextureFormat,
   meshes: readonly MakerMesh[],
   signal?: AbortSignal,
+  eyeTextures?: ReadonlyMap<string, EyeTexture>,
 ) {
   signal?.throwIfAborted()
   if (!meshes.length) throw new Error('Empty Maker model')
@@ -216,6 +220,32 @@ export async function createMakerRenderer(
       magFilter: 'linear',
       minFilter: 'linear',
     })
+    const specials = new Map<string, GPUBindGroup>()
+    const motion =
+      eyeTextures &&
+      own(
+        device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
+      )
+    if (motion && eyeTextures) {
+      const params = new Uint32Array(20)
+      params[17] = 1
+      queue.writeBuffer(motion, 0, params)
+      for (const [name, image] of eyeTextures) {
+        const loaded = own(uploadEyeTexture(device, image))
+        specials.set(
+          name,
+          device.createBindGroup({
+            layout: pipeline.getBindGroupLayout(1),
+            entries: [
+              { binding: 0, resource: { buffer: motion } },
+              { binding: 1, resource: loaded.sampler },
+              { binding: 2, resource: loaded.view },
+              { binding: 3, resource: await texture(undefined, true) },
+            ],
+          }),
+        )
+      }
+    }
     for (const [slot, mesh] of meshes.entries()) {
       signal?.throwIfAborted()
       const count = mesh.positions.length / 3
@@ -289,9 +319,20 @@ export async function createMakerRenderer(
       selection?: HighlightSelection,
       face?: ReadonlyMap<number, FaceDelta>,
       hidden?: ReadonlySet<number>,
+      eyes?: { selection: EyeSelection; seconds: number },
     ) {
       signal?.throwIfAborted()
       if (disposed) throw new Error('Inactive Maker renderer')
+      const eye = eyes?.selection
+      const isHidden = (slot: number) => hidden?.has(slot) || eye?.hidden.has(slot)
+      let special: GPUBindGroup | undefined
+      if (eyes && eye?.pattern.special) {
+        const effect = eye.pattern.special
+        special = specials.get(effect.texture.name)
+        if (!motion || !special || eye.specialSlot === undefined)
+          throw new Error('Unbound Maker eye texture')
+        queue.writeBuffer(motion, 48, Float32Array.from(eyeTransform(effect, eyes.seconds)))
+      }
       checkVector(clip, 16, 'camera')
       queue.writeBuffer(camera, 0, clip.slice())
       const streams = new Map<Part, GPUBuffer>()
@@ -367,10 +408,10 @@ export async function createMakerRenderer(
       pass.setPipeline(pipeline)
       pass.setBindGroup(0, view)
       for (const { part, group, indices, count } of commands) {
-        if (hidden?.has(part.slot)) continue
+        if (isHidden(part.slot)) continue
         pass.setVertexBuffer(0, streams.get(part)!)
         pass.setVertexBuffer(1, part.uv)
-        pass.setBindGroup(1, group)
+        pass.setBindGroup(1, special && eye?.specialSlot === part.slot ? special : group)
         pass.setIndexBuffer(indices, 'uint32')
         pass.drawIndexed(count)
       }
@@ -378,7 +419,7 @@ export async function createMakerRenderer(
         pass.setPipeline(overlay)
         pass.setBindGroup(0, overlayView)
         for (const part of parts) {
-          if (!part.overlay || hidden?.has(part.slot)) continue
+          if (!part.overlay || isHidden(part.slot)) continue
           const colors = part.overlay.paint(selection)
           if (!colors) continue
           queue.writeBuffer(part.overlay.colors, 0, colors)

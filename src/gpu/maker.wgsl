@@ -6,6 +6,7 @@ struct Surface {
     third: vec4f,
     scaleOffset: vec4f,
     usePalette: u32,
+    specialEye: u32,
 }
 
 @group(0) @binding(0) var<uniform> clip: mat4x4f;
@@ -26,6 +27,14 @@ fn project(@location(0) position: vec3f, @location(2) uv: vec2f) -> Vertex {
 
 @fragment
 fn baseColor(input: Vertex) -> @location(0) vec4f {
+    if surface.specialEye != 0u {
+        let p = input.uv - 0.5;
+        let t = surface.scaleOffset;
+        let uv = mat2x2f(t.x, t.y, -t.y, t.x) * p + 0.5;
+        let sample = textureSampleLevel(albedo, filtering, vec2f(uv.x, uv.y * t.z + t.w), 0.0);
+        if sample.a < 0.5 { discard; }
+        return vec4f(sample.rgb, 1.0);
+    }
     let source = input.uv * surface.scaleOffset.xy + surface.scaleOffset.zw;
     let color = textureSample(albedo, filtering, vec2f(source.x, 1.0 - source.y));
     let mask = textureSample(coverage, filtering, vec2f(input.uv.x, 1.0 - input.uv.y));

@@ -122,6 +122,110 @@ for (const level of ['core', 'compatibility'] as const) {
             await draw(0, true),
           ]
           renderer.destroy()
+          const eyePath = '/scene/makerEyes.js'
+          const { bindMakerEyes }: typeof import('../src/scene/makerEyes') = await import(eyePath)
+          const units = [
+            'cf_O_eyeline',
+            'cf_O_eyeline_low',
+            'cf_Ohitomi_L',
+            'cf_Ohitomi_R',
+            'cf_Ohitomi_L02',
+            'cf_Ohitomi_R02',
+            'cf_O_gag_eye_00',
+            'cf_O_gag_eye_01',
+            'cf_O_gag_eye_02',
+          ].map((name) => ({ ...mesh, name, highlight: false, surfaces: [base] }))
+          const replacement = {
+            id: 21,
+            morph: 21,
+            showBase: false,
+            showIris: false,
+            special: {
+              slot: 0,
+              texture: { name: 'wheel', archive: 'chara/mt_eye_00.unity3d' },
+              sizeSpeed: 0,
+              sizeWidth: 0,
+              angleSpeed: -0.5,
+              sway: 0,
+              tiles: [1, 1, 1],
+            },
+          }
+          const tiles = {
+            ...replacement,
+            id: 32,
+            special: {
+              ...replacement.special,
+              texture: { ...replacement.special.texture, name: 'tiles' },
+              slot: 2,
+              angleSpeed: 0,
+              tiles: [1, 6, 1],
+            },
+          }
+          const rig = bindMakerEyes(units, [replacement, tiles])
+          const pixels = Uint8Array.of(
+            255,
+            0,
+            0,
+            127,
+            0,
+            255,
+            0,
+            255,
+            0,
+            0,
+            255,
+            128,
+            255,
+            255,
+            0,
+            255,
+          )
+          const image = {
+            width: 2,
+            height: 2,
+            srgb: false,
+            repeat: true,
+            format: 'rgba8',
+            pixels,
+          } as const
+          const strip = new Uint8Array(2 * 12 * 4)
+          for (let i = 0; i < 6; i++) strip.set(pixels, i * 16)
+          strip.fill(0, 16, 32)
+          const eyeRenderer = await createMakerRenderer(
+            device,
+            'rgba8unorm',
+            units,
+            control.signal,
+            new Map([
+              ['wheel', image],
+              ['tiles', { ...image, height: 12, pixels: strip }],
+            ]),
+          )
+          async function eyePixel(id: number, seconds: number) {
+            eyeRenderer.draw(target, identity, rest, undefined, undefined, undefined, {
+              selection: rig.select(id),
+              seconds,
+            })
+            const encoder = device.createCommandEncoder()
+            encoder.copyTextureToBuffer(
+              { texture: target, origin: [16, 32] },
+              { buffer: read, bytesPerRow: 256 },
+              [1, 1],
+            )
+            device.queue.submit([encoder.finish()])
+            await read.mapAsync(GPUMapMode.READ)
+            const color = Array.from(new Uint8Array(read.getMappedRange(), 0, 4))
+            read.unmap()
+            return color
+          }
+          const eyeFrames = [
+            await eyePixel(21, 0),
+            await eyePixel(21, 0.5),
+            await eyePixel(21, 1),
+            await eyePixel(32, 0.1),
+            await eyePixel(32, 0.34),
+          ]
+          eyeRenderer.destroy()
           target.destroy()
           read.destroy()
           const workspace = new window.runtime.Workspace()
@@ -260,6 +364,7 @@ for (const level of ['core', 'compatibility'] as const) {
             after,
             expressionFrames,
             frames,
+            eyeFrames,
             hidden,
             connected,
             errors,
@@ -302,6 +407,13 @@ for (const level of ['core', 'compatibility'] as const) {
     expect(result.frames[0]).toEqual([0, 0, 255, 255, 0, 0, 0, 0, -0.875])
     expect(result.frames[1]).toEqual([0, 0, 0, 0, 0, 0, 255, 255, 0.125])
     expect(result.frames[2]).toEqual(result.frames[0])
+    expect(result.eyeFrames).toEqual([
+      [0, 0, 255, 255],
+      [0, 0, 0, 0],
+      [0, 255, 0, 255],
+      [0, 0, 0, 0],
+      [0, 0, 255, 255],
+    ])
     expect(result.frames[3]).toEqual([255, 0, 255, 255, 0, 0, 0, 0, -0.875])
     expect(result.frames[4]).toEqual(result.frames[0])
     expect(result.frames[5]).toEqual(result.frames[1])
