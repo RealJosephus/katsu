@@ -30,6 +30,40 @@ export interface StudioItemDefinition extends StudioItemEntry {
   readonly range: Span
 }
 
+export function studioItemRow(
+  name: string,
+  row: number,
+  values: readonly string[],
+): StudioItemEntry | undefined {
+  const number = tableInteger(values[0])
+  if (number === undefined) return
+  const group = tableInteger(values[1])
+  const category = tableInteger(values[2])
+  const bundle = values[5],
+    asset = values[6]
+  const invalid = 'Invalid Studio item in ' + name + ' row ' + row
+  if (group === undefined || category === undefined || !bundle || !asset || values.length < 16)
+    throw new Error(invalid)
+  function flag(column: number) {
+    const value = values[column]!.trim().toLowerCase()
+    if (value !== 'true' && value !== 'false') throw new Error(invalid + ' column ' + column)
+    return value === 'true'
+  }
+  return {
+    group,
+    category,
+    number,
+    label: values[3]!,
+    manifest: values[4]!,
+    bundle,
+    asset,
+    childRoot: values[7]!,
+    animated: flag(8),
+    scalable: flag(15),
+    row,
+  }
+}
+
 const itemList = /^ItemList_(\d+)_(\d+)_(\d+)$/i
 
 /** A nonnumeric item number terminates this sheet, even if later rows contain data. */
@@ -51,33 +85,9 @@ export async function readStudioItemLists(
     const entries: StudioItemEntry[] = []
     for (let row = 1; row < rows.length; row++) {
       const values = rows[row]!
-      const number = tableInteger(values[0])
-      if (number === undefined) break
-      const group = tableInteger(values[1])
-      const category = tableInteger(values[2])
-      const bundle = values[5],
-        asset = values[6]
-      const invalid = 'Invalid Studio item in ' + name + ' row ' + row
-      if (group === undefined || category === undefined || !bundle || !asset || values.length < 16)
-        throw new Error(invalid)
-      function flag(column: number) {
-        const value = values[column]!.trim().toLowerCase()
-        if (value !== 'true' && value !== 'false') throw new Error(invalid + ' column ' + column)
-        return value === 'true'
-      }
-      entries.push({
-        group,
-        category,
-        number,
-        label: values[3]!,
-        manifest: values[4]!,
-        bundle,
-        asset,
-        childRoot: values[7]!,
-        animated: flag(8),
-        scalable: flag(15),
-        row,
-      })
+      const entry = studioItemRow(name, row, values)
+      if (!entry) break
+      entries.push(entry)
     }
     lists.push({ name, pathId, range, entries })
   }

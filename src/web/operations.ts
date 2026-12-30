@@ -8,10 +8,11 @@ import {
 import { readStudioSkeleton } from '../formats/studio/skeleton'
 import { readStudioTable } from '../formats/studio/table'
 import { readStudioItemLists } from '../formats/studio/items'
+import { readStudioItemPackage } from '../formats/studio/itemPackages'
 import type { Asset, Edit } from '../document/workspace'
 import { inspectionReader } from '../document/inspection'
 import { sha256 } from '../io/digest'
-import { blobSource, readSpans, span, smallFileLimit, type Span } from '../io/source'
+import { assertOrigin, blobSource, readSpans, span, smallFileLimit, type Span } from '../io/source'
 import { snapshot, type Snapshot } from '../io/patch'
 import { readZipDirectory } from '../assets/zip'
 import { copyZipEntry, readZipEntry, storedZipRange } from '../assets/zipContent'
@@ -45,12 +46,14 @@ export type Request =
   | ({ kind: 'avatarGeometry' } & FileInput)
   | ({ kind: 'modelGeometry' } & FileInput)
   | ({ kind: 'sceneAnimation' } & FileInput)
+  | ({ kind: 'studioItemPackage' } & FileInput)
   | ({ kind: 'actorControls'; index: ControlIndex } & FileInput)
   | ({ kind: 'actorRigControls'; index: ControlIndex } & FileInput)
   | ({ kind: 'links'; pathId: bigint; offset: number; length: number } & BundleInput)
   | ({ kind: 'logical'; range: Span } & BundleInput)
   | {
       kind: 'member'
+      record?: Span
       source: Snapshot
       ordinal: number
       offset: number
@@ -74,6 +77,10 @@ export async function execute(request: Request) {
       if (request.kind === 'actorRigControls')
         return { kind: request.kind, controls: await readActorRigControls(input, request.index) }
       return { kind: request.kind, controls: await readActorControls(input, request.index) }
+    }
+    case 'studioItemPackage': {
+      const input = await inspectionReader(source, request.inspection)
+      return { kind: request.kind, items: await readStudioItemPackage(input) }
     }
     case 'sceneAnimation': {
       const input = await inspectionReader(source, request.inspection)
@@ -173,6 +180,14 @@ export async function execute(request: Request) {
       const entry = (await readZipDirectory(archive)).entries[request.ordinal]
       if (!entry || entry.localOffset !== request.offset)
         throw new Error('ZIP member changed. Reopen this archive.')
+      if (request.kind === 'member' && request.record) {
+        assertOrigin(archive, request.record)
+        if (
+          request.record.offset !== entry.record.offset ||
+          request.record.length !== entry.record.length
+        )
+          throw new Error('Mismatched ZIP member record')
+      }
       if (request.kind === 'checkMember') {
         const checked = await copyZipEntry(archive, entry, new WritableStream(), {
           maxBytes: entry.size,

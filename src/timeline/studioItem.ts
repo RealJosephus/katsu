@@ -1,16 +1,35 @@
 import type { RigNode, UnityHierarchy } from '../assets/rig'
 import type { StudioItem } from '../formats/studio'
 import type { StudioItemDefinition } from '../formats/studio/items'
+import type { StudioPackageItem } from '../formats/studio/itemPackages'
+import { assertOrigin } from '../io/source'
 import type { StudioMount } from './studioRig'
 
 /** Select a single prefab in an already resolved bundle. PathIDs are local to this file. */
 export function studioItemRig(
-  definition: StudioItemDefinition,
-  file: { readonly bundle: string; readonly manifest: string; readonly hierarchy: UnityHierarchy },
+  definition: StudioItemDefinition | StudioPackageItem,
+  file: {
+    readonly bundle: string
+    readonly manifest: string
+    readonly hierarchy: UnityHierarchy
+    readonly member?: StudioPackageItem['member']
+  },
   generation: number,
 ) {
   if (file.bundle !== definition.bundle || file.manifest !== definition.manifest)
     throw new Error('Mismatched Studio item bundle')
+  if ('guid' in definition) {
+    const { member } = definition
+    if (
+      !member ||
+      !file.member ||
+      file.member.ordinal !== member.ordinal ||
+      file.member.offset !== member.offset ||
+      file.member.record.offset !== member.record.offset
+    )
+      throw new Error('Mismatched Studio item member')
+    assertOrigin(definition.record, file.member.record)
+  } else if (file.member) throw new Error('Unexpected Studio item member')
   if (!Number.isSafeInteger(generation) || generation < 0)
     throw new Error('Invalid item generation')
   const { hierarchy } = file

@@ -3,6 +3,60 @@ import { linkedBundle, serializedBundle } from '../tests/assets/linkedBundle'
 import { child, parent, rigFixture } from '../tests/assets/rigFixture'
 import { studioTables, tableId } from '../tests/fixtures/studioTable'
 import { openRuntime } from './browser'
+import { archive } from '../tests/assets/archive'
+
+test('opens the exact Studio package member and its prefab in workers', async ({ page }) => {
+  await openRuntime(page)
+  const { bytes } = archive([
+    {
+      name: 'manifest.xml',
+      bytes: Buffer.from('<manifest schema-ver="1"><guid>room.set</guid></manifest>'),
+    },
+    {
+      name: 'abdata/studio/info/ItemList_00.csv',
+      method: 8,
+      bytes: Buffer.from(
+        'No\n8,6,2,Desk,,room.unity3d,Joint \u2605,,False,False,False,False,False,False,False,True',
+      ),
+    },
+    { name: 'abdata/room.unity3d', bytes: serializedBundle(rigFixture().bytes) },
+  ])
+  const result = await page.evaluate(
+    async (data) => {
+      const { run, snapshot } = window.runtime
+      const signal = new AbortController().signal
+      const file = new File([Uint8Array.from(data)], 'room.zipmod')
+      const { asset: pack } = await run(
+        { kind: 'open', source: snapshot(file), name: file.name },
+        signal,
+      )
+      const input = { source: pack.source, inspection: pack.inspection }
+      const { items } = await run({ kind: 'studioItemPackage', ...input }, signal)
+      const item = items.entries[0]!
+      const { asset } = await run({ kind: 'member', ...input, ...item.member! }, signal)
+      const { hierarchy } = await run(
+        {
+          kind: 'hierarchy',
+          source: asset.source,
+          inspection: asset.inspection,
+          directory: asset.bundle!,
+          ordinal: 0,
+        },
+        signal,
+      )
+      const root = hierarchy.nodes.get(hierarchy.roots[0]!)!
+      return [
+        items.guid,
+        item.number,
+        item.member!.ordinal,
+        item.asset === root.name,
+        String(root.id),
+      ]
+    },
+    [...bytes],
+  )
+  expect(result).toEqual(['room.set', 8, 2, true, String(parent)])
+})
 
 test('reads one named Studio table through a bundle worker', async ({ page }) => {
   await openRuntime(page)
