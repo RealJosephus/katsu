@@ -96,7 +96,11 @@ async function plan(source: Snapshot, edit: StudioEdit, signal?: AbortSignal) {
   const routes = structuredClone(edit.routes ?? [])
   const session = edit.routeSession && structuredClone(edit.routeSession)
   const original = blobSource(source.blob, source.token, source.version)
-  const controls = routes.some((route) => route.actions?.length) ? new RouteKeys() : undefined
+  // A retired auxiliary key may now exceed every key still in the file.
+  // Live folder additions and plugin changes share the route session.
+  const structural = routes.some((route) => route.actions?.length)
+  const controls =
+    structural || (session && (folders.length || plugin)) ? new RouteKeys() : undefined
   const scene = await readStudio(original, signal, controls && ((key) => controls.claim(key)))
   controls?.load(scene, session)
   for (const folder of folders) controls?.claim(folder.key)

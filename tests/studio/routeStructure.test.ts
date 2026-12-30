@@ -136,6 +136,38 @@ it('reuses the released point key but holds the deleted aid key until cold open'
   ).rejects.toThrow('duplicate')
 })
 
+it('holds a retired high key across folder-only edits and refreshes the surviving plugin list', async () => {
+  const { source, route, refs } = await setup(2)
+  const removed = await stageStudio(source, {
+    routes: [{ route, actions: [{ kind: 'remove', point: refs[1]! }] }],
+    plugin: { name: 'first', value: encode([0, {}]) },
+  })
+  expect(removed.session).toMatchObject({ reserved: [902], unverifiedPlugins: ['first'] })
+  const scene = await open(removed.copy)
+  expect(scene.scene.nextKey).toBe(902)
+  const folders = [{ key: 902, name: 'New folder' }]
+  await expect(
+    stageStudio(scene.source, { folders, routeSession: removed.session! }),
+  ).rejects.toThrow('duplicate')
+  const cold = await stageStudio(scene.source, { folders })
+  expect((await open(cold.copy)).scene.objects.at(-1)?.key).toBe(902)
+  const added = await stageStudio(scene.source, {
+    routeSession: removed.session!,
+    folders: [{ key: 903, name: 'Valid folder' }],
+  })
+  expect(added.session).toEqual(removed.session)
+  const next = await stageStudio(snapshot(added.copy), {
+    routeSession: added.session!,
+    plugin: { name: 'second', value: encode([1, {}]) },
+  })
+  expect(next.session).toMatchObject({ reserved: [902], unverifiedPlugins: ['first', 'second'] })
+  const deleted = await stageStudio(snapshot(next.copy), {
+    routeSession: next.session!,
+    plugin: { name: 'first', previous: encode([0, {}]), value: null },
+  })
+  expect(deleted.session).toMatchObject({ reserved: [902], unverifiedPlugins: ['second'] })
+})
+
 it('never confuses a recycled key with a referenced row and rejects stale or destructive commands', async () => {
   const base = await setup(1)
   const { source, route, refs } = await open(
