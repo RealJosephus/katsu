@@ -1,5 +1,7 @@
+import type { StudioRouteControls } from '../formats/studio/routes'
 import { createMotion, type MotionFrame } from './motion'
 import type { Mix, PlaybackFrame } from './playback'
+import type { studioMotion } from './studio'
 import { studioAnimatorTracks } from './studioAnimator'
 import {
   beginStudioConstraints,
@@ -7,7 +9,9 @@ import {
   type StudioNativeStep,
   type StudioSwitchStep,
 } from './studioConstraintEdits'
-import type { mountStudioMotion } from './studioRig'
+import type { mountStudioMotion, StudioMount } from './studioRig'
+import { studioRouteMotion } from './studioRouteMotion'
+import { studioRouteTracks, type StudioRouteEvent } from './studioRouteTracks'
 import { studioDeltaTime, studioTimelineClock, type StudioTimelineClock } from './studioTimeline'
 import { compareTime, rational, type Rational } from './time'
 import { isTimeScale, type Attributes, type TimelineTrack } from './xml'
@@ -60,7 +64,7 @@ function clockSource({ root, tracks }: NativeScene) {
   return { timelineRoot: { ...root, duration }, timeScales: tracks.filter(isTimeScale) }
 }
 
-/** Cold Studio load. Feed steps to each route before mounting the program.
+/** Cold Studio load. Build route branches before mounting the program.
  * Replay uses the same chronological sequence for constraints and plugin events. */
 export function studioScenePlayback(
   source: NativeScene,
@@ -153,5 +157,15 @@ export function studioScenePlayback(
       }
     }
   }
-  return { steps: Object.freeze(steps), replay }
+  function route(
+    root: StudioMount,
+    controls: StudioRouteControls,
+    bound: ReturnType<typeof studioMotion>,
+    event?: (step: StudioSceneStep, index: number) => StudioRouteEvent | undefined,
+  ) {
+    return studioRouteMotion(root, controls, (start) =>
+      studioRouteTracks(root, start, bound, steps, mix, event),
+    )
+  }
+  return { steps: Object.freeze(steps), route, replay }
 }

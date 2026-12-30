@@ -9,6 +9,13 @@ import { studioRouteSpace, type StudioRouteBasis } from './studioRouteSpace'
 
 type Path = ReturnType<typeof studioRoutePath>
 
+/** Timeline only supplies position and rotation. An external solver may also
+ * supply the compensated local scale of a guide. */
+export type StudioRouteGuides = ReadonlyMap<
+  string,
+  Pick<StudioRouteBasis, 'position' | 'rotation'> & Partial<Pick<StudioRouteBasis, 'scale'>>
+>
+
 export interface StudioRouteGeometry {
   readonly parent: StudioRouteBasis
   /** World orientation of the first guide at launch or reset. */
@@ -26,7 +33,7 @@ export function studioRouteStart(guide: StudioRouteGuide) {
 export function studioRouteGeometry(
   parent: StudioRouteBasis,
   points: readonly StudioRouteGuide[],
-  solved?: ReadonlyMap<string, StudioRouteBasis>,
+  solved?: StudioRouteGuides,
 ): StudioRouteGeometry {
   return bindRouteGuides(points)(parent, solved)
 }
@@ -40,7 +47,7 @@ export function bindRouteGuides(points: readonly StudioRouteGuide[]) {
   if (byId.size !== points.length) throw new Error('Duplicate Studio route point')
   return (
     root: StudioRouteBasis,
-    solved?: ReadonlyMap<string, StudioRouteBasis>,
+    solved?: StudioRouteGuides,
     scales?: StudioRouteScales,
   ): StudioRouteGeometry => {
     const parent = scales ? { ...root, scale: scales.root } : root
@@ -56,11 +63,12 @@ export function bindRouteGuides(points: readonly StudioRouteGuide[]) {
         const owner = mount.parent === null ? undefined : byId.get(mount.parent)
         if (!owner) throw new Error('Missing Studio route point for ' + mount.id)
         const evaluated = solved?.get(owner.id)
-        const basis =
-          evaluated ??
-          (owner === first
-            ? { ...owner, rotation: start, scale: scales?.first ?? owner.scale }
-            : { ...owner, scale: scales?.other ?? owner.scale })
+        const basis = {
+          position: evaluated?.position ?? owner.position,
+          rotation: evaluated?.rotation ?? (owner === first ? start : owner.rotation),
+          scale:
+            evaluated?.scale ?? (owner === first ? scales?.first : scales?.other) ?? owner.scale,
+        }
         return space.world(studioRouteSpace(basis).world(local))
       },
     }

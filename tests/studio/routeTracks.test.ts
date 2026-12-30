@@ -1,0 +1,153 @@
+import { expect, it } from 'vitest'
+import { readStudio } from '../../src/formats/studio'
+import { readRouteControls } from '../../src/formats/studio/routes'
+import { memorySource } from '../../src/io/source'
+import { readTimeline } from '../../src/timeline'
+import { studioMotion } from '../../src/timeline/studio'
+import { mountStudioMotion, studioRoot } from '../../src/timeline/studioRig'
+import { studioRoutePath } from '../../src/timeline/studioRoutePath'
+import { studioScenePlayback, type StudioSceneTick } from '../../src/timeline/studioScenePlayback'
+import { frameTime } from '../../src/timeline/time'
+import { routeScene } from '../fixtures/route'
+
+const identity = [0, 0, 0, 1]
+const halfTurn = [0, 1, 0, 0]
+const point = 'p_RoutePoint'
+const aid = point + '/Aid'
+
+function guide(path: string, a: number[], b = a) {
+  function key(value: number[], time: number) {
+    const data = value.map((v, i) => 'value' + 'XYZW'[i] + '="' + v + '"').join(' ')
+    return '<keyframe time="' + time + '" ' + data + '/>'
+  }
+  const id = a.length === 4 ? 'guideObjectRot' : 'guideObjectPos'
+  return `<interpolable owner="Timeline" id="${id}" objectIndex="0" guideObjectPath="${path}">
+    ${key(a, 0)}${key(b, 1)}</interpolable>`
+}
+
+async function setup(writers: string, seeks: ReadonlyMap<number, number>) {
+  const file = memorySource(await routeScene('1.0.4.2'))
+  const scene = await readStudio(file)
+  const controls = await readRouteControls(file, scene.routeIndex.get(10)!)
+  const zero = [0, 0, 0] as const
+  const object = { ...scene.objects[0]!, position: zero, rotation: zero }
+  const root = studioRoot(object, ['position', 'rotation'])
+  // Use the native single-precision length, including both extrapolated
+  // endpoints, to put the straight segment exactly on a one-second boundary.
+  const { length } = studioRoutePath([zero, [0, 0, 4]], 1, 21)
+  expect(length).toBeCloseTo(12, 5)
+  const points = controls.points.map((p, i) => ({
+    ...p,
+    rotation: zero,
+    position: [0, 0, 4 * i] as const,
+    connection: 0,
+    speed: length,
+    easeType: 21,
+    link: false,
+  }))
+  const timeline = readTimeline(
+    new TextEncoder().encode('<root duration="2">' + writers + '</root>'),
+  )
+  const context = { sceneId: 'clock', objects: [object] }
+  const bound = studioMotion(timeline.tracks, context)
+  expect(bound.issues).toEqual([])
+  const ticks: StudioSceneTick[] = Array.from({ length: 42 }, (_, i) => ({
+    time: frameTime(BigInt(i), 4),
+    unscaledSeconds: 0.25,
+    ...(seeks.has(i) && { timeline: { seek: seeks.get(i)! } }),
+  }))
+  const route = { ...controls, points, active: false, loop: false, orient: 0 }
+  return { root, route, timeline, ticks, context, bound }
+}
+
+it('follows a direct seek in the late reset without rewriting the earlier pose', async () => {
+  const { root, route, timeline, ticks, bound } = await setup(
+    guide(point, identity, halfTurn) + guide(point, [8, 7, 6]),
+    new Map([
+      [21, 1],
+      [23, 0],
+      [25, 1],
+    ]),
+  )
+  const sequence = studioScenePlayback(timeline, ticks)
+  const branch = sequence.route(root, route, bound, (_, index) =>
+    index === 23 ? { afterUpdate: 'stop' } : index === 24 ? { afterUpdate: 'reset' } : undefined,
+  )
+  const program = mountStudioMotion(bound, 'clock', [root, ...branch.mounts])
+  const start = program.channels.get(branch.points[0]!.point.id)!
+  const child = program.channels.get(branch.childRoot.id)!
+  const rows = Array.from(sequence.replay(program))
+  const jump = rows[21]!
+  expect(jump.update.value(start.rotation)).toEqual(identity)
+  expect(jump.command.value(start.rotation)).toEqual(halfTurn)
+  expect(jump.command.value(child.rotation)).toEqual(identity)
+  expect(jump.frame.value(child.rotation)).toEqual(halfTurn)
+  expect(jump.frame.value(child.position)).toEqual([0, 0, 0])
+  expect(jump.frame.value(program.guideOnly[0]!.target)).toEqual([8, 7, 6])
+  expect(rows[22]!.update.value(child.rotation)).toEqual(halfTurn)
+  expect(rows[23]!.frame.value(child.rotation)).toEqual(halfTurn)
+  expect(rows[24]!.frame.value(child.rotation)).toEqual(identity)
+  expect(rows[25]!.frame.value(child.rotation)).toEqual(halfTurn)
+  const muted = studioScenePlayback(timeline, ticks, { muted: [timeline.tracks[0]!.id] })
+  expect(muted.route(root, route, bound).childRoot.route(ticks[25]!.time).rotation).toEqual(
+    identity,
+  )
+})
+
+it('captures only the active aid and start orientation when entering a curve', async () => {
+  const { root, route, timeline, ticks, bound } = await setup(
+    guide(aid, [0, 0, 2], [3, 0, -2]) + guide(point, identity, halfTurn),
+    new Map([
+      [21, 1],
+      [23, 0],
+    ]),
+  )
+  const points = route.points.map((p, i) => (i ? p : { ...p, connection: 1 }))
+  const sequence = studioScenePlayback(timeline, ticks)
+  const branch = sequence.route(root, { ...route, points }, bound, (_, i) =>
+    i === 22 || i === 32 ? { command: 'play' } : undefined,
+  )
+  const pose = (i: number) => branch.childRoot.route(ticks[i]!.time)
+  expect(pose(22).rotation).toEqual(halfTurn)
+  expect(pose(25).position[0]).toBeLessThan(-1)
+  expect(pose(32).rotation).toEqual(identity)
+  expect(pose(35).position[0]).toBe(0)
+  expect(pose(25).position[0]).toBeLessThan(-1)
+  const solo = studioScenePlayback(timeline, ticks, { solo: [timeline.tracks[1]!.id] })
+  const held = solo.route(root, { ...route, points }, bound, (_, i) =>
+    i === 22 ? { command: 'play' } : undefined,
+  )
+  expect(held.childRoot.route(ticks[25]!.time).position).not.toEqual(pose(25).position)
+})
+
+it('holds the world path while the root is translated and turned', async () => {
+  const { root, route, timeline, ticks, bound } = await setup(
+    guide('', [0, 0, 0], [2, 0, 0]) + guide('', identity, halfTurn),
+    new Map([[23, 1]]),
+  )
+  const sequence = studioScenePlayback(timeline, ticks)
+  const branch = sequence.route(root, route, bound, (_, i) =>
+    i === 21 ? { command: 'play' } : undefined,
+  )
+  const pose = (i: number) => branch.childRoot.route(ticks[i]!.time)
+  expect(pose(23).position).toEqual([0, 0, 1])
+  expect(pose(24).position).toEqual([2, 0, -2])
+  expect(pose(26).position).toEqual([2, 0, -4])
+})
+
+it('requires a solved world basis for nested and constraint-driven route roots', async () => {
+  const { root, route, timeline, ticks, context, bound } = await setup(
+    guide(point, identity),
+    new Map(),
+  )
+  const sequence = studioScenePlayback(timeline, ticks)
+  expect(() => sequence.route({ ...root, parent: 'other' }, route, bound)).toThrow('basis')
+  const constrained = studioMotion(timeline.tracks, {
+    ...context,
+    objects: [...context.objects, { key: 12, kind: 3 }],
+    constraints: [
+      { parentObjectIndex: '1', parentPath: '', childObjectIndex: '0', childPath: aid },
+    ],
+  })
+  expect(() => sequence.route(root, route, constrained)).toThrow('solved steps')
+})

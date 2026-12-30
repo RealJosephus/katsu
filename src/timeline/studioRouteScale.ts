@@ -105,17 +105,21 @@ export interface StudioRouteScales {
 /** One chronological guide pass for an unparented route. Only the first point
  * has a rotation control, so all remaining points share the same scale history. */
 export function studioRouteScales(root: Quaternion, first: Quaternion) {
-  const axes = columns(root)
+  const initial = columns(root)
   const start = columns(first)
   const facing = columns(compose(root, first))
   const plain = columns(identity)
   let current: StudioRouteScales = { root: ones, first: ones, other: ones }
-  return (rotation: Quaternion = first) => {
+  return (rotation: Quaternion = first, parentRotation: Quaternion = root) => {
+    const axes = parentRotation === root ? initial : columns(parentRotation)
     const prior = current
     const scale = compensate(prior.root, axes, scaled(axes, prior.root))
     const parent = scaled(axes, scale)
     const local = rotation === first ? start : columns(rotation)
-    const world = rotation === first ? facing : columns(compose(root, rotation))
+    const world =
+      rotation === first && parentRotation === root
+        ? facing
+        : columns(compose(parentRotation, rotation))
     current = {
       root: scale,
       first: compensate(prior.first, world, scaled(local, prior.first, parent)),
