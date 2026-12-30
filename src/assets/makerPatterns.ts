@@ -2,9 +2,9 @@ import type { ByteSource } from '../io/source'
 import { browPatterns, eyePatterns, mouthPatterns } from '../formats/kk/patterns'
 import { readEyePatterns, type EyePattern } from '../formats/kk/eyePatterns'
 import { readMakerScripts } from './makerScripts'
-import { readObjectFields, type ObjectFields } from './objectFields'
-import { readSerializedFile } from './serialized'
-import { cachedUnityFile, readUnityDirectory, type UnityDecoder } from './unity'
+import type { ObjectFields } from './objectFields'
+import { readMakerMenus } from './makerMenus'
+import type { UnityDecoder } from './unity'
 
 interface MenuItem {
   readonly id: number
@@ -55,53 +55,11 @@ export async function readMakerPatterns(
   decode: UnityDecoder,
   signal?: AbortSignal,
 ): Promise<MakerPatternCatalog> {
-  const tree = await readUnityDirectory(source, decode, signal)
-  const files = tree.files.filter((f) => (f.flags & 4) !== 0)
-  if (files.length !== 1) throw new Error('Expected one serialized Maker menu file')
-  const stream = cachedUnityFile(source, tree, files[0]!.ordinal, decode)
-  const found = new Map<string, MenuItem[]>()
-  try {
-    const file = await readSerializedFile(stream, signal)
-    let budget = 8 * 1024 * 1024
-    const verified = new Set<bigint>()
-    for (const { classId, pathId, range } of file.objects.values()) {
-      if (classId !== 114) continue
-      budget -= range.length
-      if (budget < 0) throw new RangeError('Oversized Maker menu data')
-      const data = await readObjectFields(stream, file, pathId, signal)
-      const name = data.links.name
-      if (!name || !Object.hasOwn(menus, name)) continue
-      if (found.has(name)) throw new Error('Ambiguous Maker menu: ' + name)
-      const script = data.links.pointers.find((p) => p.field === 'm_Script')
-      const owner = data.links.pointers.find((p) => p.field === 'm_GameObject')
-      if (
-        !data.flag('m_Enabled', 'UInt8') ||
-        owner?.kind !== 'null' ||
-        owner.type !== 'PPtr<GameObject>' ||
-        script?.kind !== 'local' ||
-        script.type !== 'PPtr<MonoScript>' ||
-        file.objects.get(script.pathId)?.classId !== 115
-      )
-        throw new Error('Invalid Maker menu object: ' + name)
-      if (!verified.has(script.pathId)) {
-        const fields = await readObjectFields(stream, file, script.pathId, signal)
-        if (
-          fields.text('m_ClassName') !== 'ExcelData' ||
-          fields.text('m_Namespace') !== '' ||
-          fields.text('m_AssemblyName') !== 'Assembly-CSharp.dll'
-        )
-          throw new Error('Expected a Maker ExcelData script')
-        verified.add(script.pathId)
-      }
-      found.set(name, readRows(data, menus[name as keyof typeof menus]))
-    }
-  } finally {
-    stream.clearCache()
-  }
-  const brows = found.get('cus_eb_ptn'),
-    eyes = found.get('cus_e_ptn'),
-    mouth = found.get('cus_m_ptn')
-  if (!brows || !eyes || !mouth) throw new Error('Missing Maker pattern menus')
+  const found = await readMakerMenus(source, Object.keys(menus), decode, signal)
+  const rows = (key: keyof typeof menus) => readRows(found.get(key)!, menus[key])
+  const brows = rows('cus_eb_ptn'),
+    eyes = rows('cus_e_ptn'),
+    mouth = rows('cus_m_ptn')
   const scripts = await readMakerScripts(characters, ['cha_eyeset_00'], decode, signal)
   const lookup = readEyePatterns(scripts.get('cha_eyeset_00')!)
   return { brows, mouth, eyes: eyes.map(({ id, label }) => ({ ...lookup.get(id)!, label })) }

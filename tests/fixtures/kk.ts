@@ -113,3 +113,40 @@ export function sampleCard(
     ...blocks.map(([, , data]) => data),
   )
 }
+
+export function trackingCard(
+  overrides: Record<string, unknown> = {},
+  edition: 'KK' | 'KK SP' | 'KKS' = 'KK',
+) {
+  // Keep the five target properties apart. Integral Single values retain
+  // their float32 tags even at the ends of the sliders.
+  const entries = Object.entries({
+    version: '0.0.0',
+    neckTargetAngle: 0,
+    eyesTargetType: 0,
+    nested: { eyesLookPtn: 4, neckTargetAngle: 11 },
+    eyesBlink: true,
+    eyesTargetRange: 1,
+    neckLookPtn: 3,
+    eyesOpenMax: 0.625,
+    eyesTargetRate: 1,
+    neckTargetType: 0,
+    eyesLookPtn: 1,
+    neckTargetRate: 1,
+    mouthOpenMax: 0.25,
+    neckTargetRange: 1,
+    eyesTargetAngle: 0,
+    ...overrides,
+  }).filter(([, v]) => v !== undefined)
+  const data = Buffer.concat([
+    Buffer.of(0xde, 0, entries.length),
+    ...entries.flatMap(([k, v]) => [
+      encode(k),
+      encode(v, { forceFloat32: true, forceIntegerToFloat: /Angle$|Range$|Rate$/.test(k) }),
+    ]),
+  ])
+  return join(
+    sampleCard(edition, true, data, { foregroundEyes: 0, foregroundEyebrow: 0 }),
+    Uint8Array.of(32, 22),
+  )
+}

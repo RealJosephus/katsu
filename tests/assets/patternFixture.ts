@@ -19,6 +19,14 @@ type Fault =
   | 'tiles'
   | 'morph'
   | 'trailing'
+  | 'trackingHeader'
+  | 'trackingID'
+  | 'trackingPattern'
+  | 'trackingTarget'
+  | 'trackingRate'
+  | 'trackingRow'
+  | 'trackingLabel'
+  | 'trackingMissing'
 
 function menuType() {
   const { field, string, build } = treeBuilder()
@@ -60,6 +68,18 @@ export function patternMenus(fault?: Fault) {
       ]),
     },
   ]
+  function addTable(name: string, id: number, rows: Buffer[]) {
+    const data = Buffer.concat([
+      pointer(fault === 'owner' ? 1n : 0n),
+      words(1),
+      pointer(fault === 'link' ? 3n : 1n),
+      label(name),
+      words(rows.length),
+      ...rows,
+    ])
+    objects.push({ id: BigInt(id), index: 1, data })
+    if (fault === 'duplicate') objects.push({ id: BigInt(100 + id), index: 1, data })
+  }
   for (const [name, count] of [
     ['cus_eb_ptn', 17],
     ['cus_e_ptn', 33],
@@ -72,16 +92,33 @@ export function patternMenus(fault?: Fault) {
     })
     if (count === 33) rows.reverse()
     if (count === 17) [rows[5], rows[6]] = [rows[6]!, rows[5]!]
-    const data = Buffer.concat([
-      pointer(fault === 'owner' ? 1n : 0n),
-      words(1),
-      pointer(fault === 'link' ? 3n : 1n),
-      label(name),
-      words(count),
-      ...rows,
-    ])
-    objects.push({ id: BigInt(count), index: 1, data })
-    if (fault === 'duplicate') objects.push({ id: BigInt(100 + count), index: 1, data })
+    addTable(name, count, rows)
+  }
+  for (const name of ['cus_eyeslook', 'cus_necklook']) {
+    const neck = name === 'cus_necklook'
+    if (neck && fault === 'trackingMissing') continue
+    const commands = [
+      [1, 0, 0],
+      ...Array.from({ length: 8 }, (_, i) => [1, i + 1, 1]),
+      [neck ? 2 : 3, 0, 0],
+    ]
+    if (neck) commands.unshift([3, 0, 0])
+    const rows = commands.map((command, i) => {
+      const fields = [String(i), 'Track ' + i, ...command.map(String)]
+      if (i === 2) {
+        if (fault === 'trackingID') fields[0] = '0'
+        if (fault === 'trackingPattern') fields[2] = '3'
+        if (fault === 'trackingTarget') fields[3] = '8'
+        if (fault === 'trackingRate') fields[4] = '0'
+        if (fault === 'trackingRow') fields.pop()
+        if (fault === 'trackingLabel') fields[1] = ''
+      }
+      return Buffer.concat([words(fields.length), ...fields.map((x) => label(x))])
+    })
+    if (!neck) rows.reverse()
+    const header =
+      fault === 'trackingHeader' ? Buffer.concat([words(1), label('Unexpected')]) : words(0)
+    addTable(name, neck ? 11 : 10, [header, ...rows])
   }
   return assembleScene({ prefix, classes: [script, menuType()], objects }).bundle
 }

@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { expect, it } from 'vitest'
 import { createBlockDecoder } from '../../src/assets/blocks'
 import { readMakerPatterns } from '../../src/assets/makerPatterns'
+import { readMakerTracking } from '../../src/assets/makerTracking'
 import { readEyePatterns } from '../../src/formats/kk/eyePatterns'
 import { memorySource } from '../../src/io/source'
 import { characterList, eyeList, patternMenus } from './patternFixture'
@@ -51,4 +52,41 @@ it('rejects ambiguous, malformed or unsupported eye catalogs', () => {
   ] as const)
     expect(() => readEyePatterns(eyeList(fault))).toThrow()
   expect(() => readEyePatterns(eyeList().subarray(0, -1))).toThrow()
+})
+
+it('resolves both tracking menus by command while preserving the original row order', async () => {
+  const decode = await createBlockDecoder(await readFile('src/assets/generated/blocks.wasm'))
+  const { eyes, neck } = await readMakerTracking(memorySource(patternMenus()), decode)
+  expect(eyes).toHaveLength(10)
+  expect(neck).toHaveLength(11)
+  expect(eyes[0]).toEqual({ id: 9, label: 'Track 9', pattern: 3, target: 0, adjustable: false })
+  expect(eyes[1]).toEqual({ id: 8, label: 'Track 8', pattern: 1, target: 8, adjustable: true })
+  expect(eyes[9]).toMatchObject({ id: 0, pattern: 1, target: 0, adjustable: false })
+  expect(neck[0]).toMatchObject({ id: 0, pattern: 3, target: 0, adjustable: false })
+  expect(neck[1]).toMatchObject({ id: 1, pattern: 1, target: 0, adjustable: false })
+  expect(neck[2]).toMatchObject({ id: 2, pattern: 1, target: 1, adjustable: true })
+  expect(neck[10]).toMatchObject({ id: 10, pattern: 2, target: 0, adjustable: false })
+  for (const fault of [
+    'script',
+    'owner',
+    'link',
+    'duplicate',
+    'trackingID',
+    'trackingHeader',
+    'trackingMissing',
+    'trackingPattern',
+    'trackingTarget',
+    'trackingRate',
+    'trackingRow',
+    'trackingLabel',
+  ] as const) {
+    await expect(
+      readMakerTracking(memorySource(patternMenus(fault)), decode),
+      fault,
+    ).rejects.toThrow()
+  }
+  const abort = AbortSignal.abort()
+  await expect(readMakerTracking(memorySource(patternMenus()), decode, abort)).rejects.toBe(
+    abort.reason,
+  )
 })

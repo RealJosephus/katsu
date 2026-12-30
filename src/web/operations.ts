@@ -4,6 +4,7 @@ import { readMakerCurves } from '../assets/makerCurves'
 import type { EyePattern } from '../formats/kk/eyePatterns'
 import { readMakerEyes } from '../assets/makerEyes'
 import { readMakerPatterns } from '../assets/makerPatterns'
+import { readMakerTracking } from '../assets/makerTracking'
 import { readMakerFace } from '../assets/makerFace'
 import { readKKProfile, type PluginHost } from '../assets/kkProfile'
 import type { PackageInput } from '../assets/catalog'
@@ -70,6 +71,7 @@ export type Request =
   | { kind: 'makerEyes'; source: Snapshot; eyes: readonly EyePattern[]; compressed: boolean }
   | { kind: 'makerFace'; source: Snapshot }
   | { kind: 'makerPatterns'; source: Snapshot; characters: Snapshot }
+  | { kind: 'makerTracking'; source: Snapshot }
   | { kind: 'makerSkin'; source: Snapshot; resource: Snapshot }
   | { kind: 'makerForeground'; source: Snapshot }
   | { kind: 'open'; source: Snapshot; name: string }
@@ -139,6 +141,13 @@ export async function execute(request: Request) {
           request.liveForeground,
         ),
       }
+    case 'makerTracking': {
+      const menus = await readMakerTracking(
+        blobSource(source.blob, source.token, source.version),
+        decodeUnityBlock,
+      )
+      return { kind: request.kind, menus }
+    }
     case 'makerPatterns': {
       const data = (input: Snapshot) => blobSource(input.blob, input.token, input.version)
       const catalog = await readMakerPatterns(
