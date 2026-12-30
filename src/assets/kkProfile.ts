@@ -1,3 +1,4 @@
+import { readMakerCam, type MakerCam } from '../formats/kk/makerCam'
 import { readSliderHighlight, type SliderHighlight } from '../formats/kk/sliderHighlight'
 import { readExpandMaleMaker, type ExpandMaleMaker } from '../formats/kk/expandMaleMaker'
 import type { PackageInput } from './catalog'
@@ -13,6 +14,7 @@ export interface KKProfile {
   readonly host: PluginHost
   readonly plugins: ReadonlyMap<string, HostPlugin>
   readonly sliderUnlocker?: SliderLimits
+  readonly makerCam?: MakerCam
   readonly sliderHighlight?: SliderHighlight
   readonly expandMaleMaker?: ExpandMaleMaker
   readonly issues: readonly {
@@ -80,6 +82,25 @@ export async function readKKProfile(
     else if (config === null) issues.push({ guid, reason: 'ambiguous' })
     else return config ? metadata(config, signal) : ''
   }
+  const camera = await settings('MakerCam', '1.0.0.4')
+  let makerCam: MakerCam | undefined
+  if (camera !== undefined) {
+    const json = lookup.get('bepinex/config/makercam.json')
+    // JetPack drops its Maker instance if companion modules are missing.
+    // The host may list MakerCam even if its loading event could not run.
+    if (
+      !installed(plugins.get('madevil.JetPack'), [2, 7, 1, 9]) ||
+      !installed(plugins.get('marco.kkapi'), [1, 36, 0, 1]) ||
+      !installed(plugins.get('com.deathweasel.bepinex.materialeditor'), [3, 1, 24, 1]) ||
+      !installed(plugins.get('com.joan6694.illusionplugins.moreaccessories'), [1, 1, 0, 6]) ||
+      !['madevil.kk.LaunchPad', 'madevil.kk.PlusPack.MoreOutfits', 'madevil.kk.wtf'].every(
+        (id) => plugins.get(id)?.location === 'present',
+      )
+    ) {
+      issues.push({ guid: 'MakerCam', reason: 'dependency' })
+    } else if (json === null) issues.push({ guid: 'MakerCam', reason: 'ambiguous' })
+    else makerCam = readMakerCam(camera, json ? await metadata(json, signal) : undefined)
+  }
   const limits = await settings(unlocker, '18.2')
   const male = await settings(expansion, '1.1')
   let hover = await settings(highlight, '2.1.1.1')
@@ -95,6 +116,7 @@ export async function readKKProfile(
     host,
     plugins,
     issues,
+    ...(makerCam && { makerCam }),
     ...(hover !== undefined && { sliderHighlight: readSliderHighlight(hover) }),
     ...(limits !== undefined && { sliderUnlocker: readSliderLimits(limits) }),
     ...(male !== undefined && { expandMaleMaker: readExpandMaleMaker(male) }),
