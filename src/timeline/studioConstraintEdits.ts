@@ -1,7 +1,8 @@
-import { createMotion, type MotionFrame } from './motion'
+import { createMotion, type MotionFrame, type MotionPass } from './motion'
 import type { Mix, PlaybackFrame } from './playback'
 import { studioConstraintPass, studioGuideLinks, type StudioExpressions } from './studioConstraints'
 import type { mountStudioMotion, StudioMount } from './studioRig'
+import { compareTime } from './time'
 import type { TransformBinding, WorldLink } from './world'
 
 type Mounted = ReturnType<typeof mountStudioMotion>
@@ -239,6 +240,17 @@ export interface StudioSwitchStep {
   readonly changes: readonly StudioSwitchChange[]
   readonly frame: MotionFrame
   advance(at: PlaybackFrame): StudioSwitchStep
+  /** One source frame, optionally with a direct Timeline seek after Update. */
+  advanceNative(at: PlaybackFrame, seek?: PlaybackFrame): StudioNativeStep
+}
+
+export interface StudioNativeStep extends StudioSwitchStep {
+  /** After Timeline interpolation and guide constraints, before route movement. */
+  readonly guides: MotionFrame
+  /** After movement, before any direct seek or late orientation. */
+  readonly update: MotionFrame
+  /** After the optional seek. The inherited frame is the final visible pose. */
+  readonly command: MotionFrame
 }
 
 /** Replay an explicit sequence of native interpolation calls. Each returned
@@ -257,40 +269,80 @@ export function studioSwitchPlayback(
   // Sample each switch once, separately from the solved pose. Otherwise
   // the switch would override the very enabled flag just set by its command.
   const poseMix = { ...mix, muted: [...(mix.muted ?? []), ...tracks.map((t) => t.id)] }
+  const interpolated = new Set(initial.tracks.filter((t) => t.timelineSample).map((t) => t.id))
   function compile(state: StudioConstraintState) {
     const motion = createMotion(state, poseMix)
+    let early: ReturnType<typeof createMotion> | undefined
+    function guideMotion() {
+      if (state.constraintPass === 'guides') return motion
+      early ??= createMotion(state, poseMix, {
+        ...state.world,
+        links: studioGuideLinks(state.constraintLinks, state.constraintGuides).links,
+      })
+      return early
+    }
     const links = new Map<string, WorldLink>()
     for (const link of state.constraintLinks) if (link.gate) links.set(link.gate, link)
+    function interpolate(before: MotionFrame, at: PlaybackFrame) {
+      const flags = controls.sample(at)
+      const actions = new Map<string, Action>()
+      for (const track of tracks) {
+        const writer = flags.writer(track.target)
+        if (writer?.id !== track.id) continue
+        if (typeof writer.value !== 'boolean') throw new Error('Invalid Studio constraint switch')
+        const link = links.get(track.target)!
+        if (link.enabled !== writer.value) actions.set(link.id, writer.value ? 'enable' : 'disable')
+      }
+      return { ...commit(state, before, actions), flags }
+    }
     function step(
-      at: PlaybackFrame,
+      frame: MotionFrame,
       switches: MotionFrame | null,
       changes: readonly StudioSwitchChange[],
     ): StudioSwitchStep {
-      const frame = motion.sample(at)
       return {
         state,
         frame,
         switches,
         changes,
         advance(next) {
-          const flags = controls.sample(next)
-          const actions = new Map<string, Action>()
-          for (const track of tracks) {
-            const writer = flags.writer(track.target)
-            if (writer?.id !== track.id) continue
-            if (typeof writer.value !== 'boolean')
-              throw new Error('Invalid Studio constraint switch')
-            const link = links.get(track.target)!
-            if (link.enabled !== writer.value)
-              actions.set(link.id, writer.value ? 'enable' : 'disable')
-          }
-          const update = commit(state, frame, actions)
-          const evaluate = update.state === state ? step : compile(update.state)
-          return evaluate(next, flags, update.changes)
+          const edit = interpolate(frame, next)
+          const program = edit.state === state ? current : compile(edit.state)
+          return program.step(program.motion.sample(next), edit.flags, edit.changes)
+        },
+        advanceNative(at, seek) {
+          if (seek && compareTime(at.time, seek.time) !== 0)
+            throw new RangeError('Studio seek must share the source frame')
+          const first = interpolate(frame, at)
+          const active = first.state === state ? current : compile(first.state)
+          const early = active.guideMotion()
+          const guides = early.sample(at, { phase: 'guides' })
+          const hold: NonNullable<MotionPass['held']> = (id, target) =>
+            guides.contributions(target).find((write) => write.id === id)?.value
+          const update = early.sample(at, { phase: 'update', held: hold })
+          // A direct seek interpolates immediately without another Update postfix.
+          // Only channels written by that interpolation displace earlier guide writes.
+          const last = seek ? active.interpolate(update, seek) : first
+          const program = last.state === first.state ? active : compile(last.state)
+          const held: typeof hold = seek
+            ? (id, target, prior) =>
+                prior && interpolated.has(prior.id) ? undefined : hold(id, target, prior)
+            : hold
+          const command = seek
+            ? program.guideMotion().sample(seek, { phase: 'update', held })
+            : update
+          const visible = program.motion.sample(
+            seek ?? at,
+            last.state.constraintPass === 'guides' ? { phase: 'late', held } : { phase: 'late' },
+          )
+          const changes = seek ? [...first.changes, ...last.changes] : first.changes
+          return { ...program.step(visible, last.flags, changes), guides, update, command }
         },
       }
     }
-    return step
+    const current = { step, motion, guideMotion, interpolate }
+    return current
   }
-  return compile(initial)(start, null, [])
+  const program = compile(initial)
+  return program.step(program.motion.sample(start), null, [])
 }

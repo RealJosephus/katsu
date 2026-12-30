@@ -1,6 +1,6 @@
 import { multiplyRotation, type Quaternion, type Vector } from '../assets/transforms'
 import type { StudioObject } from '../formats/studio'
-import type { MotionTrack } from './motion'
+import type { MotionPhase, MotionTrack } from './motion'
 import type { Property } from './property'
 import type { studioMotion } from './studio'
 import { studioConstraints, studioGuideLinks } from './studioConstraints'
@@ -27,7 +27,10 @@ export interface StudioMount {
   readonly guideOnly?: Partial<Pick<StudioMount, Channel>>
   readonly activeFK?: boolean
   /** A route moves its dedicated child root independently of item animation clocks. */
-  readonly route?: (time: Rational) => Pick<StudioMount, 'position' | 'rotation'>
+  readonly route?: (
+    time: Rational,
+    phase?: MotionPhase,
+  ) => Pick<StudioMount, 'position' | 'rotation'>
   readonly animation?: {
     readonly rate: Rational
     readonly axes: Partial<Record<Channel, MotionTrack['sample']>>
@@ -287,7 +290,7 @@ export function mountStudioMotion(
           target: channels.get(mount.id)![axis],
           stage: 'motion',
           priority: 0,
-          sample: (time) => route(time)[axis],
+          sample: (time, phase) => route(time, phase)[axis],
         })
       }
     }

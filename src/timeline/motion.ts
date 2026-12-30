@@ -24,6 +24,8 @@ export interface Clip {
   readonly mask?: readonly string[]
 }
 
+export type MotionPhase = 'guides' | 'update' | 'late'
+
 export interface MotionTrack {
   readonly id: string
   readonly owner: string
@@ -31,7 +33,7 @@ export interface MotionTrack {
   readonly group: string
   readonly stage: 'motion' | 'target' | 'override'
   readonly priority: number
-  readonly sample: (time: Rational) => Property | undefined
+  readonly sample: (time: Rational, phase?: MotionPhase) => Property | undefined
   /** Native Timeline records use the plugin cursor and binary32 key instants. */
   readonly timelineSample?: (time: Rational) => Property | undefined
   /** Absolute integral of a speed track. The last active replacement supplies elapsed time. */
@@ -58,6 +60,16 @@ export interface Contribution {
   readonly time: Rational
   readonly weight: number
   readonly value: Property
+}
+
+export interface MotionPass {
+  readonly phase: MotionPhase
+  /** Reuse already solved local writes while moving their sources to a later phase. */
+  readonly held?: (
+    id: string,
+    target: string,
+    prior: Contribution | undefined,
+  ) => Property | undefined
 }
 
 export interface MotionIssue {
@@ -95,7 +107,7 @@ function priority(a: MotionTrack | Constraint, b: MotionTrack | Constraint) {
 }
 
 /** Compile one revision. Multiple cameras, visibility lists and passes read the same result. */
-export function createMotion(input: Motion, mix: Mix = {}) {
+export function createMotion(input: Motion, mix: Mix = {}, world = input.world) {
   const ids = new Set<string>()
   const base = new Map<string, Property>()
   for (const [id, value] of input.base ?? []) base.set(id, property(value))
@@ -137,15 +149,15 @@ export function createMotion(input: Motion, mix: Mix = {}) {
     validate(link)
     if (!link.source) throw new Error('Missing constraint source')
   }
-  for (const link of input.world?.links ?? []) validate(link)
-  for (const node of input.world?.nodes ?? [])
+  for (const link of world?.links ?? []) validate(link)
+  for (const node of world?.nodes ?? [])
     if (node.scaleGuide) validate({ ...node.scaleGuide, target: node.scale })
-  const solve = input.world && worldSolver(input.world)
+  const solve = world && worldSolver(world)
 
   let previous: readonly Constraint[] = []
   let order = orderConstraints(previous)
 
-  function evaluate(frame: PlaybackFrame) {
+  function evaluate(frame: PlaybackFrame, pass?: MotionPass) {
     const values = new Map(base)
     const writes = new Map<string, Contribution[]>()
     const issues: MotionIssue[] = []
@@ -203,7 +215,7 @@ export function createMotion(input: Motion, mix: Mix = {}) {
         const weight =
           track.mode === 'step' && track.weight !== 0 ? 1 : (track.weight ?? 1) * local.weight
         if (!weight) continue
-        const value = (native ?? track.sample)(local.time)
+        const value = native ? native(local.time) : track.sample(local.time, pass?.phase)
         if (value === undefined) {
           issues.push({ id: track.id, target: track.target, reason: 'missing-motion' })
           continue
@@ -240,8 +252,11 @@ export function createMotion(input: Motion, mix: Mix = {}) {
       apply(link, frame.time, link.transform ? link.transform(value) : value, link.weight ?? 1)
     }
     if (solve) {
-      for (const issue of solve(values, (link, target, value) =>
-        apply({ ...link, target }, frame.time, value, 1),
+      const held = pass?.held
+      for (const issue of solve(
+        values,
+        (link, target, value) => apply({ ...link, target }, frame.time, value, 1),
+        held && ((id, target) => held(id, target, writes.get(target)?.at(-1))),
       ))
         issues.push(issue)
     }
@@ -257,10 +272,14 @@ export function createMotion(input: Motion, mix: Mix = {}) {
     })
   }
   let last: ReturnType<typeof evaluate> | undefined
+  let lastPass: MotionPass | undefined
   return {
     tracks: tracks.map(({ track, status }) => ({ id: track.id, status })),
-    sample(frame: PlaybackFrame) {
-      if (last?.frame !== frame) last = evaluate(frame)
+    sample(frame: PlaybackFrame, pass?: MotionPass) {
+      if (last?.frame !== frame || lastPass !== pass) {
+        last = evaluate(frame, pass)
+        lastPass = pass
+      }
       return last
     },
   }

@@ -208,7 +208,11 @@ export function worldSolver(graph: WorldGraph) {
   }
   let previous: WorldLink[] = []
   let order = plan(previous)
-  return (values: ReadonlyMap<string, Property>, write: Write) => {
+  return (
+    values: ReadonlyMap<string, Property>,
+    write: Write,
+    held?: (id: string, target: string) => Property | undefined,
+  ) => {
     const active = links.filter((link) => {
       const flag = link.gate === undefined ? undefined : values.get(link.gate)
       if (flag === undefined) return link.enabled
@@ -231,6 +235,21 @@ export function worldSolver(graph: WorldGraph) {
       let scaleWritten = false
       for (const link of order.groups.get(id) ?? []) {
         if (!('id' in link)) continue
+        if (held) {
+          const replay = (target: string) => {
+            const value = held(link.id, target)
+            if (value !== undefined) write(link, target, value)
+            return value !== undefined
+          }
+          if (link.positionOffset) replay(node.position)
+          if (link.rotationOffset) replay(node.rotation)
+          if (link.scaleOffset) {
+            const target =
+              link.scaleToGuide && node.scaleGuide ? node.scaleGuide.source : node.scale
+            if (replay(target)) scaleWritten = target === node.scale
+          }
+          continue
+        }
         const source = worlds.get(link.source)
         if (!source) {
           issues.push({ id: link.id, target: id, reason: 'missing-input' })

@@ -1,4 +1,5 @@
 import type { StudioRouteControls } from '../formats/studio/routes'
+import type { MotionPhase } from './motion'
 import type { StudioMount } from './studioRig'
 import { studioStoppedRoute } from './studioRoute'
 import {
@@ -57,7 +58,7 @@ export function studioRouteMotion(
     root.parent === null
       ? studioRouteScales(root.rotation, studioRouteStart(points[0]!))
       : undefined
-  const samples: (Sample & { time: Rational })[] = []
+  const samples: { time: Rational; update: Sample; late: Sample }[] = []
   let frame: StudioRouteFrame | undefined
   for (const step of steps) {
     const { seconds, command, parent, guides } = step
@@ -101,13 +102,18 @@ export function studioRouteMotion(
       }
     }
     if (step.afterUpdate) frame = frame.stop(step.afterUpdate === 'reset', geometry, 'update')
-    const early = phase === 'update' && frame.status !== 'paused'
-    const rotation = early ? frame.beforeLook : frame.localRotation
-    const position = early ? frame.beforePosition : frame.localPosition
-    samples.push({ time, position, rotation })
+    const late = { position: frame.localPosition, rotation: frame.localRotation }
+    const update =
+      frame.status === 'paused'
+        ? late
+        : {
+            position: frame.beforePosition,
+            rotation: frame.beforeLook,
+          }
+    samples.push({ time, update, late })
   }
   if (!samples.length) throw new Error('Missing Studio route steps')
-  function route(time: Rational): Sample {
+  function route(time: Rational, pass: MotionPhase = phase): Sample {
     let lo = 0,
       hi = samples.length
     while (lo < hi) {
@@ -115,7 +121,10 @@ export function studioRouteMotion(
       if (compareTime(samples[mid]!.time, time) <= 0) lo = mid + 1
       else hi = mid
     }
-    return lo ? samples[lo - 1]! : rest
+    // The Timeline Update postfix runs before the tween's movement subscription.
+    // It reads the previous native step, even on a seek from a distant frame.
+    if (pass === 'guides') return lo > 1 ? samples[lo - 2]!.late : rest
+    return lo ? samples[lo - 1]![pass] : rest
   }
   const childRoot = { ...rest, route }
   const mounts = branch.mounts.map((m) => (m === rest ? childRoot : m))
