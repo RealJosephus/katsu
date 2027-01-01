@@ -29,6 +29,8 @@ export interface MakerHair {
 export type MakerHairSettings = Pick<MakerLineSettings, 'lineWidth' | 'quality'>
 
 export interface MakerEnvironment extends MakerEyeEnvironment {
+  /** Linear flat sky lighting for glass, separate from the toon shadow controls. */
+  readonly ambientLight?: Point
   /** Emblems read a separate global with a signed adjustment.
    * The original Maker leaves all four components at zero. */
   readonly emblemShadow?: Vector

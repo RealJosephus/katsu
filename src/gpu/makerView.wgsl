@@ -10,6 +10,7 @@ struct View {
     ink: vec4f,
     face: vec4f, // normal adjustment, shadow adjustment, hide eye makeup, material time in seconds
     emblemShadow: vec4f,
+    direct: vec4f, // linear light color, including intensity
 }
 
 @group(0) @binding(0) var<uniform> view: View;

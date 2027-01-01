@@ -7,6 +7,7 @@ import { createLitTextures, litVertexBuffers } from './makerLit'
 import { checkVector } from './skinInput'
 import cameraSource from './makerView.wgsl?raw'
 import shared from './makerLit.wgsl?raw'
+import vertex from './makerLitVertex.wgsl?raw'
 import shader from './makerItem.wgsl?raw'
 
 export async function createItemPipelines(
@@ -15,7 +16,7 @@ export async function createItemPipelines(
   shadow: GPUBindGroupLayout,
 ) {
   const module = device.createShaderModule({
-    code: cameraSource + shared + shader,
+    code: cameraSource + shared + vertex + shader,
     label: 'Maker item',
   })
   const both = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT

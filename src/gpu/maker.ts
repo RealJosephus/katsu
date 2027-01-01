@@ -3,6 +3,8 @@ import { createIrisPainter } from './makerIrisBase'
 import type { MakerIrisSource } from '../scene/makerIrisBase'
 import { createHairBindings, createHairPipelines, type HairBinding } from './makerHair'
 import { createItemBindings, createItemPipelines, type ItemBinding } from './makerItem'
+import { createGlassBindings, createGlassPipeline, type GlassBinding } from './makerGlass'
+import type { MakerGlass } from '../scene/makerGlass'
 import { rotatingLine, type MakerItemMaterial } from '../scene/makerItem'
 import { makerRimColor, type MakerHair, type MakerEnvironment } from '../scene/makerHair'
 import {
@@ -95,6 +97,7 @@ export interface MakerSurface {
   readonly layer?: MakerLayer
   readonly hair?: MakerHair
   readonly item?: MakerItemMaterial
+  readonly glass?: MakerGlass
   /** Garments use main alpha in addition to the mask. An unbound main
    * slot without a painted base defaults to white for garments and clear for emblems. */
   readonly clothingCoverage?: MakerClothingCoverage
@@ -170,6 +173,7 @@ interface Command {
     | SkinBinding
     | GarmentBinding
     | ItemBinding
+    | GlassBinding
     | { emblem: GPURenderPipeline; group: GPUBindGroup }
   indices: GPUBuffer
   count: number
@@ -234,6 +238,7 @@ export async function createMakerRenderer(
   const lighting = environment && createEyeLighting(environment)
   let hasHair = false
   let hasItem = false
+  let hasGlass = false
   const animatedItems = new Set<number>()
   let hasCutouts = false
   let hasSolidCaster = false
@@ -263,6 +268,7 @@ export async function createMakerRenderer(
       shadowColor,
       hair,
       item,
+      glass,
       skinCoverage,
       clothingCoverage,
       garment,
@@ -276,8 +282,28 @@ export async function createMakerRenderer(
           throw new Error('Invalid Maker sclera surface')
         paintSclera = true
       }
+      if (glass) {
+        if (
+          !mesh.basis ||
+          mesh.iris ||
+          mesh.eyeShadow ||
+          !environment ||
+          layer ||
+          hair ||
+          item ||
+          skinCoverage ||
+          clothingCoverage ||
+          garment ||
+          material ||
+          mask ||
+          palette ||
+          castSolidShadows === undefined
+        )
+          throw new Error('Missing or incompatible Maker glass inputs')
+        hasGlass = true
+      }
       if (castSolidShadows !== undefined) {
-        if (typeof castSolidShadows !== 'boolean' || layer !== 'nose')
+        if (typeof castSolidShadows !== 'boolean' || (!glass && layer !== 'nose'))
           throw new Error('Invalid Maker solid shadow caster')
         if (castSolidShadows) hasSolidCaster = true
       }
@@ -525,7 +551,7 @@ export async function createMakerRenderer(
     commands: Command[] = []
   let version = 0
   try {
-    const cameraData = new Float32Array(56)
+    const cameraData = new Float32Array(60)
     const renderClip = cameraData.subarray(0, 16)
     if (environment) cameraData.set(environment.rampST, 24)
     const emblemShadow = environment?.emblemShadow ?? ([0, 0, 0, 0] as const)
@@ -619,6 +645,7 @@ export async function createMakerRenderer(
       hairPipelines,
       skinLighting,
       itemPipelines,
+      glassPipeline,
       emblemPipeline,
       garmentPipelines,
     ] = await Promise.all([
@@ -635,6 +662,7 @@ export async function createMakerRenderer(
       hasItem && screenShadows
         ? createItemPipelines(device, pipelines.camera, screenShadows.layout)
         : undefined,
+      hasGlass ? createGlassPipeline(device, pipelines.camera) : undefined,
       litEmblem && screenShadows
         ? createEmblemPipeline(device, pipelines.camera, pipelines.surface, screenShadows.layout)
         : undefined,
@@ -649,6 +677,10 @@ export async function createMakerRenderer(
     const bindGarment =
       garmentPipelines && garmentSettings
         ? createGarmentBindings(device, garmentPipelines, garmentSettings, buffer, own)
+        : undefined
+    const bindGlass =
+      glassPipeline && environment
+        ? createGlassBindings(device, glassPipeline, environment, buffer, own)
         : undefined
     const bindItem =
       itemPipelines && itemSettings && environment
@@ -771,6 +803,7 @@ export async function createMakerRenderer(
         const {
           hair,
           item,
+          glass,
           queue,
           tint,
           shadowColor,
@@ -801,6 +834,19 @@ export async function createMakerRenderer(
             (!clothingCoverage && layer !== 'nose' && passFor(layer) !== 'eye'))
         )
           throw new Error('Incompatible Maker surface sampler')
+        if (glass) {
+          if (!bindGlass) throw new Error('Missing Maker glass pipeline')
+          commands.push({
+            part,
+            group: bindGlass(surface, glass),
+            ...(surface.castSolidShadows && { caster: shadowBinding(caster?.solidDepth) }),
+            indices: buffer(indices, GPUBufferUsage.INDEX),
+            count: indices.length,
+            queue,
+            layer,
+          })
+          continue
+        }
         if (hair || item) {
           const group =
             hair && bindHair && lighting
@@ -1121,7 +1167,7 @@ export async function createMakerRenderer(
           throw new RangeError('Missing Maker item animation time')
         cameraData[51] = seconds
       }
-      if (screenShadows) {
+      if (screenShadows || hasGlass) {
         if (
           !cameraPosition ||
           cameraPosition.length !== 3 ||
@@ -1129,6 +1175,7 @@ export async function createMakerRenderer(
         )
           throw new Error('Missing Maker camera position for lit material')
         cameraData.set(cameraPosition, 28)
+        if (hasGlass) cameraData.set(light?.color ?? [0, 0, 0], 56)
         for (let i = 0; i < 3; i++) cameraData[36 + i] = 0.4 + 0.6 * (light?.color[i] ?? 0)
       }
       queue.writeBuffer(camera, 0, cameraData)
@@ -1213,6 +1260,13 @@ export async function createMakerRenderer(
             eyes?.pupils?.get(part.slot),
             frame,
           )
+          active = undefined
+        } else if ('glass' in group) {
+          pass.setVertexBuffer(2, stream.basis!)
+          pass.setPipeline(group.glass)
+          pass.setBindGroup(0, view)
+          pass.setBindGroup(1, group.group)
+          shellView = view
           active = undefined
         } else if ('emblem' in group) {
           pass.setPipeline(group.emblem)
