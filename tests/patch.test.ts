@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { span } from '../src/io/source'
-import { patch, snapshot, verifyPatch } from '../src/io/patch'
+import { patch, snapshot, spliceFields, verifyPatch } from '../src/io/patch'
 import { sampleMotion } from './fixtures/vmd'
 
 it('rejects a stale FOV, a projection change and a lossy 196-byte camera rewrite', async () => {
@@ -38,4 +38,17 @@ it('copies unchanged ranges around an edit that crosses a verification window', 
   expect(() => patch(source, [edit, edit])).toThrow('Overlapping')
   expect(() => patch(snapshot(source.blob), [edit])).toThrow('version')
   expect(() => patch(source, [{ ...edit, data: Uint8Array.of(1) }])).toThrow('fixed-width')
+})
+
+it('keeps resized fields in source order without admitting stale or overlapping spans', async () => {
+  const source = snapshot(new Blob([Uint8Array.of(3, 5, 6, 9, 10, 11)]))
+  const wider = { at: span(source, 1, 1), data: Uint8Array.of(4, 5) }
+  const shorter = { at: span(source, 3, 2), data: Uint8Array.of(8) }
+  const copy = spliceFields(source, [shorter, wider])
+  expect(new Uint8Array(await copy.arrayBuffer())).toEqual(Uint8Array.of(3, 4, 5, 6, 8, 11))
+  expect(() => spliceFields(source, [shorter, shorter])).toThrow('Overlapping')
+  expect(() => spliceFields(snapshot(source.blob), [wider])).toThrow('version')
+  expect(() => spliceFields(source, [{ ...wider, at: span(source, 1, 0) }])).toThrow('non-empty')
+  expect(() => spliceFields(source, [{ ...wider, data: new Uint8Array() }])).toThrow('non-empty')
+  expect(() => patch(source, [shorter, wider])).toThrow('fixed-width')
 })

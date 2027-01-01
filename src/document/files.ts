@@ -1,5 +1,6 @@
 import { choicePatches } from './patterns'
 import { readCard } from '../formats/kk'
+import { garmentPatternEdits } from '../formats/kk/garmentEdits'
 import { readZipDirectory } from '../assets/zip'
 import { readManifest } from '../assets/manifest'
 import { sha256 } from '../io/digest'
@@ -16,7 +17,14 @@ import { parseGlb, record } from '../formats/glb'
 import { inspectAvatar, renameAvatar, verifyAvatar } from '../formats/vrm'
 import { readOutfit, renameOutfit, verifyOutfit } from '../formats/outfit'
 import { blobSource, memorySource, span, smallFileLimit, type ByteSource } from '../io/source'
-import { patch, snapshot, verifyPatch, type Snapshot, type Replacement } from '../io/patch'
+import {
+  patch,
+  snapshot,
+  spliceFields,
+  verifyPatch,
+  type Snapshot,
+  type Replacement,
+} from '../io/patch'
 import { checkedValue, type Asset, type Edit, type Value } from './workspace'
 import { maxTimelineBytes, readTimeline, writeTimeline, verifyTimeline } from '../timeline'
 
@@ -119,6 +127,7 @@ async function parse(
             ...card.tracking,
             ...card.skinColors,
             ...card.garmentColors,
+            ...card.garmentPatterns,
           ],
           sections,
           ...(card.sex !== undefined && { makerSex: card.sex }),
@@ -227,7 +236,8 @@ function fixedFields(asset: Asset, values: ReadonlyMap<string, Value>): Replacem
   const patches: Replacement[] = []
   for (const field of asset.fields) {
     const value = values.get(field.id)
-    if (typeof value !== 'number' || field.unit === 'scale') continue
+    if (typeof value !== 'number' || field.unit === 'scale' || field.encoding === 'garmentPattern')
+      continue
     if (field.encoding === 'fixint') {
       patches.push(...choicePatches(asset.source, field, value))
       continue
@@ -242,6 +252,19 @@ function fixedFields(asset: Asset, values: ReadonlyMap<string, Value>): Replacem
     patches.push({ at: span(asset.source, field.offset, data.length), data })
   }
   return patches
+}
+
+async function cardSplices(asset: Asset, values: ReadonlyMap<string, Value>, signal?: AbortSignal) {
+  if (asset.format !== 'card' || !values.size) return
+  const patterns = new Map<string, number>()
+  for (const field of asset.fields) {
+    if (field.encoding !== 'garmentPattern') continue
+    const value = values.get(field.id)
+    if (typeof value === 'number' && value !== field.value) patterns.set(field.id, value)
+  }
+  if (!patterns.size) return
+  const edits = await garmentPatternEdits(reader(asset.source), patterns, signal)
+  return [...edits, ...fixedFields(asset, values)]
 }
 
 function numbers(values: ReadonlyMap<string, Value>) {
@@ -301,6 +324,12 @@ export async function verifyCopy(
       )
   }
   const { source } = asset
+  const splices = await cardSplices(asset, values, signal)
+  if (splices) {
+    const expected = snapshot(spliceFields(source, splices))
+    await verifyPatch(expected, copy, [], signal)
+    return 'Size change ' + (copy.size - source.size) + ' B'
+  }
   if (asset.format === 'studio' && edits.some((e) => e.field.startsWith('track/'))) {
     const body = snapshot(patch(source, fixedFields(asset, values)))
     await verifyScene(body, after.source, values, signal)
@@ -329,7 +358,10 @@ export async function prepareCopy(
   const asset = await inspectFile(source, '', signal)
   const values = resolveEdits(asset, edits)
   let copy: Blob
-  if (!needsRewrite(asset, edits)) {
+  const splices = await cardSplices(asset, values, signal)
+  if (splices) {
+    copy = spliceFields(source, splices)
+  } else if (!needsRewrite(asset, edits)) {
     copy = patch(source, fixedFields(asset, values))
     if (asset.format === 'studio' && edits.some((e) => e.field.startsWith('track/'))) {
       const body = snapshot(copy)

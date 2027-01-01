@@ -49,7 +49,9 @@ for (const edition of ['KK', 'KK SP'] as const) {
       const source = card(edition, outfits)
       const asset = await inspectFile(source, 'source.png')
       expect(asset.coordinateType).toBe(5)
-      const fields = asset.fields.filter((f) => f.id.startsWith('coordinate.'))
+      const controls = asset.fields.filter((f) => f.id.startsWith('coordinate.'))
+      expect(controls).toHaveLength(2520 + 252)
+      const fields = controls.filter((f) => f.encoding !== 'garmentPattern')
       expect(fields).toHaveLength(2520)
       expect(new Set(fields.map((f) => f.offset)).size).toBe(fields.length)
       expect(fields[0]).toMatchObject({
@@ -93,12 +95,101 @@ for (const edition of ['KK', 'KK SP'] as const) {
   )
 }
 
+it('resizes outfit IDs, block offsets and the directory without re-encoding neighboring data', async () => {
+  const part = 'coordinate.0.clothes.8.colorInfo.3.'
+  const field = part + 'pattern'
+  const original = coordinate()
+  const changed = coordinate({ ...group, pattern: 202, tiling: [0.25, 0.5] })
+  const rest = [
+    coordinate({ ...group, pattern: 100000001 }),
+    ...Array<Uint8Array>(5).fill(original),
+  ]
+  const size = encode([original, ...rest]).length
+  for (const [target, growth] of [
+    [65535 - size, 3],
+    [65535 - original.length, 3],
+    [0, 1],
+  ] as const) {
+    // The first case widens the Coordinate size in the directory. The second
+    // case widens the first outfit's binary header instead.
+    const pad = (b: Uint8Array) => Uint8Array.from([...b, ...new Uint8Array(target).fill(0x71)])
+    const source = card('KK SP', [pad(original), ...rest])
+    const expected = card('KK SP', [pad(changed), ...rest])
+    const asset = await inspectFile(source, 'source.png')
+    expect(asset.fields.filter((f) => f.encoding === 'garmentPattern')).toHaveLength(251)
+    const w = new Workspace()
+    w.add([asset])
+    w.commitFields([
+      { field, value: 202 },
+      { field: part + 'tiling.v', value: 0.5 },
+    ])
+    const edits = changes(w.selected!)
+    const { copy } = await prepareCopy(source, edits)
+    expect(copy.size - source.size).toBe(growth)
+    expect(await copy.arrayBuffer()).toEqual(await expected.blob.arrayBuffer())
+    await verifyCopy(asset, copy, edits)
+    const restored = await prepareCopy(snapshot(copy), [
+      { field, value: 19 },
+      { field: part + 'tiling.v', value: 0.75 },
+    ])
+    expect(await restored.copy.arrayBuffer()).toEqual(await source.blob.arrayBuffer())
+    const corrupted = new Blob([copy.slice(0, -1), Uint8Array.of(42)])
+    await expect(verifyCopy(asset, corrupted, edits)).rejects.toThrow('Unexpected output')
+    expect(
+      await matchesMakerAssembly(source, snapshot(copy), undefined, {
+        face: true,
+        eyes: true,
+        garmentColors: [{ part: 8 }],
+      }),
+    ).toBe(false)
+  }
+})
+
+it('validates sparse pattern IDs and handles opposite width changes within a card', async () => {
+  const short = coordinate()
+  const long = coordinate({ ...group, pattern: 200 })
+  const tail = Array<Uint8Array>(5).fill(short)
+  const source = card('KK', [short, long, ...tail])
+  const w = new Workspace()
+  const asset = await inspectFile(source, 'source.png')
+  w.add([asset])
+  const a = 'coordinate.0.clothes.8.colorInfo.3.pattern'
+  const b = 'coordinate.1.clothes.8.colorInfo.3.pattern'
+  const c = 'coordinate.6.clothes.8.colorInfo.3.pattern'
+  for (const value of [-1, 0.5, 40, 127, 199, 203, 256, NaN]) {
+    expect(() =>
+      w.commitFields([
+        { field: a, value: 200 },
+        { field: b, value },
+      ]),
+    ).toThrow()
+    await expect(prepareCopy(source, [{ field: b, value }])).rejects.toThrow()
+  }
+  expect(w.revision).toBe(1)
+  w.commitFields([
+    { field: a, value: 200 },
+    { field: b, value: 19 },
+    { field: c, value: 0 },
+  ])
+  const { copy } = await prepareCopy(source, changes(w.selected!))
+  const expected = card('KK', [long, short, ...tail.slice(1), coordinate({ ...group, pattern: 0 })])
+  expect(copy.size).toBe(source.size)
+  expect(await copy.arrayBuffer()).toEqual(await expected.blob.arrayBuffer())
+  w.undo()
+  expect(changes(w.selected!)).toEqual([])
+  w.redo()
+  expect(changes(w.selected!)).toHaveLength(3)
+})
+
 it('isolates full outfit edits across duplicate characters, undo and replacement', async () => {
   const outfits = Array<Uint8Array>(7).fill(coordinate())
   const asset = await inspectFile(card('KK', outfits), 'original.png')
   const w = new Workspace()
   w.add([asset])
-  const fields = asset.fields.filter((f) => f.id.startsWith('coordinate.'))
+  const fields = asset.fields.filter(
+    (f) => f.id.startsWith('coordinate.') && f.encoding !== 'garmentPattern',
+  )
+  expect(fields).toHaveLength(2520)
   const first = fields[0]!
   const last = fields.at(-1)!
   const dyes = fields.map(({ id }) => ({ field: id, value: 0.0625 }))

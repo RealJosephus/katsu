@@ -12,6 +12,7 @@ import type { Avatar } from '../formats/vrm/avatar'
 import { validName } from '../formats/vrm'
 import { modelName } from '../formats/pmx/names'
 import type { ModelOverview } from './pmx'
+import { isGarmentPattern } from '../formats/kk/garmentPatterns'
 
 export type Format =
   'vmd' | 'pmx' | 'card' | 'vrma' | 'vrm' | 'outfit' | 'studio' | 'timeline' | 'zip' | 'unity'
@@ -25,7 +26,7 @@ export interface Field {
   readonly label: string
   readonly value: Value
   readonly offset: number
-  readonly encoding?: 'f32le' | 'f32be' | 'bool' | 'u32le' | 'fixint'
+  readonly encoding?: 'f32le' | 'f32be' | 'bool' | 'u32le' | 'fixint' | 'garmentPattern'
   readonly tongueOffset?: number
   readonly look?: LookBinding
   readonly unit?: 'degrees' | 'weight' | 'flag' | 'scale'
@@ -89,6 +90,11 @@ export function checkedValue(format: Format, value: Value, field?: Field): Value
   }
   if (typeof value !== 'number' || !Number.isFinite(value))
     throw new Error('Enter a finite number.')
+  if (field?.encoding === 'garmentPattern') {
+    if (format !== 'card' || !isGarmentPattern(value))
+      throw new RangeError('Choose a supported garment pattern ID.')
+    return value === 0 ? 0 : value
+  }
   if (field?.choices) {
     if (!Number.isInteger(value) || value < 0 || value >= field.choices.length)
       throw new RangeError(

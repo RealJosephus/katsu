@@ -1,4 +1,5 @@
 import { PackedReader } from './pack'
+import { isGarmentPattern } from './garmentPatterns'
 
 export const garmentComponents = {
   baseColor: ['r', 'g', 'b', 'a'],
@@ -17,6 +18,26 @@ interface Field {
   readonly offset: number
 }
 
+export interface GarmentPatternField extends Field {
+  readonly encoding: 'garmentPattern'
+}
+
+interface Outfit {
+  readonly offset: number
+  readonly length: number
+  readonly header: number
+  readonly clothes: number
+  readonly patterns: readonly GarmentPatternField[]
+}
+
+interface Controls {
+  readonly colors: readonly Field[]
+  readonly patterns: readonly GarmentPatternField[]
+  readonly outfits: readonly Outfit[]
+}
+
+const opaque: Controls = { colors: [], patterns: [], outfits: [] }
+
 export function garmentGroup(coordinate: number, part: number, group: number) {
   return `coordinate.${coordinate}.clothes.${part}.colorInfo.${group}`
 }
@@ -26,7 +47,13 @@ function isMap(reader: PackedReader) {
   return (tag >= 0x80 && tag <= 0x8f) || tag === 0xde || tag === 0xdf
 }
 
-function readDye(reader: PackedReader, coordinate: number, part: number, group: number) {
+function readDye(
+  reader: PackedReader,
+  coordinate: number,
+  part: number,
+  group: number,
+  patterns: GarmentPatternField[],
+) {
   if (!isMap(reader)) {
     reader.skip()
     return []
@@ -35,6 +62,22 @@ function readDye(reader: PackedReader, coordinate: number, part: number, group: 
   const id = garmentGroup(coordinate, part, group)
   const label = `Outfit ${coordinate + 1} part ${part + 1} dye ${group + 1}`
   reader.map((key) => {
+    if (key === 'pattern') {
+      const offset = reader.offset
+      const tag = reader.peekTag()
+      if (tag >= 128 && tag !== 0xcc) return reader.skip()
+      const value = reader.natural()
+      // Keep unknown slots and noncanonical integer encodings opaque.
+      if (isGarmentPattern(value) && (tag < 128 || value >= 128))
+        patterns.push({
+          id: id + '.pattern',
+          label: label + ' pattern',
+          value,
+          offset,
+          encoding: 'garmentPattern',
+        })
+      return
+    }
     if (!Object.hasOwn(garmentComponents, key)) return reader.skip()
     const component = key as Component
     const channels = garmentComponents[component]
@@ -59,15 +102,16 @@ function readDye(reader: PackedReader, coordinate: number, part: number, group: 
   return values.size === keys.length ? keys.flatMap((key) => values.get(key)!) : []
 }
 
-function clothes(bytes: Uint8Array, offset: number, coordinate: number) {
+function clothes(bytes: Uint8Array, offset: number, coordinate: number, header: number) {
   // The BinaryWriter record length is little endian. MessagePack numbers
   // inside it are big endian. Never search the following accessory or makeup data.
-  if (bytes.length < 4) return []
+  if (bytes.length < 4) return
   const size = new DataView(bytes.buffer, bytes.byteOffset, bytes.length).getInt32(0, true)
-  if (size <= 0 || size > bytes.length - 4) return []
+  if (size <= 0 || size > bytes.length - 4) return
   const reader = new PackedReader(bytes.subarray(4, 4 + size), offset + 4)
-  if (!isMap(reader)) return []
+  if (!isMap(reader)) return
   const fields: Field[] = []
+  const patterns: GarmentPatternField[] = []
   let version = ''
   reader.map((key) => {
     if (key === 'version') {
@@ -85,29 +129,33 @@ function clothes(bytes: Uint8Array, offset: number, coordinate: number) {
         if (name !== 'colorInfo' || reader.peekTag() !== 0x94) return reader.skip()
         reader.array()
         for (let group = 0; group < 4; group++)
-          fields.push(...readDye(reader, coordinate, part, group))
+          fields.push(...readDye(reader, coordinate, part, group, patterns))
       })
     }
   })
   reader.finish()
-  return version === '0.0.1' && fields.length === 9 * 4 * 10 ? fields : []
+  if (version !== '0.0.1' || fields.length !== 9 * 4 * 10) return
+  return { fields, outfit: { offset, length: bytes.length, header, clothes: size, patterns } }
 }
 
-/** Expose only complete, fixed-width KK clothing controls. Pattern IDs,
- * slot identities and extensions remain part of the unmodified source. */
-export function garmentColorFields(bytes: Uint8Array, offset: number) {
-  if (bytes[0] !== 0x97) return []
+/** Keep the enclosing binary and clothing lengths for changes of pattern ID
+ * width. Never reinterpret the other records that follow a clothing section. */
+export function garmentControls(bytes: Uint8Array, offset: number): Controls {
+  if (bytes[0] !== 0x97) return opaque
   const reader = new PackedReader(bytes, offset)
   const count = reader.array()
-  const fields: Field[] = []
+  const colors: Field[] = []
+  const outfits: Outfit[] = []
   for (let coordinate = 0; coordinate < count; coordinate++) {
     const tag = reader.peekTag()
-    if (tag < 0xc4 || tag > 0xc6) return []
+    if (tag < 0xc4 || tag > 0xc6) return opaque
+    const header = reader.offset
     const payload = reader.binary()
-    const part = clothes(payload, reader.offset - payload.length, coordinate)
-    if (!part.length) return []
-    fields.push(...part)
+    const part = clothes(payload, reader.offset - payload.length, coordinate, header)
+    if (!part) return opaque
+    colors.push(...part.fields)
+    outfits.push(part.outfit)
   }
   reader.finish()
-  return fields
+  return { colors, outfits, patterns: outfits.flatMap((outfit) => outfit.patterns) }
 }

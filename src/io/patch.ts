@@ -18,14 +18,15 @@ export function snapshot(blob: Blob): Snapshot {
   })
 }
 
-function ordered(source: Snapshot, edits: readonly Replacement[]) {
+function ordered(source: Snapshot, edits: readonly Replacement[], resize = false) {
   if (source.size !== source.blob.size) throw new Error('Invalid snapshot length')
   const patches = [...edits].sort((a, b) => a.at.offset - b.at.offset)
   let end = 0
   for (const { at, data } of patches) {
     assertOrigin(source, at)
     span(source, at.offset, at.length)
-    if (data.length !== at.length || at.length === 0)
+    if (resize && (!at.length || !data.length)) throw new Error('Expected non-empty field spans')
+    if (!resize && (data.length !== at.length || at.length === 0))
       throw new Error('Expected a non-empty fixed-width edit')
     if (at.offset < end) throw new Error('Overlapping fields at byte ' + at.offset)
     end = at.offset + at.length
@@ -35,9 +36,19 @@ function ordered(source: Snapshot, edits: readonly Replacement[]) {
 
 /** Blob slices keep the source alive without expanding large, untouched payloads. */
 export function patch(source: Snapshot, edits: readonly Replacement[]) {
+  return assemble(source, ordered(source, edits))
+}
+
+/** Variable-width fields require the format writer to plan all enclosing
+ * lengths and offsets. Keep ordinary scalar edits strictly fixed-width. */
+export function spliceFields(source: Snapshot, edits: readonly Replacement[]) {
+  return assemble(source, ordered(source, edits, true))
+}
+
+function assemble(source: Snapshot, sorted: readonly Replacement[]) {
   const parts: BlobPart[] = []
   let pos = 0
-  for (const { at, data } of ordered(source, edits)) {
+  for (const { at, data } of sorted) {
     if (pos < at.offset) parts.push(source.blob.slice(pos, at.offset))
     parts.push(data)
     pos = at.offset + at.length

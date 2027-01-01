@@ -32,6 +32,12 @@ const lists = new Map<number, readonly number[]>([
   [53, [202]],
 ])
 
+const knownIds = new Set([...lists.values()].flat())
+
+export function isGarmentPattern(id: number) {
+  return knownIds.has(id)
+}
+
 export function garmentPatternList(distribution: number) {
   const ids = lists.get(distribution)
   if (!ids) throw new Error('Unsupported Maker garment pattern distribution')

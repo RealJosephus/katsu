@@ -2,7 +2,7 @@ import { span, subspan, type ByteSource, type Span } from '../../io/source'
 import { bodyLabels, faceLabels, pupilKeys, pupilLabels, type PupilKey } from './labels'
 import { browPatterns, eyePatterns, mouthPatterns, tongueState } from './patterns'
 import { skinColorFields } from './skinColors'
-import { garmentColorFields } from './garmentColors'
+import { garmentControls, type GarmentPatternField } from './garmentColors'
 import { PackedReader } from './pack'
 import { trackingFields, type LookField } from './tracking'
 import { editions, pngEnd } from './png'
@@ -10,6 +10,8 @@ import { editions, pngEnd } from './png'
 interface CardBlock extends Span {
   readonly name: string
   readonly formatVersion: string
+  readonly positionField: Span
+  readonly sizeField: Span
 }
 
 interface ShapeField {
@@ -42,6 +44,7 @@ export interface CharacterCard {
   readonly scalars: readonly ShapeField[]
   readonly skinColors: readonly ShapeField[]
   readonly garmentColors: readonly ShapeField[]
+  readonly garmentPatterns: readonly GarmentPatternField[]
   readonly coordinateType?: number
   readonly pupils: readonly ShapeField[]
   readonly eyesShaking?: boolean
@@ -187,21 +190,28 @@ function view(bytes: Uint8Array) {
 function readEntry(reader: PackedReader, data: Span): CardBlock {
   let name = ''
   let formatVersion = ''
-  let position = -1
-  let length = -1
+  function extent() {
+    const offset = reader.offset
+    const value = reader.natural()
+    return { value, at: span(data, offset, reader.offset - offset) }
+  }
+  let position: ReturnType<typeof extent> | undefined
+  let length: ReturnType<typeof extent> | undefined
   reader.map((key) => {
     if (key === 'name') name = reader.string()
     else if (key === 'version') formatVersion = reader.string()
-    else if (key === 'pos') position = reader.natural()
-    else if (key === 'size') length = reader.natural()
+    else if (key === 'pos') position = extent()
+    else if (key === 'size') length = extent()
     else reader.skip()
   })
-  check(
-    name && formatVersion && position >= 0 && length >= 0,
-    reader.offset,
-    'Incomplete block entry',
-  )
-  return { name, formatVersion, ...subspan(data, position, length) }
+  check(name && formatVersion && position && length, reader.offset, 'Incomplete block entry')
+  return {
+    name,
+    formatVersion,
+    positionField: position.at,
+    sizeField: length.at,
+    ...subspan(data, position.value, length.value),
+  }
 }
 
 function directory(bytes: Uint8Array, offset: number, data: Span) {
@@ -395,7 +405,16 @@ export async function readCardEnvelope(source: ByteSource, start: number, signal
   )
   const data = span(source, dataOffset, Number(dataSize))
   const blocks = directory(table.subarray(0, directorySize), index + 4, data)
-  return { edition, version, data, blocks }
+  return { edition, version, data, blocks, directory: span(source, index + 4, directorySize) }
+}
+
+export async function readGarmentControls(
+  source: ByteSource,
+  block: CardBlock,
+  signal?: AbortSignal,
+) {
+  if (block.formatVersion !== '0.0.0' || block.length > 4 * 1024 * 1024) return
+  return garmentControls(await source.read(block.offset, block.length, signal), block.offset)
 }
 
 export async function readCard(source: ByteSource, signal?: AbortSignal): Promise<CharacterCard> {
@@ -409,13 +428,7 @@ export async function readCard(source: ByteSource, signal?: AbortSignal): Promis
   await checkTail(source, tail, signal)
   const maker = (edition === 'KK' || edition === 'KK SP') && version === '0.0.0'
   const outfits = blocks.find((entry) => entry.name === 'Coordinate')!
-  const garmentColors =
-    maker && outfits.formatVersion === '0.0.0' && outfits.length <= 4 * 1024 * 1024
-      ? garmentColorFields(
-          await source.read(outfits.offset, outfits.length, signal),
-          outfits.offset,
-        )
-      : []
+  const garments = maker ? await readGarmentControls(source, outfits, signal) : undefined
   const customData = customFields(
     await source.read(custom.offset, custom.length, signal),
     custom,
@@ -428,7 +441,8 @@ export async function readCard(source: ByteSource, signal?: AbortSignal): Promis
   )
   return {
     version: edition + ' ' + version,
-    garmentColors,
+    garmentColors: garments?.colors ?? [],
+    garmentPatterns: garments?.patterns ?? [],
     ...customData,
     pupils: maker ? customData.pupils : [],
     foreground: maker ? customData.foreground : [],
