@@ -4,7 +4,7 @@ import type { MakerSurface } from '../src/gpu/maker'
 
 for (const level of ['core', 'compatibility'] as const) {
   test(
-    'resolves both upper eyeline slots and transparent nose lines on ' + level,
+    'renders paired sclera, both upper eyeline slots and transparent nose lines on ' + level,
     async ({ page }) => {
       await openRuntime(page)
       const result = await page.evaluate(async (level) => {
@@ -57,6 +57,26 @@ for (const level of ['core', 'compatibility'] as const) {
               height: 1,
             },
           } as const
+          const mask = (red: number) => ({
+            ...image(
+              ...Array(4)
+                .fill([red, 255 - red, 255, 0])
+                .flat(),
+            ),
+            srgb: true,
+          })
+          const source = {
+            kind: 'sclera',
+            main: mask(255),
+            primary: [1, 0, 0, 0],
+            secondary: [0, 1, 0, 0],
+          } as const
+          const eye = {
+            ...base,
+            layer: 'sclera',
+            queue: 2901,
+            sclera: { base: source, quality: 'enabled' },
+          } as const
           const parts = [
             pane(
               0.5,
@@ -88,6 +108,8 @@ for (const level of ['core', 'compatibility'] as const) {
               { ...caster, layer: 'eyeline' },
               { ...caster, layer: 'eyelineShadow', scaleOffset: [-1, 1, 1, 0] },
             ),
+            pane(0.5, { ...eye, castEyeShadows: true }),
+            pane(0.5, { ...eye, castEyeShadows: false }),
           ]
           const renderer = await createMakerRenderer(device, 'rgba8unorm', parts)
           const target = device.createTexture({
@@ -132,6 +154,7 @@ for (const level of ['core', 'compatibility'] as const) {
           }
           const coverage = []
           for (const slot of [7, 8, 9, 10, 11, -1]) coverage.push(await shadows(slot))
+          coverage.push(await shadows(12), await shadows(13))
           async function draw(eyes: boolean, ...visible: number[]) {
             const hidden = new Set(parts.keys())
             for (const i of visible) hidden.delete(i)
@@ -172,6 +195,24 @@ for (const level of ['core', 'compatibility'] as const) {
           frames.push(await draw(false, 0))
           renderer.updateEyelineShadow(0, white)
           frames.push(await draw(false, 0))
+          const pair = [await draw(false, 12), await draw(false, 13)]
+          renderer.updateSclera(13, { ...source, main: mask(0) })
+          pair.push(await draw(false, 12), await draw(false, 13))
+          const errors = []
+          for (const update of [
+            () => renderer.updateSclera(12, { ...source, primary: [NaN, 0, 0, 1] }),
+            () => renderer.updateSclera(13, { ...source, main: { ...source.main, srgb: false } }),
+            () => renderer.updateSclera(8, source),
+          ]) {
+            try {
+              update()
+            } catch (e) {
+              errors.push(String(e))
+            }
+          }
+          pair.push(await draw(false, 12))
+          renderer.updateSclera(12, source)
+          pair.push(await draw(false, 13))
           renderer.destroy()
           // A green mask adds one to the red tint. Check values on both
           // sides of unity after the display transfer and half-float store.
@@ -195,7 +236,14 @@ for (const level of ['core', 'compatibility'] as const) {
           const encoded = [...new Uint16Array(staging.getMappedRange(), 0, 8)]
           staging.unmap()
           halfRenderer.destroy()
-          return { frames, encoded, coverage, error: (await device.popErrorScope())?.message }
+          return {
+            frames,
+            pair,
+            errors,
+            encoded,
+            coverage,
+            error: (await device.popErrorScope())?.message,
+          }
         } finally {
           device.destroy()
         }
@@ -211,6 +259,8 @@ for (const level of ['core', 'compatibility'] as const) {
         Array(4).fill(false),
         Array(4).fill(true),
         Array(4).fill(false),
+        Array(4).fill(true),
+        Array(4).fill(false),
       ])
       expect(result.encoded).toEqual([
         0x3d1c, 0x3c69, 0x3cc7, 0x3c00, 0x3b0c, 0x384c, 0x39e2, 0x3c00,
@@ -219,6 +269,14 @@ for (const level of ['core', 'compatibility'] as const) {
         green = [0, 255, 0, 255],
         blue = [0, 0, 255, 255],
         clear = [0, 0, 0, 0]
+      expect(result.errors).toEqual([
+        expect.stringContaining('sclera colors'),
+        expect.stringContaining('sclera inputs'),
+        expect.stringContaining('Missing Maker sclera'),
+      ])
+      expect(result.pair).toEqual(
+        [red, red, green, green, green, red].map((color) => Array(4).fill(color)),
+      )
       expect(result.frames).toEqual([
         [red, clear, red, green],
         [red, clear, green, green],

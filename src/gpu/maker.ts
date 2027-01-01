@@ -16,6 +16,7 @@ import {
   makerAnisotropy,
   makerShadow,
   type MakerDirectLight,
+  type MakerLineSettings,
 } from '../scene/makerEyeLight'
 import { foregroundQueue, type MakerLayer, type MakerForeground } from '../scene/makerForeground'
 import type { Point } from '../scene/camera'
@@ -38,6 +39,8 @@ import { createGarmentPainter } from './makerGarmentBase'
 import { createGarmentBindings, createGarmentLighting, type GarmentBinding } from './makerGarment'
 import type { MakerSkinSource } from '../scene/makerSkinBase'
 import { createSkinPainter } from './makerSkinBase'
+import { createScleraPainter } from './makerSclera'
+import type { MakerScleraSource } from '../scene/makerSclera'
 import { createScreenShadows } from './makerLit'
 import cameraSource from './makerView.wgsl?raw'
 import surfaceSource from './makerSurface.wgsl?raw'
@@ -102,6 +105,11 @@ export interface MakerSurface {
   /** The eye-white program has its own single-sided alpha caster.
    * Its renderer switch differs between head prefabs. */
   readonly castEyeShadows?: boolean
+  /** Reuse one binding object for the left and right white of the eye. */
+  readonly sclera?: {
+    readonly base: MakerScleraSource
+    readonly quality: MakerLineSettings['quality']
+  }
   readonly scaleOffset: Color
   /** PNG in display row order or an archive texture starting at V=0.
    * An unassigned nose slot uses transparent black. */
@@ -131,6 +139,7 @@ export interface MakerMesh extends SkinSource {
 }
 
 interface Part {
+  sclera?: (source: MakerScleraSource) => void
   coverage?: Map<number, GPUBuffer>
   skinBases?: Map<number, (source: MakerSkinSource) => void>
   skinLighting?: Map<number, SkinBinding>
@@ -226,6 +235,7 @@ export async function createMakerRenderer(
   let litGarment = false
   let litSkin = false
   let paintSkin = false
+  let paintSclera = false
   let paintGarment = false
   for (const [slot, mesh] of meshes.entries()) {
     if (mesh.surfaces.some((surface) => surface.layer === 'eyelineShadow')) {
@@ -242,6 +252,7 @@ export async function createMakerRenderer(
     for (const {
       layer,
       castEyeShadows,
+      sclera,
       shadowColor,
       hair,
       item,
@@ -253,6 +264,11 @@ export async function createMakerRenderer(
       mask,
       palette,
     } of mesh.surfaces) {
+      if (sclera) {
+        if (layer !== 'sclera' || mesh.surfaces.length !== 1 || albedo || mask || palette || hair)
+          throw new Error('Invalid Maker sclera surface')
+        paintSclera = true
+      }
       if (castEyeShadows !== undefined) {
         if (
           typeof castEyeShadows !== 'boolean' ||
@@ -260,7 +276,7 @@ export async function createMakerRenderer(
             layer !== 'eyeline' &&
             layer !== 'eyelineShadow' &&
             layer !== 'sclera') ||
-          !albedo ||
+          (!albedo && !sclera) ||
           albedo instanceof Uint8Array ||
           mask ||
           palette ||
@@ -585,6 +601,7 @@ export async function createMakerRenderer(
     const screenShadows = settings || litEmblem ? createScreenShadows(device, neutral) : undefined
     const [
       skinPainter,
+      scleraPainter,
       garmentPainter,
       hairPipelines,
       skinLighting,
@@ -593,6 +610,7 @@ export async function createMakerRenderer(
       garmentPipelines,
     ] = await Promise.all([
       paintSkin ? createSkinPainter(device) : undefined,
+      paintSclera ? createScleraPainter(device) : undefined,
       paintGarment ? createGarmentPainter(device) : undefined,
       hasHair && screenShadows
         ? createHairPipelines(device, pipelines.camera, screenShadows.layout)
@@ -629,6 +647,10 @@ export async function createMakerRenderer(
             own,
           )
         : undefined
+    const scleras = new Map<
+      NonNullable<MakerSurface['sclera']>,
+      ReturnType<NonNullable<typeof scleraPainter>>
+    >()
     const caster =
       hairPipelines || hasCutouts || itemPipelines
         ? own(
@@ -826,7 +848,18 @@ export async function createMakerRenderer(
               : 0
         let color: GPUTextureView
         let filtering = sampler
-        if (surface.skin?.base && skinPainter && skinSettings) {
+        if (surface.sclera && scleraPainter) {
+          const pair = surface.sclera
+          let painted = scleras.get(pair)
+          if (!painted) {
+            painted = own(scleraPainter(pair.base, pair.quality))
+            scleras.set(pair, painted)
+          }
+          color = painted.texture.createView()
+          filtering = makerSampler(device, false, makerAnisotropy(1, pair.quality))
+          flags[18] = 1
+          part.sclera = painted.update
+        } else if (surface.skin?.base && skinPainter && skinSettings) {
           const base = own(skinPainter(surface.skin.base, skinSettings.quality))
           color = base.texture.createView()
           filtering = makerSampler(device, false, makerAnisotropy(1, skinSettings.quality))
@@ -1261,6 +1294,13 @@ export async function createMakerRenderer(
       checkVector(values, 2, 'coverage channels')
       queue.writeBuffer(target, (surfaceFloats - 4) * Float32Array.BYTES_PER_ELEMENT, values)
     }
+    function updateSclera(slot: number, source: MakerScleraSource) {
+      signal?.throwIfAborted()
+      if (disposed) throw new Error('Inactive Maker renderer')
+      const update = parts[slot]?.sclera
+      if (!update) throw new Error('Missing Maker sclera')
+      update(source)
+    }
     function updateEyelineShadow(slot: number, tint: Color) {
       signal?.throwIfAborted()
       if (disposed) throw new Error('Inactive Maker renderer')
@@ -1278,6 +1318,7 @@ export async function createMakerRenderer(
       updateSkinDetail,
       updateGarment,
       updateCoverage,
+      updateSclera,
       updateEyelineShadow,
       hasAnimatedItems,
       destroy,

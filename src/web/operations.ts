@@ -92,7 +92,13 @@ export type Request =
   | { kind: 'makerFaceReset'; source: Snapshot; name: string; list: Snapshot; archive: Snapshot }
   | { kind: 'makerHeadChange'; source: Snapshot; name: string; head: number }
   | { kind: 'makerEyes'; source: Snapshot; eyes: readonly EyePattern[]; compressed: boolean }
-  | { kind: 'makerTextures'; source: Snapshot; names: readonly string[]; compressed: boolean }
+  | {
+      kind: 'makerTextures'
+      source: Snapshot
+      names: readonly string[]
+      compressed: boolean
+      sampling?: 'kkMask'
+    }
   | { kind: 'makerFace'; source: Snapshot }
   | {
       kind: 'makerHeadRig'
@@ -358,11 +364,14 @@ export async function execute(request: Request) {
       return { kind: request.kind, patterns }
     }
     case 'makerTextures': {
+      const { sampling } = request
       const textures = await readMakerTextures(
         blobSource(source.blob, source.token, source.version),
         new Set(request.names),
         decodeUnityBlock,
-        request.compressed ? undefined : decodeTexture,
+        request.compressed
+          ? undefined
+          : (format, bytes, width, height) => decodeTexture(format, bytes, width, height, sampling),
       )
       return { kind: request.kind, textures }
     }

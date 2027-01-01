@@ -25,6 +25,7 @@ export { WardrobeIndex } from '../../assets/wardrobeIndex'
 export { createMakerBoneList, type MakerBoneList } from '../../scene/wardrobeBones'
 export { mountMakerHead } from '../../scene/makerHeadMount'
 export { bindMakerFaceLines } from '../../scene/makerFaceLines'
+export { bindMakerSclera, makerScleraSource } from '../../scene/makerSclera'
 export { bindMakerHeadMouth } from '../../scene/makerHeadMouth'
 export { accessoryReferences } from '../../formats/kk/wardrobeParent'
 export type { WardrobeMount } from '../../scene/wardrobeMount'
@@ -286,9 +287,16 @@ export async function loadMakerTextures(
   names: readonly string[],
   compressed: boolean,
   signal: AbortSignal,
+  sampling?: 'kkMask',
 ) {
   const { textures } = await run(
-    { kind: 'makerTextures', source: snapshot(archive), names, compressed },
+    {
+      kind: 'makerTextures',
+      source: snapshot(archive),
+      names,
+      compressed,
+      ...(sampling && { sampling }),
+    },
     signal,
   )
   signal.throwIfAborted()
@@ -330,6 +338,7 @@ async function loadImages<Key>(
   compressed: boolean,
   signal: AbortSignal,
   kind: string,
+  sampling?: 'kkMask',
 ) {
   const groups = new Map<string, Map<Key, string>>()
   const result = new Map<Key, MakerTexture>()
@@ -342,7 +351,13 @@ async function loadImages<Key>(
     const file = archives.get(path)
     if (!file || file.name !== path.split('/').at(-1))
       throw new Error('Missing Maker ' + kind + ' archive: ' + path)
-    const textures = await loadMakerTextures(file, [...new Set(names.values())], compressed, signal)
+    const textures = await loadMakerTextures(
+      file,
+      [...new Set(names.values())],
+      compressed,
+      signal,
+      sampling,
+    )
     for (const [key, name] of names) result.set(key, textures.get(name)!)
   }
   signal.throwIfAborted()
@@ -376,12 +391,22 @@ export async function loadMakerFaceLayers(
 ) {
   if (asset.format !== 'card') throw new Error('Expected a Maker character')
   const { features } = await run({ kind: 'makerFaceFeatures', source: asset.source }, signal)
-  const refs = selectFaceLayers(lists, features)
+  const { sclera, ...refs } = selectFaceLayers(lists, features)
   const images = await loadMakerAppearanceImages(
     archives,
     Object.values(refs).filter((ref) => ref !== null),
     compressed,
     signal,
+  )
+  // The white-of-the-eye source is a blend mask. A single BC1 palette
+  // step near white can change the complementary tint by several levels.
+  const masks = await loadImages(
+    archives,
+    new Map([['sclera', sclera]]),
+    compressed,
+    signal,
+    'sclera',
+    'kkMask',
   )
   signal.throwIfAborted()
   return {
@@ -392,7 +417,7 @@ export async function loadMakerFaceLayers(
       upper: images.get(refs.upper)!,
       shadow: images.get(refs.shadow)!,
       lower: images.get(refs.lower)!,
-      sclera: images.get(refs.sclera)!,
+      sclera: masks.get('sclera')!,
     },
   }
 }

@@ -6,6 +6,7 @@ import { readMakerHeadRig } from '../../src/scene/makerHead'
 import { mountMakerHead } from '../../src/scene/makerHeadMount'
 import type { HeadMaterial } from '../../src/scene/makerHeadMaterials'
 import { bindMakerFaceLines } from '../../src/scene/makerFaceLines'
+import { bindMakerSclera } from '../../src/scene/makerSclera'
 import { bindMakerHeadMouth } from '../../src/scene/makerHeadMouth'
 import { headProperties } from '../../src/scene/makerHeadSurface'
 import { headMasks, headPose, headSurfaceFixture, selection } from '../assets/headFixture'
@@ -134,8 +135,45 @@ async function fixture() {
   add(5n, 'cf_O_tooth', 0, tooth)
   add(6n, 'cf_O_canine', 1, tooth)
   add(7n, 'o_tang', 1, slot('main_item', 2450, true))
+  const white = eye(2901)
+  add(8n, 'cf_Ohitomi_L', 0, white)
+  add(9n, 'cf_Ohitomi_R', 1, white)
   return { mounted, lineMaps, tooth }
 }
+
+it('binds one two-color sclera source to two independently projected eye meshes', async () => {
+  const { mounted, lineMaps } = await fixture()
+  const source = {
+    features: {
+      headId: 200,
+      whiteBaseColor: features.eyebrowColor,
+      whiteSubColor: features.eyelineColor,
+    },
+    textures: { sclera: lineMaps.eyebrow },
+  }
+  const eyes = bindMakerSclera(mounted, source, 'forced')
+  expect([...eyes.keys()]).toEqual([8n, 9n])
+  const left = eyes.get(8n)!.surfaces[0]!,
+    right = eyes.get(9n)!.surfaces[0]!
+  expect(left).toMatchObject({
+    queue: 2901,
+    layer: 'sclera',
+    castEyeShadows: false,
+    scaleOffset: [1, 0.5, 0.125, 0],
+  })
+  expect(right.castEyeShadows).toBe(true)
+  expect(left.albedo).toBeUndefined()
+  expect(left.sclera).toBe(right.sclera)
+  const { base } = left.sclera!
+  expect(base.main).toBe(source.textures.sclera)
+  expect(base.primary[0]).toBeCloseTo(0.214041, 6)
+  expect(base.secondary[1]).toBeCloseTo(0.214041, 6)
+  expect([base.primary[3], base.secondary[3]]).toEqual([0.75, 0.25])
+  expect(() => bindMakerSclera({ ...mounted, id: 0 }, source, 'forced')).toThrow('selection')
+  const other = mounted.renderers.get(9n)!
+  mounted.renderers.set(9n, { ...other, materials: [{ ...other.materials![0]! }] })
+  expect(() => bindMakerSclera(mounted, source, 'forced')).toThrow('pair')
+})
 
 it('shares upper geometry but preserves independent maps, queues, tints and casting state', async () => {
   const { mounted, lineMaps } = await fixture()

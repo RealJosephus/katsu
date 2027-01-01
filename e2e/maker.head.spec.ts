@@ -252,7 +252,7 @@ test('stages a verified head without dropping edits and rejects stale or cancell
   expect(Uint8Array.from(result.bytes)).toEqual(expected)
 })
 
-test('loads the card-selected face lines, including a separate upper shadow and an empty nose', async ({
+test('loads selected face layers with a separate shadow, empty nose and calibrated sclera mask', async ({
   page,
 }) => {
   await openRuntime(page)
@@ -297,6 +297,7 @@ test('loads the card-selected face lines, including a separate upper shadow and 
         features,
         keys: [...lists.nose.keys()],
         formats: Object.values(textures).map((t) => t?.format ?? null),
+        red: [textures.eyebrow.pixels[0], textures.sclera.pixels[0]],
         separate: textures.upper !== textures.shadow,
         errors,
       }
@@ -305,7 +306,19 @@ test('loads the card-selected face lines, including a separate upper shadow and 
       data: [...faceCard(201, false, 'KK', undefined, { eyelineDownId: 21, eyelineUpId: 208 })],
       base: [...characterLists([...faceLayerLists()])],
       extra: [...characterLists([...faceLayerLists(true)])],
-      brow: [...textureArchive(undefined, undefined, 'Main_4')],
+      // The same BC1 block is used as color in one bundle and as a blend mask in the other.
+      brow: [
+        ...textureArchive(
+          undefined,
+          {
+            type: 10,
+            count: 1,
+            srgb: true,
+            pixels: Buffer.of(0, 248, 0, 240, 170, 170, 170, 170),
+          },
+          'Main_4',
+        ),
+      ],
       upper: [...textureArchive(undefined, undefined, 'Main_208_201', undefined, 'Shade_208_201')],
       lower: [...textureArchive(undefined, undefined, 'Main_21_201')],
     },
@@ -318,6 +331,7 @@ test('loads the card-selected face lines, including a separate upper shadow and 
   })
   expect(result.keys).toEqual([4, 3, 2, 1, 0, 201, 200])
   expect(result.formats).toEqual(['rgba8', null, 'rgba8', 'rgba8', 'rgba8', 'rgba8'])
+  expect(result.red).toEqual([252, 253])
   expect(result.separate).toBe(true)
   expect(result.errors).toEqual([
     expect.stringContaining('mt_eyeline_up_50'),
