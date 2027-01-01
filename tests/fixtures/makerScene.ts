@@ -164,6 +164,8 @@ function scene() {
       button.path('imgOff/textSubMenu').text = names[page]
       const panel = button.add(group + 'Top')
       if (page === 'bodyAll') panel.path('tglSkinLine/imgTglCol/textTgl').text = 'Show skin lines'
+      if (page === 'faceAll') panel.path('tglDetailKind/textKindTitle').text = 'Face detail type'
+      if (page === 'bodyAll') panel.path('tglSkinKind/textKindTitle').text = 'Body detail type'
       const rows = group === 'Shape' ? panel.path('Scroll View/Viewport/Content') : panel
       if (group === 'Shape') {
         rows.path('txtExplanation/textMsg').text = 'All shape adjustments are collected here.'

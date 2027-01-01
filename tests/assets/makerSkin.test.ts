@@ -27,7 +27,7 @@ it('batches the selected descriptors and pixel windows without changing any spri
 it('resolves the full menu set from the selected sibling and flips texture rows once', async () => {
   const { assets, resource } = makerSkinFiles()
   const skin = await readMakerSkin(memorySource(assets), memorySource(resource))
-  expect(skin.size).toBe(27)
+  expect(skin.size).toBe(33)
   for (const name of [
     'menu_top',
     'up',
@@ -42,6 +42,11 @@ it('resolves the full menu set from the selected sibling and flips texture rows 
     'sel_01',
     'radio_back',
     'radio_check',
+    'btnKind',
+    'btnKindOn',
+    'window_back',
+    'close',
+    'Background',
   ] as const)
     expect(skin.get(name)).toMatchObject({ width: 32, height: 32 })
   expect([...skin.get('dd_main03')!.rgba.slice(1, 4)]).toEqual([5, 43, 255])
@@ -54,6 +59,9 @@ it('resolves the full menu set from the selected sibling and flips texture rows 
   expect([...icon.rgba.slice(0, 4)]).toEqual([120, 0, 63, 255])
   expect([...icon.rgba.slice(-4)]).toEqual([120, 63, 0, 255])
   expect(skin.get('sld_thumb_01')).toMatchObject({ width: 40, height: 40 })
+  expect(skin.get('thumb_sel')).toMatchObject({ width: 64, height: 64 })
+  expect(skin.get('Background')!.rgba.byteLength).toBe(4096)
+  expect([...skin.get('Background')!.rgba.slice(-3)]).toEqual([31, 0, 255])
   await expect(
     readMakerSkin(memorySource(assets), memorySource(resource.subarray(1))),
   ).rejects.toThrow('Truncated')

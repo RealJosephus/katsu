@@ -27,6 +27,11 @@ type Fault =
   | 'trackingRow'
   | 'trackingLabel'
   | 'trackingMissing'
+  | 'detailMissing'
+  | 'detailDuplicate'
+  | 'detailFilter'
+  | 'detailName'
+  | 'detailID'
 
 function menuType() {
   const { field, string, build } = treeBuilder()
@@ -120,6 +125,33 @@ export function patternMenus(fault?: Fault) {
       fault === 'trackingHeader' ? Buffer.concat([words(1), label('Unexpected')]) : words(0)
     addTable(name, neck ? 11 : 10, [header, ...rows])
   }
+  const selections = [
+    ['17', 'BodyDetail', 'Body options'],
+    ['0', 'FaceDetail', 'Another title'],
+    [
+      fault === 'detailID' ? '0' : '15',
+      'FacePaint01',
+      fault === 'detailName' ? '' : 'Face paint options',
+    ],
+  ]
+  if (fault === 'detailMissing') selections.pop()
+  if (fault === 'detailDuplicate') selections.push(selections[0]!)
+  addTable('cus_selectlist', 44, [
+    words(0),
+    words(0),
+    ...selections.map((entry, i) => {
+      const row = [
+        ...entry,
+        '0',
+        '0',
+        '0',
+        '0',
+        '0',
+        fault === 'detailFilter' && i === 0 ? '1' : '0',
+      ]
+      return Buffer.concat([words(row.length), ...row.map((x) => label(x))])
+    }),
+  ])
   return assembleScene({ prefix, classes: [script, menuType()], objects }).bundle
 }
 

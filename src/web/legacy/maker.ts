@@ -197,6 +197,14 @@ export async function loadMakerTracking(archive: File, signal: AbortSignal) {
   return menus
 }
 
+export async function loadMakerDetailTitles(menus: File, signal: AbortSignal) {
+  if (menus.name !== 'customscenelist.unity3d')
+    throw new Error('Select the base Maker menu archive')
+  const { titles } = await run({ kind: 'makerDetailTitles', source: snapshot(menus) }, signal)
+  signal.throwIfAborted()
+  return titles
+}
+
 export async function loadMakerPatterns(menus: File, characters: File, signal: AbortSignal) {
   if (menus.name !== 'customscenelist.unity3d' || characters.name !== '00.unity3d')
     throw new Error('Select the base Maker menu and character list archives')

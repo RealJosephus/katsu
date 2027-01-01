@@ -27,6 +27,12 @@ const widths = {
   sel_01: 32,
   radio_back: 32,
   radio_check: 32,
+  btnKind: 32,
+  btnKindOn: 32,
+  window_back: 32,
+  thumb_sel: 64,
+  close: 32,
+  Background: 32,
 } as const
 
 const atlasName = 'SpriteAtlasTexture-custom_ui_a-128x128-fmt4'
@@ -46,7 +52,7 @@ const utf8 = new TextDecoder('utf-8', { fatal: true })
 const streamName = 'sharedassets2.assets.resS'
 
 /** Texture2D without a type tree, Unity 5.6.2f1 Windows player. Accept only
- * single-level streamed RGBA32 UI textures from the supplied sibling. */
+ * streamed RGBA32 UI textures from the supplied sibling. */
 function descriptor(bytes: Uint8Array, stream: ByteSource) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length)
   const length = view.getUint32(0, true)
@@ -58,14 +64,15 @@ function descriptor(bytes: Uint8Array, stream: ByteSource) {
   const height = sprite === 'separate' ? 8 : width
   const start = 4 + Math.ceil(length / 4) * 4
   const at = (offset: number) => view.getUint32(start + offset, true)
-  const count = width * height * 4
+  const levels = sprite === 'Background' ? 6 : 1
+  const count = levels === 6 ? 5460 : width * height * 4
   if (
     start + 72 + Math.ceil(streamName.length / 4) * 4 !== bytes.length ||
     at(0) !== width ||
     at(4) !== height ||
     at(8) !== count ||
     at(12) !== 4 ||
-    at(16) !== 1 ||
+    at(16) !== levels ||
     at(24) !== 1 ||
     at(28) !== 2 ||
     at(52) !== 1 ||

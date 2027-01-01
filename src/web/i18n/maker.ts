@@ -105,6 +105,13 @@ export function makerMessages(captions: readonly MakerCaption[]) {
     // Icon-only buttons have no visible caption in the scene.
     menu: { face: 'Face', body: 'Body', ...menu },
     skinLine: one(body + 'tglAll/AllTop/tglSkinLine/imgTglCol/textTgl'),
+    skinDetails: {
+      face: one(face + 'tglAll/AllTop/tglDetailKind/textKindTitle'),
+      body: one(body + 'tglAll/AllTop/tglSkinKind/textKindTitle'),
+      previous: 'Previous detail',
+      next: 'Next detail',
+      close: 'Close',
+    },
     shape(page: MakerPage, field: MakerControl) {
       const result = shapes.get(page)?.get(field)
       if (!result) throw new Error('Unbound Maker caption: ' + page + '/' + field)

@@ -57,3 +57,38 @@ export async function readMakerMenus(
   for (const name of names) if (!found.has(name)) throw new Error('Missing Maker menu: ' + name)
   return found
 }
+
+/** Match the window types configured on the two opening panels. The face
+ * detail panel in this player uses the first face paint window title. */
+export async function readMakerDetailTitles(
+  source: ByteSource,
+  decode: UnityDecoder,
+  signal?: AbortSignal,
+) {
+  const menus = await readMakerMenus(source, ['cus_selectlist'], decode, signal)
+  const data = menus.get('cus_selectlist')!
+  const count = data.count('list')
+  if (count > 4096) throw new RangeError('Oversized Maker selection list')
+  const titles = new Map<string, string>()
+  for (let i = 0; i < count; i++) {
+    const row = 'list[' + i + '].list'
+    if (!data.count(row)) continue
+    if (data.count(row) !== 9) throw new Error('Invalid Maker selection row')
+    const key = data.text(row + '[1]')
+    if (key !== 'FacePaint01' && key !== 'BodyDetail') continue
+    const title = data.text(row + '[2]')
+    if (
+      titles.has(key) ||
+      !title ||
+      title.includes('\0') ||
+      data.text(row + '[0]') !== (key === 'FacePaint01' ? '15' : '17') ||
+      [3, 4, 5, 6, 7, 8].some((index) => data.text(row + '[' + index + ']') !== '0')
+    )
+      throw new Error('Invalid Maker skin detail window: ' + key)
+    titles.set(key, title)
+  }
+  const face = titles.get('FacePaint01'),
+    body = titles.get('BodyDetail')
+  if (!face || !body) throw new Error('Missing Maker skin detail window')
+  return { face, body }
+}

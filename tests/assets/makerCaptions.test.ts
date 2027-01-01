@@ -26,6 +26,8 @@ it('resolves repeated slider captions in sibling order and preserves page-specif
     reset: 'Restore Skin gloss',
   })
   expect(messages.skinLine).toBe('Show skin lines')
+  expect(messages.skinDetails.face).toBe('Face detail type')
+  expect(messages.skinDetails.body).toBe('Body detail type')
   expect(() => makerMessages(labels.filter((row) => row.text !== 'Body detail'))).toThrow('Missing')
   expect(messages.menu.ears).toBe('Ears')
   expect(messages.shape('ears', 'f47')).toEqual({ label: 'Ear size', reset: 'Reset' })

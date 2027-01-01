@@ -27,6 +27,12 @@ export function makerSkinFiles() {
     'sel_01',
     'radio_back',
     'radio_check',
+    'btnKind',
+    'btnKindOn',
+    'window_back',
+    'thumb_sel',
+    'close',
+    'Background',
   ]
   const sprites = ['dd_main03', 'dd_sub03']
   const total = keys.length + sprites.length
@@ -77,13 +83,13 @@ export function makerSkinFiles() {
       ? 128
       : key === 'separate'
         ? 20
-        : key.startsWith('mm_')
+        : key.startsWith('mm_') || key === 'thumb_sel'
           ? 64
           : key === 'sld_thumb_01'
             ? 40
             : 32
     const height = key === 'separate' ? 8 : size
-    const bytes = Buffer.alloc(size * height * 4)
+    const bytes = Buffer.alloc(key === 'Background' ? 5460 : size * height * 4)
     for (let j = 0; j < size * height; j++) {
       bytes.set([index * 20, j % size, Math.floor(j / size), 255], j * 4)
     }
@@ -93,7 +99,7 @@ export function makerSkinFiles() {
       height,
       bytes.length,
       4,
-      1,
+      key === 'Background' ? 6 : 1,
       0,
       1,
       2,

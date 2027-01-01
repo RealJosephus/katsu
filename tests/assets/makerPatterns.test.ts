@@ -2,10 +2,30 @@ import { readFile } from 'node:fs/promises'
 import { expect, it } from 'vitest'
 import { createBlockDecoder } from '../../src/assets/blocks'
 import { readMakerPatterns } from '../../src/assets/makerPatterns'
+import { readMakerDetailTitles } from '../../src/assets/makerMenus'
 import { readMakerTracking } from '../../src/assets/makerTracking'
 import { readEyePatterns } from '../../src/formats/kk/eyePatterns'
 import { memorySource } from '../../src/io/source'
 import { characterList, eyeList, patternMenus } from './patternFixture'
+
+it('matches opening detail titles by configured window type and rejects ambiguous or filtered lists', async () => {
+  const decode = await createBlockDecoder(await readFile('src/assets/generated/blocks.wasm'))
+  expect(await readMakerDetailTitles(memorySource(patternMenus()), decode)).toEqual({
+    face: 'Face paint options',
+    body: 'Body options',
+  })
+  for (const fault of [
+    'detailMissing',
+    'detailDuplicate',
+    'detailFilter',
+    'detailName',
+    'detailID',
+  ] as const) {
+    await expect(readMakerDetailTitles(memorySource(patternMenus(fault)), decode)).rejects.toThrow(
+      'skin detail window',
+    )
+  }
+})
 
 it('matches a reordered Maker list by ID and keeps hidden eye entries out of the menu', async () => {
   const decode = await createBlockDecoder(await readFile('src/assets/generated/blocks.wasm'))

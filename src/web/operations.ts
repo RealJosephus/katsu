@@ -18,6 +18,7 @@ import { readMakerGarmentPatterns } from '../assets/makerGarmentPatterns'
 import { readMakerTextures, readWardrobeTexture } from '../assets/makerTextures'
 import { readMakerPatterns } from '../assets/makerPatterns'
 import { readMakerTracking } from '../assets/makerTracking'
+import { readMakerDetailTitles } from '../assets/makerMenus'
 import { readMakerNeck } from '../assets/makerNeck'
 import { readMakerGaze } from '../assets/makerGaze'
 import { readMakerFace } from '../assets/makerFace'
@@ -112,6 +113,7 @@ export type Request =
       selection?: BundleObjectRef
     }
   | { kind: 'makerTracking'; source: Snapshot }
+  | { kind: 'makerDetailTitles'; source: Snapshot }
   | { kind: 'makerNeck'; source: Snapshot }
   | { kind: 'makerGaze'; source: Snapshot }
   | { kind: 'makerSkin'; source: Snapshot; resource: Snapshot }
@@ -224,6 +226,13 @@ export async function execute(request: Request) {
         decodeUnityBlock,
       )
       return { kind: request.kind, gaze }
+    }
+    case 'makerDetailTitles': {
+      const titles = await readMakerDetailTitles(
+        blobSource(source.blob, source.token, source.version),
+        decodeUnityBlock,
+      )
+      return { kind: request.kind, titles }
     }
     case 'makerTracking': {
       const menus = await readMakerTracking(
