@@ -2,12 +2,29 @@ import { bodyScalars, type MakerShape } from '../../../document/maker'
 import type { PupilKey } from '../../../formats/kk/labels'
 
 export const categories = {
-  face: ['ears', 'chin', 'cheeks', 'eyebrows', 'eyeShape', 'eyes', 'faceShapes'],
-  body: ['upper', 'lower', 'arms', 'legs', 'bodyShapes'],
+  face: ['faceAll', 'ears', 'chin', 'cheeks', 'eyebrows', 'eyeShape', 'eyes', 'faceShapes'],
+  body: ['bodyAll', 'upper', 'lower', 'arms', 'legs', 'bodyShapes'],
+} as const
+
+/** CustomScene selects the first subpage in both groups before showing the face. */
+export const initialMakerSelection = {
+  category: 'face',
+  face: 'faceAll',
+  body: 'bodyAll',
+} as const
+
+export const generalShapes = {
+  faceAll: ['f0', 'f1', 'f2', 'f3', 'f4', 'f5'],
+  bodyAll: ['b0', 'b1'],
 } as const
 
 // The submenu slot stays in the source coordinate system of its category.
 const sections = {
+  faceAll: { slot: 0, fields: [...generalShapes.faceAll, 'face.detailPower'] },
+  bodyAll: {
+    slot: 0,
+    fields: [...generalShapes.bodyAll, 'body.detailPower', 'body.skinGlossPower'],
+  },
   ears: { slot: 1, fields: ['f47', 'f48', 'f49', 'f50', 'f51'] },
   chin: { slot: 2, fields: ['f6', 'f7', 'f8', 'f9', 'f10', 'f11', 'f12', 'f13'] },
   cheeks: { slot: 3, fields: ['f14', 'f15', 'f16', 'f17', 'f18', 'face.cheekGlossPower'] },
@@ -40,7 +57,7 @@ const sections = {
 
 const groups = {
   faceShapes: [
-    ['f0', 'f1', 'f2', 'f3', 'f4', 'f5'],
+    generalShapes.faceAll,
     sections.chin.fields,
     ['f14', 'f15', 'f16', 'f17', 'f18'],
     sections.eyebrows.fields,
@@ -50,7 +67,7 @@ const groups = {
     sections.ears.fields,
   ],
   bodyShapes: [
-    ['b0', 'b1'],
+    generalShapes.bodyAll,
     [
       'b4',
       'b5',

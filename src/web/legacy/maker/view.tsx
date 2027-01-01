@@ -15,6 +15,7 @@ import { pupilKeys } from '../../../formats/kk/labels'
 import { lookControls } from '../../../formats/kk/tracking'
 import type { MakerLookFields } from '../../../document/makerTracking'
 import { DisplayPanel, type MakerBackgrounds } from './display'
+import { GeneralPanel, boundSkinLine, type SkinControls } from './general'
 import { MakerScroll } from './scroll'
 import { makerDirection } from './navigation'
 import type { MakerSkin } from '../../../assets/makerSkin'
@@ -44,6 +45,8 @@ import styles from './maker.css?inline'
 
 export interface MakerOptions {
   readonly skin: MakerSkin
+  /** Field identities from the mounted face and body materials. */
+  readonly skinLighting?: SkinControls
   readonly backgrounds?: MakerBackgrounds
   /** Expose controls only for the character with a live face binding. */
   readonly expressions?: {
@@ -62,7 +65,7 @@ export interface MakerOptions {
   readonly defaults: readonly Asset[]
   readonly messages: MakerMessages
   readonly sliderUnlocker?: SliderLimits
-  /** Restore the owner's open shape panels. These are not the startup menus. */
+  /** Use initialMakerSelection on entry, or restore the owner's open panels. */
   readonly selection: {
     readonly category: MakerCategory
     readonly face: (typeof categories.face)[number]
@@ -241,7 +244,9 @@ function Maker({
   const male = profile?.sex === 0
   const overview = current === 'faceShapes' || current === 'bodyShapes' ? current : undefined
   const groups = overview ? overviewGroups(overview, male) : undefined
+  const skinLine = boundSkinLine(fields, options.skinLighting)
   const complete = (id: MakerPage) =>
+    ((id !== 'faceAll' && id !== 'bodyAll') || !!skinLine) &&
     (id !== 'eyes' || !!foreground || !!pupils) &&
     pages[id].fields.every((field) => fields?.has(field) && profile?.has(field))
   function slider(id: MakerControl) {
@@ -348,7 +353,16 @@ function Maker({
                   aria-label={messages.menu[current]}
                   key={item.id + '/' + item.asset.source.version + '/' + current}
                 >
-                  {groups && overview ? (
+                  {skinLine && (current === 'faceAll' || current === 'bodyAll') ? (
+                    <GeneralPanel
+                      page={current}
+                      height={!male || !!options.expandMaleMaker?.height}
+                      slider={slider}
+                      workspace={workspace}
+                      lines={skinLine}
+                      label={messages.skinLine}
+                    />
+                  ) : groups && overview ? (
                     <MakerScroll
                       memory={memory}
                       name={overview}

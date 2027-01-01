@@ -4,6 +4,8 @@ import { categories, pages, type MakerControl } from '../../src/web/legacy/maker
 
 // The English captions below belong to this generated test scene.
 const names = {
+  faceAll: 'General face',
+  bodyAll: 'General body',
   faceShapes: 'All shapes',
   bodyShapes: 'All shapes',
   ears: 'Ears',
@@ -20,6 +22,9 @@ const names = {
 const controls: Record<MakerControl, string> = {
   ...pupilLabels,
   'face.cheekGlossPower': 'Cheek gloss',
+  'face.detailPower': 'Face detail',
+  'body.detailPower': 'Body detail',
+  'body.skinGlossPower': 'Skin gloss',
   'body.bustSoftness': 'Bust softness',
   'body.bustWeight': 'Bust weight',
   'body.areolaSize': 'Areola size',
@@ -151,13 +156,14 @@ function scene() {
     const parent = tree.add(category === 'face' ? '00_FaceTop' : '01_BodyTop')
     const groups =
       category === 'face'
-        ? ['Ear', 'Chin', 'Cheek', 'Eyebrow', 'Eye01', 'Eye02', 'Shape']
-        : ['Upper', 'Lower', 'Arm', 'Leg', 'Shape']
+        ? ['All', 'Ear', 'Chin', 'Cheek', 'Eyebrow', 'Eye01', 'Eye02', 'Shape']
+        : ['All', 'Upper', 'Lower', 'Arm', 'Leg', 'Shape']
     for (const [index, page] of categories[category].entries()) {
       const group = groups[index]!
       const button = parent.add('tgl' + group)
       button.path('imgOff/textSubMenu').text = names[page]
       const panel = button.add(group + 'Top')
+      if (page === 'bodyAll') panel.path('tglSkinLine/imgTglCol/textTgl').text = 'Show skin lines'
       const rows = group === 'Shape' ? panel.path('Scroll View/Viewport/Content') : panel
       if (group === 'Shape') {
         rows.path('txtExplanation/textMsg').text = 'All shape adjustments are collected here.'
@@ -170,12 +176,19 @@ function scene() {
           ? [...Object.keys(pupilLabels), 'tone', 'position', 'size']
           : pages[page].fields
       for (const field of fields) {
-        const row = rows.add(field.startsWith('body.') ? 'sldTempZ' : 'sldTemp')
-        row.add(page === 'eyes' ? 'textSld' : 'textShape').text =
+        const row = rows.add(
+          group === 'Shape' && field.startsWith('body.') ? 'sldTempZ' : 'sldTemp',
+        )
+        const material = group === 'All' && field.includes('.')
+        row.add(page === 'eyes' || material ? 'textSld' : 'textShape').text =
           field === 'f11' && page === 'faceShapes'
             ? 'Overview chin tip'
-            : (controls[field as MakerControl] ?? field)
-        row.path('Button/textDef').text = 'Reset'
+            : field === 'f0' && page === 'faceAll'
+              ? 'Whole face width'
+              : (controls[field as MakerControl] ?? field)
+        row.path('Button/textDef').text = material
+          ? 'Restore ' + controls[field as MakerControl]
+          : 'Reset'
       }
       if (page === 'eyebrows' || page === 'eyes') {
         const radio = panel.add(page === 'eyes' ? 'rbEyeForground' : 'rbEyebrowForground')

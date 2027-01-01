@@ -18,7 +18,7 @@ declare global {
 async function openMaker(
   page: Page,
   unlock = false,
-  overview = false,
+  overview: boolean | 'female' | 'male' | 'expandedMale' = false,
   images?: 'empty' | 'gallery',
   expression?: 'stock' | 'sidebar' | 'patterns' | 'foreground' | 'tracking',
   pupils = false,
@@ -26,8 +26,20 @@ async function openMaker(
   await page.setViewportSize({ width: 1920, height: 1080 })
   await openRuntime(page)
   const { assets, resource } = makerSkinFiles()
+  const opening = typeof overview === 'string' ? overview : undefined
   await page.evaluate(
-    async ({ index, stream, scene, card, unlock, images, expression, patterns, pupils }) => {
+    async ({
+      index,
+      stream,
+      scene,
+      card,
+      unlock,
+      images,
+      expression,
+      patterns,
+      pupils,
+      opening,
+    }) => {
       const path = '/web/legacy/maker.js'
       const {
         loadMakerTracking,
@@ -35,6 +47,7 @@ async function openMaker(
         loadMakerPatterns,
         loadMakerSkin,
         loadMakerMessages,
+        initialMakerSelection,
         mountMakerShapes,
       }: typeof import('../src/web/legacy/maker') = await import(path)
       const controller = new AbortController()
@@ -60,6 +73,12 @@ async function openMaker(
       const source = new File([Uint8Array.from(card)], 'Character.png')
       const { loaded } = await window.runtime.openFiles(w, [source], signal)
       const original = loaded[0]!
+      async function skinControls() {
+        const path = '/document/makerSkinLighting.js'
+        const { bindSkinLighting }: typeof import('../src/document/makerSkinLighting') =
+          await import(path)
+        return bindSkinLighting(original).fields
+      }
       async function trackingFields() {
         const path = '/document/makerTracking.js'
         const { bindLookControls }: typeof import('../src/document/makerTracking') = await import(
@@ -124,7 +143,13 @@ async function openMaker(
         {
           defaults: [asset],
           messages,
-          selection: { category: 'face', face: 'ears', body: 'upper' },
+          selection: opening
+            ? initialMakerSelection
+            : { category: 'face', face: 'ears', body: 'upper' },
+          ...(opening && { skinLighting: await skinControls() }),
+          ...(opening === 'expandedMale' && {
+            expandMaleMaker: { height: true, underhair: true, compatibility: true },
+          }),
           ...(expression && {
             expressions: {
               asset: original,
@@ -167,6 +192,7 @@ async function openMaker(
       images,
       expression,
       pupils,
+      opening,
       card: Array.from(
         expression === 'tracking'
           ? trackingCard({ eyesYure: false }, 'KK', {
@@ -179,7 +205,7 @@ async function openMaker(
             })
           : sampleCard(
               'KK',
-              overview,
+              !!overview,
               expression
                 ? encode(
                     {
@@ -212,12 +238,153 @@ async function openMaker(
                     }),
                   }
                 : undefined,
+              opening ? { drawAddLine: opening !== 'female' } : undefined,
+              undefined,
+              undefined,
+              opening && opening !== 'female' ? 0 : 1,
             ),
       ),
       unlock,
     },
   )
-  await expect(page.getByRole('slider')).toHaveCount(expression ? 7 : 5)
+  await expect(page.getByRole('slider')).toHaveCount(expression || opening ? 7 : 5)
+}
+
+test('shares the opening face and body controls with the overviews and persists skin edits', async ({
+  page,
+}) => {
+  await openMaker(page, false, 'female')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const panel = page.locator('.kk-properties')
+  const sliders = panel.getByRole('slider')
+  const boxes = panel.getByRole('textbox')
+  const edit = async (row: number, value: string) => {
+    await boxes.nth(row).fill(value)
+    await boxes.nth(row).press('Enter')
+  }
+  await expect(button('General face')).toHaveAttribute('aria-pressed', 'true')
+  expect(await button('General face').boundingBox()).toEqual({
+    x: 4,
+    y: 96,
+    width: 120,
+    height: 32,
+  })
+  expect(await panel.boundingBox()).toEqual({ x: 148, y: 96, width: 456, height: 420 })
+  const face = ['37', '42', '51', '59', '61', '72', '91']
+  for (const [i, y] of [206, 242, 278, 314, 350, 386, 488].entries()) {
+    expect(await sliders.nth(i).boundingBox()).toEqual({ x: 324, y, width: 144, height: 20 })
+    await edit(i, face[i]!)
+  }
+  await expect(boxes.nth(3)).toHaveValue('58')
+  await button('Restore Face detail').click()
+  await expect(boxes.last()).toHaveValue('25')
+  await page.evaluate(() => window.makerDocument.undo())
+  await expect(boxes.last()).toHaveValue('91')
+  await button('All shapes').click()
+  for (const [i, text] of ['37', '42', '51', '58', '61', '72'].entries())
+    await expect(boxes.nth(i)).toHaveValue(text)
+  await edit(0, '73')
+  await button('General face').click()
+  await expect(boxes.first()).toHaveValue('73')
+  await button('Body').click()
+  await expect(button('General body')).toHaveAttribute('aria-pressed', 'true')
+  await expect(sliders).toHaveCount(4)
+  expect(await panel.boundingBox()).toEqual({ x: 148, y: 96, width: 456, height: 390 })
+  for (const [i, y] of [104, 140, 292, 418].entries()) {
+    expect(await sliders.nth(i).boundingBox()).toEqual({ x: 324, y, width: 144, height: 20 })
+    await edit(i, ['42', '55', '19', '89'][i]!)
+  }
+  const line = page.getByRole('checkbox', { name: 'Show skin lines' })
+  expect(await line.boundingBox()).toEqual({ x: 156, y: 454, width: 24, height: 24 })
+  await line.press('Space')
+  await expect(line).not.toBeChecked()
+  await line.press('Enter')
+  await expect(line).toBeChecked()
+  await line.press('ArrowUp')
+  await expect(sliders.nth(2)).toBeFocused()
+  await line.press('d')
+  await expect(sliders.last()).toBeFocused()
+  await page.evaluate(() => window.makerDocument.undo())
+  await expect(line).not.toBeChecked()
+  await page.evaluate(() => window.makerDocument.redo())
+  await expect(line).toBeChecked()
+  await button('All shapes').click()
+  await expect(boxes.first()).toHaveValue('42')
+  await expect(boxes.nth(1)).toHaveValue('55')
+  await button('Minimum').click()
+  await button('General body').click()
+  await expect(boxes.first()).toHaveValue('0')
+  await expect(boxes.nth(2)).toHaveValue('19')
+  await expect(boxes.last()).toHaveValue('89')
+  await expect(line).toBeChecked()
+  await page.evaluate(() => window.makerDocument.undo())
+  await expect(boxes.first()).toHaveValue('42')
+  const saved = await page.evaluate(async () => {
+    const w = window.makerDocument
+    const item = w.selected!
+    const { snapshot, changes, run } = window.runtime
+    const signal = new AbortController().signal
+    const edits = changes(item)
+    const { copy } = await run({ kind: 'copy', source: item.asset.source, edits }, signal)
+    const { asset } = await run(
+      { kind: 'open', source: snapshot(copy), name: 'Edited.png' },
+      signal,
+    )
+    w.add([asset])
+    return Object.fromEntries(
+      edits.map(({ field }) => [field, asset.fields.find((f) => f.id === field)!.value]),
+    )
+  })
+  expect(saved).toEqual({
+    f0: Math.fround(0.73),
+    f1: Math.fround(0.42),
+    f2: Math.fround(0.51),
+    f3: Math.fround(0.59),
+    f4: Math.fround(0.61),
+    f5: Math.fround(0.72),
+    'face.detailPower': Math.fround(0.91),
+    b0: Math.fround(0.42),
+    b1: Math.fround(0.55),
+    'body.detailPower': Math.fround(0.19),
+    'body.skinGlossPower': Math.fround(0.89),
+    'body.drawAddLine': 1,
+  })
+  // The new character requires its own live material bindings.
+  await expect(button('General body')).toHaveCount(0)
+  await expect(line).toHaveCount(0)
+  await page.evaluate(() => window.makerDocument.select(window.makerDocument.items[0]!.id))
+  await expect(line).toBeChecked()
+})
+
+for (const profile of ['male', 'expandedMale'] as const) {
+  test('uses the correct height row on the opening body panel for ' + profile, async ({ page }) => {
+    const expanded = profile === 'expandedMale'
+    await openMaker(page, expanded, profile)
+    await page.getByRole('button', { name: 'Body', exact: true }).click()
+    const height = page.getByRole('textbox', { name: 'Height (%)', exact: true })
+    await expect(height).toHaveCount(expanded ? 1 : 0)
+    await expect(page.getByRole('checkbox', { name: 'Show skin lines' })).toBeChecked()
+    const head = page.getByRole('slider', { name: 'Head size' })
+    expect(await head.boundingBox()).toEqual({
+      x: 324,
+      y: expanded ? 140 : 104,
+      width: 144,
+      height: 20,
+    })
+    await head.press('ArrowDown')
+    await expect(head).toBeFocused()
+    if (expanded) {
+      await height.fill('127')
+      await height.press('Enter')
+      await expect(height).toHaveValue('127')
+    }
+    await page.getByRole('button', { name: 'All shapes' }).click()
+    await expect(height).toHaveCount(0)
+    await page.getByRole('button', { name: 'General body' }).click()
+    if (expanded) await expect(height).toHaveValue('127')
+    await page.getByRole('checkbox', { name: 'Show skin lines' }).click()
+    await expect(page.getByRole('checkbox', { name: 'Show skin lines' })).not.toBeChecked()
+  })
 }
 
 test('loads both shape menus in native positions and saves one field through a worker', async ({

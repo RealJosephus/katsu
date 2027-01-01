@@ -1,8 +1,16 @@
 import type { MakerCaption } from '../../assets/makerCaptions'
 import { pupilKeys } from '../../formats/kk/labels'
-import { categories, pages, type MakerControl, type MakerPage } from '../legacy/maker/pages'
+import {
+  categories,
+  generalShapes,
+  pages,
+  type MakerControl,
+  type MakerPage,
+} from '../legacy/maker/pages'
 
 const panels = {
+  faceAll: 'All',
+  bodyAll: 'All',
   ears: 'Ear',
   chin: 'Chin',
   cheeks: 'Cheek',
@@ -53,7 +61,15 @@ export function makerMessages(captions: readonly MakerCaption[]) {
       // Eye02 has three more gradient sliders after the first six.
       const fields = page === 'eyes' ? pupilKeys : pages[page].fields
       const count = page === 'eyes' ? 9 : fields.length
-      const names = labels(root + (page === 'eyes' ? 'textSld' : 'textShape'), count)
+      // The opening panels use different caption components for the shape
+      // group and the following material sliders. Reset buttons span both.
+      const shapeCount = page === 'faceAll' || page === 'bodyAll' ? generalShapes[page].length : 0
+      const names = shapeCount
+        ? [
+            ...labels(root + 'textShape', shapeCount),
+            ...labels(root + 'textSld', count - shapeCount),
+          ]
+        : labels(root + (page === 'eyes' ? 'textSld' : 'textShape'), count)
       const resets = labels(root + 'Button/textDef', count)
       shapes.set(
         page,
@@ -88,6 +104,7 @@ export function makerMessages(captions: readonly MakerCaption[]) {
     language: 'ja',
     // Icon-only buttons have no visible caption in the scene.
     menu: { face: 'Face', body: 'Body', ...menu },
+    skinLine: one(body + 'tglAll/AllTop/tglSkinLine/imgTglCol/textTgl'),
     shape(page: MakerPage, field: MakerControl) {
       const result = shapes.get(page)?.get(field)
       if (!result) throw new Error('Unbound Maker caption: ' + page + '/' + field)

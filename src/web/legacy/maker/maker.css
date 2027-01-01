@@ -229,6 +229,34 @@
   opacity: 0.502;
   border-image: var(--kk-separate) 3 4 4 fill / 3px 4px 4px stretch;
 }
+/* Keep the original offsets around the head, bone, detail and color controls. */
+.kk-maker .kk-face-all {
+  padding-top: 92px;
+}
+.kk-maker .kk-body-all > .kk-divider + .kk-divider {
+  margin-top: 40px;
+}
+.kk-maker .kk-detail {
+  padding-top: 56px;
+}
+.kk-maker .kk-gloss {
+  padding-top: 80px;
+}
+.kk-maker .kk-skin-line {
+  padding: 8px;
+}
+.kk-maker .kk-skin-line label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 176px;
+  height: 24px;
+  white-space: nowrap;
+}
+.kk-maker .kk-skin-line input {
+  width: 24px;
+  height: 24px;
+}
 .kk-maker .kk-foreground {
   display: grid;
   align-items: center;
@@ -551,11 +579,16 @@
 .kk-maker .kk-no-blink input {
   width: 20px;
   height: 20px;
+}
+.kk-maker .kk-skin-line input,
+.kk-maker .kk-no-blink input {
   background: var(--kk-toggle_back) center / contain no-repeat;
 }
+.kk-maker .kk-skin-line input:checked,
 .kk-maker .kk-no-blink input:checked {
   background-image: var(--kk-toggle_check), var(--kk-toggle_back);
 }
+.kk-maker .kk-skin-line:hover input,
 .kk-maker .kk-no-blink:hover input {
   filter: brightness(0.9608);
 }

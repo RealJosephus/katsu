@@ -9,6 +9,24 @@ it('resolves repeated slider captions in sibling order and preserves page-specif
   const bytes = makerSceneFile()
   const labels = await readMakerCaptions(memorySource(bytes))
   const messages = makerMessages(labels)
+  expect(messages.menu.faceAll).toBe('General face')
+  expect(messages.menu.bodyAll).toBe('General body')
+  expect(messages.shape('faceAll', 'f0').label).toBe('Whole face width')
+  expect(messages.shape('faceShapes', 'f0').label).toBe('Face width')
+  expect(messages.shape('faceAll', 'face.detailPower')).toEqual({
+    label: 'Face detail',
+    reset: 'Restore Face detail',
+  })
+  expect(messages.shape('bodyAll', 'body.detailPower')).toEqual({
+    label: 'Body detail',
+    reset: 'Restore Body detail',
+  })
+  expect(messages.shape('bodyAll', 'body.skinGlossPower')).toEqual({
+    label: 'Skin gloss',
+    reset: 'Restore Skin gloss',
+  })
+  expect(messages.skinLine).toBe('Show skin lines')
+  expect(() => makerMessages(labels.filter((row) => row.text !== 'Body detail'))).toThrow('Missing')
   expect(messages.menu.ears).toBe('Ears')
   expect(messages.shape('ears', 'f47')).toEqual({ label: 'Ear size', reset: 'Reset' })
   expect(messages.shape('ears', 'f51').label).toBe('Lower ear shape')
