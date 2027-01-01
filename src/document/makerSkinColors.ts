@@ -1,4 +1,4 @@
-import { linearMakerChannel } from './makerColor'
+import { linearMakerChannel } from '../scene/makerColor'
 import { skinChannels, skinColorKeys, type SkinColorKey } from '../formats/kk/skinColors'
 import { makerFields, makerValue } from './maker'
 import type { Asset, Workspace } from './workspace'

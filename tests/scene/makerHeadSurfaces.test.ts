@@ -1,0 +1,220 @@
+import { readFile } from 'node:fs/promises'
+import { expect, it } from 'vitest'
+import { createDecoders } from '../../src/assets/blocks'
+import { memorySource } from '../../src/io/source'
+import { readMakerHeadRig } from '../../src/scene/makerHead'
+import { mountMakerHead } from '../../src/scene/makerHeadMount'
+import type { HeadMaterial } from '../../src/scene/makerHeadMaterials'
+import { bindMakerFaceLines } from '../../src/scene/makerFaceLines'
+import { bindMakerHeadMouth } from '../../src/scene/makerHeadMouth'
+import { headProperties } from '../../src/scene/makerHeadSurface'
+import { headMasks, headPose, headSurfaceFixture, selection } from '../assets/headFixture'
+
+const features = {
+  headId: 200,
+  eyebrowId: 1,
+  noseId: 4,
+  eyelineUpId: 7,
+  eyelineDownId: 21,
+  eyebrowColor: [0.5, 0.25, 1, 0.75],
+  eyelineColor: [0, 0.5, 1, 0.25],
+  eyelineUpWeight: 0.125,
+  doubleTooth: false,
+} as const
+const skin = [0.6, 0.5, 0.2, 0.75] as const
+
+// Start from a mounted cross-file skin. Give each test renderer its own
+// shader table, including an unbound texture and a non-identity transform.
+async function fixture() {
+  const { head, materials, textures } = headSurfaceFixture()
+  const { block, texture } = await createDecoders(
+    await readFile('src/assets/generated/blocks.wasm'),
+  )
+  const rig = await readMakerHeadRig(
+    memorySource(head),
+    memorySource(headMasks()),
+    selection(200),
+    block,
+    undefined,
+    {
+      compressed: true,
+      dependencies: [memorySource(materials), memorySource(textures)],
+      expand: async (...a) => texture(...a),
+    },
+  )
+  const nodes = headPose().map((n) => ({ ...n, local: Float32Array.from(n.local) }))
+  const mounted = mountMakerHead(rig, nodes, 1, 0)
+  const source = [...mounted.renderers.values()][0]!
+  const base = source.materials![0]!
+  const saved = base.images[0]!
+  const image = { ...saved.texture, repeat: false, srgb: true, anisotropy: 2 }
+  const lineMaps = {
+    eyebrow: image,
+    nose: null,
+    upper: { ...image },
+    shadow: { ...image },
+    lower: { ...image },
+  }
+  function slot(program: string, queue: number, tongue = false): HeadMaterial {
+    const { shader, material } = base
+    const properties: typeof shader.properties = []
+    function key(name: string, type: number) {
+      const property =
+        properties.push({
+          ...shader.properties[0]!,
+          name,
+          type,
+          dimension: 2,
+          defaultTexture: 'black',
+        }) - 1
+      return { name, property }
+    }
+    const item = program === 'main_item'
+    const images: HeadMaterial['images'][number][] = []
+    const textures = (
+      item
+        ? ['_MainTex', '_DetailMask', '_ColorMask', '_NormalMap', '_LineMask', '_AnotherRamp']
+        : ['_MainTex']
+    ).map((name, i) => {
+      const empty = item && ((i === 0 && tongue) || (i === 3 && !tongue) || i > 3)
+      const value = material.textures[empty ? 1 : 0]!.value
+      images.push(empty ? null : { ...saved, texture: { ...image, srgb: i === 0 } })
+      return { ...key(name, 4), value: { ...value, scaleOffset: [1, 0.5, 0.125, 0] as const } }
+    })
+    const colors = (
+      item ? ['_Color', '_Color2', '_Color3', '_ShadowColor', '_Clock'] : ['_Color', '_shadowcolor']
+    ).map((name) => ({
+      ...key(name, name === '_Clock' ? 1 : 0),
+      value: [0.5, 0, 1, 1] as const,
+    }))
+    const scalars = item
+      ? [
+          '_LineWidthS',
+          '_SpeclarHeight',
+          '_SpecularPower',
+          '_notusetexspecular',
+          '_rimpower',
+          '_rimV',
+          '_ShadowExtend',
+          '_ShadowExtendAnother',
+          '_AnotherRampFull',
+          '_DetailBLineG',
+          '_DetailRLineR',
+        ]
+      : []
+    const floats = ['_Cutoff', ...scalars].map((name, i) => ({
+      ...key(name, 3),
+      value: i ? i / 16 : 0.5,
+    }))
+    return {
+      material: { ...material, queue, textures, colors, floats },
+      shader: { ...shader, name: 'Shader Forge/' + program, properties },
+      images,
+    }
+  }
+  mounted.renderers.clear()
+  function add(rendererId: bigint, name: string, casting: number, ...entries: HeadMaterial[]) {
+    const rig = { ...source.part.rig, rendererId, shadows: { casting, receive: true } }
+    const { mesh } = source.part
+    const submeshes = [{ ...mesh.submeshes[0]!, firstIndex: 0, indexCount: mesh.indices.length }]
+    mounted.renderers.set(rendererId, {
+      ...source,
+      materials: entries,
+      part: { ...source.part, rig, mesh: { ...mesh, submeshes } },
+      node: { ...source.node, name, layer: 10, activeInHierarchy: true },
+      geometry: { ...source.geometry, name },
+    })
+  }
+  const eye = (queue: number) => slot('toon_eyew_lod0', queue)
+  add(1n, 'cf_O_mayuge', 0, eye(2900))
+  add(2n, 'cf_O_noseline', 1, slot('toon_nose_lod0', 3000))
+  add(3n, 'cf_O_eyeline', 1, eye(2903), eye(2902))
+  add(4n, 'cf_O_eyeline_low', 1, eye(2903))
+  const tooth = slot('main_item', 2450)
+  add(5n, 'cf_O_tooth', 0, tooth)
+  add(6n, 'cf_O_canine', 1, tooth)
+  add(7n, 'o_tang', 1, slot('main_item', 2450, true))
+  return { mounted, lineMaps, tooth }
+}
+
+it('shares upper geometry but preserves independent maps, queues, tints and casting state', async () => {
+  const { mounted, lineMaps } = await fixture()
+  const lines = bindMakerFaceLines(mounted, { features, textures: lineMaps }, skin, 'forced')
+  expect([...lines.keys()]).toEqual([1n, 2n, 3n, 4n])
+  const [upper, shadow] = lines.get(3n)!.surfaces
+  expect(upper!.indices).toBe(shadow!.indices)
+  expect(upper!.albedo).toBe(lineMaps.upper)
+  expect(shadow!.albedo).toBe(lineMaps.shadow)
+  expect(upper).toMatchObject({
+    queue: 2903,
+    layer: 'eyeline',
+    castEyeShadows: true,
+    maxAnisotropy: 8,
+    scaleOffset: [1, 0.5, 0.125, 0],
+  })
+  expect(upper!.tint[1]).toBeCloseTo(0.214041, 6)
+  expect(upper!.tint[3]).toBe(0.25)
+  expect(shadow).toMatchObject({
+    queue: 2902,
+    layer: 'eyelineShadow',
+    tint: skin,
+    castEyeShadows: true,
+  })
+  expect(lines.get(1n)!.surfaces[0]).toMatchObject({ layer: 'brow', castEyeShadows: false })
+  const nose = lines.get(2n)!.surfaces[0]!
+  expect(nose.albedo).toBeUndefined()
+  expect(nose.castEyeShadows).toBeUndefined()
+  const changed = bindMakerFaceLines(
+    mounted,
+    { features: { ...features, noseId: 0 }, textures: { ...lineMaps, nose: lineMaps.eyebrow } },
+    skin,
+    'disabled',
+  )
+  expect(changed.get(2n)!.surfaces[0]).toMatchObject({ maxAnisotropy: 1, layer: 'nose' })
+})
+
+it('keeps the tongue normal, the raw clock vector and renderer-specific tooth switches', async () => {
+  const { mounted } = await fixture()
+  expect([...bindMakerHeadMouth(mounted, features).keys()]).toEqual([5n, 7n])
+  const mouth = bindMakerHeadMouth(mounted, { ...features, doubleTooth: true })
+  const tooth = mouth.get(5n)!.surfaces[0]!,
+    canine = mouth.get(6n)!.surfaces[0]!,
+    tongue = mouth.get(7n)!.surfaces[0]!
+  expect(tooth.albedo).toBe(canine.albedo)
+  expect(tooth.tint[0]).toBeCloseTo(0.214041, 6)
+  expect(tooth.item).toMatchObject({
+    castShadows: false,
+    receiveShadows: true,
+    clock: [0.5, 0, 1, 1],
+    specularHeight: 2 / 16,
+    detailRamp: 11 / 16,
+  })
+  expect(canine.item?.castShadows).toBe(true)
+  expect(tongue.albedo).toBeUndefined()
+  expect(tongue.item?.normal?.image.srgb).toBe(false)
+  expect(tongue.item?.line).toBeUndefined()
+})
+
+it('rejects a stale head, missing line maps, duplicate properties and partial mip chains', async () => {
+  const { mounted, lineMaps, tooth } = await fixture()
+  expect(() => bindMakerHeadMouth(mounted, { ...features, headId: 0 })).toThrow('selection')
+  expect(() =>
+    bindMakerFaceLines(
+      mounted,
+      { features: { ...features, noseId: 2 }, textures: lineMaps },
+      skin,
+      'forced',
+    ),
+  ).toThrow('selection')
+  const { floats } = tooth.material
+  const duplicate = { ...tooth, material: { ...tooth.material, floats: [...floats, floats[0]!] } }
+  expect(() => headProperties(duplicate, 'main_item').scalar('_Cutoff')).toThrow('property')
+  const images = [...tooth.images]
+  images[0] = { ...images[0]!, nextLevel: 1 }
+  expect(() => headProperties({ ...tooth, images }, 'main_item').map('_MainTex')).toThrow('map')
+  expect(() => headProperties(tooth, 'main_item').color('_Clock')).toThrow('property')
+  mounted.renderers.delete(3n)
+  expect(() =>
+    bindMakerFaceLines(mounted, { features, textures: lineMaps }, skin, 'forced'),
+  ).toThrow('head part')
+})

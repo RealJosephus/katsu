@@ -1,7 +1,7 @@
 import { garmentComponents, garmentGroup } from '../formats/kk/garmentColors'
 import type { MakerGarmentDye } from '../scene/makerGarmentBase'
 import { makerFields, makerValue } from './maker'
-import { linearMakerChannel } from './makerColor'
+import { linearMakerChannel } from '../scene/makerColor'
 import type { Asset, Workspace } from './workspace'
 
 /** A subpart belongs to the top, which owns all four color groups. */

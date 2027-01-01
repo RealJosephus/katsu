@@ -24,6 +24,8 @@ export {
 export { WardrobeIndex } from '../../assets/wardrobeIndex'
 export { createMakerBoneList, type MakerBoneList } from '../../scene/wardrobeBones'
 export { mountMakerHead } from '../../scene/makerHeadMount'
+export { bindMakerFaceLines } from '../../scene/makerFaceLines'
+export { bindMakerHeadMouth } from '../../scene/makerHeadMouth'
 export { accessoryReferences } from '../../formats/kk/wardrobeParent'
 export type { WardrobeMount } from '../../scene/wardrobeMount'
 export {

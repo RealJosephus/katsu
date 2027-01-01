@@ -20,7 +20,7 @@ export interface HeadMaterialInputs {
   readonly expand: ExpandMakerTexture
 }
 
-interface HeadMaterial {
+export interface HeadMaterial {
   readonly material: UnityMaterial
   readonly shader: ShaderDeclaration
   /** One entry per saved texture property, including unassigned slots. */
