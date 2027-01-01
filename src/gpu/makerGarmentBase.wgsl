@@ -23,7 +23,10 @@ fn dye(uv: vec2f, i: u32, pattern: texture_2d<f32>, filtering: sampler) -> vec3f
     let coord = transform(uv * (20.0 - 19.0 * control), dyes.patternST[i]);
     let amount = textureSample(pattern, filtering, coord).r;
     let accent = dyes.accents[i];
-    return accent.rgb + (dyes.colors[i].rgb - accent.rgb) * max(amount, 1.0 - accent.a);
+    // Keep the original multiply-add. Rounding the product first can cross
+    // an sRGB byte boundary and change the following mip levels.
+    let weight = max(amount, 1.0 - accent.a);
+    return fma(vec3f(weight), dyes.colors[i].rgb - accent.rgb, accent.rgb);
 }
 
 @fragment
