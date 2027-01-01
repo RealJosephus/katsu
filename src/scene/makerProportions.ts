@@ -6,6 +6,7 @@ import { makerBodyTracks } from './makerBodyTracks'
 import { bindMakerBodyHits } from './makerBodyHits'
 import { bindMakerBodyShape } from './makerBodyShape'
 import { bindMakerSkirtShape } from './makerSkirtShape'
+import { bindMakerBustShape } from './makerBustShape'
 
 /** Original high-poly body skeleton. Resolve the transforms before
  * attachments can introduce additional nodes with the same names. */
@@ -78,6 +79,7 @@ export function bindMakerProportions(
   const shape = bindMakerBodyShape(tracks)
   const hits = bindMakerBodyHits(tracks)
   const skirt = bindMakerSkirtShape(tracks)
+  const bust = bindMakerBustShape(tracks)
 
   return {
     targets,
@@ -105,6 +107,7 @@ export function bindMakerProportions(
       shape(factors, local)
       hits(factors, local)
       skirt(factors, local)
+      for (const apply of bust) apply(factors, local)
 
       // The high-poly controller restores these three axes after every
       // Animator evaluation, even when no shape control has changed.

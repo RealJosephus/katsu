@@ -42,4 +42,10 @@ export function setBodyScale(out: Float64Array, offset: number, x: number, y: nu
   out[offset + 7] = f(x)
   out[offset + 8] = f(y)
   out[offset + 9] = f(z)
+  if (
+    !Number.isFinite(out[offset + 7]) ||
+    !Number.isFinite(out[offset + 8]) ||
+    !Number.isFinite(out[offset + 9])
+  )
+    throw new Error('Non-finite Maker body scale')
 }

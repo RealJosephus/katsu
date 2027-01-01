@@ -30,6 +30,25 @@ export function makerShapeFixture() {
     for (const part of ['siri', 'shoulder', 'arm']) names.push('cf_hit_' + part + '_' + side)
   names.push('cf_d_sk_top')
   for (let i = 0; i < 8; i++) names.push('cf_d_sk_0' + i + '_00')
+  for (const side of ['L', 'R']) {
+    for (const part of [
+      's_bust00',
+      'd_bust01',
+      'd_bust02',
+      'd_bust03',
+      's_bust01',
+      's_bust02',
+      's_bust03',
+      'hit_bust02',
+      'd_bnip01',
+      's_bnip01',
+      's_bnip025',
+      's_bnip015',
+      's_bnip02',
+      's_bnipacc',
+    ])
+      names.push('cf_' + part + '_' + side)
+  }
   const nodes = names.map((name, i) => ({
     name,
     parent: i === 0 ? -1 : 0,
@@ -156,6 +175,33 @@ export function makerShapeFixture() {
     bind('sk_0' + i + '_00', 23, 2, 3, 4, 5)
     bind('sk_0' + i + '_01', 25, 2, 5)
   }
+  bind('bust_ty', 5, 1, 2)
+  bind('bust00_aid03_sz', 15, 2)
+  bind('bust00_aid02_sz', 17, 2)
+  bind('bust_L_ry', 6, 2, 4)
+  bind('bust_R_ry', 6, 4)
+  bind('bust_rx', 8, 2, 3)
+  bind('bust_L_tx', 7, 0)
+  bind('bust_R_tx', 7, 0)
+  bind('bust01_size', 4, 1, 2, 3, 4, 6, 7, 8)
+  bind('bust02_size', 4, 1, 2, 3, 6, 7, 8)
+  bind('bust_tz', 9, 2, 6, 7, 8)
+  bind('bust03_size', 4, 1, 2, 3, 6, 7, 8)
+  bind('bust01_shape1', 10, 0, 2, 4, 6, 7)
+  bind('bust02_shape1', 10, 0, 2, 4, 6, 7, 8)
+  bind('bust03_shape1', 10, 2, 6, 7, 8)
+  bind('hit_bust_shape1', 4, 0, 1, 2, 6, 7, 8)
+  bind('hit_bust_shape2', 9, 2, 6, 7, 8)
+  bind('bnip01', 11, 0, 2, 6, 7, 8)
+  bind('bnip01_size', 4, 2, 6, 7, 8)
+  bind('d_bnip01_size', 4, 6, 7, 8)
+  bind('bnip02_size', 4, 2)
+  bind('bnip02_size', 12, 7, 8)
+  bind('bnip015_size', 4, 2, 6)
+  bind('bnip015_size', 11, 7, 8)
+  bind('bnip02', 13, 2, 6, 7, 8)
+  bind('bnipacc_stand', 13, 2)
+  bind('bnipacc_size', 4, 6, 7, 8)
   const curves: MakerCurves = {
     body: { tracks, bindings },
     head: { tracks: new Map(), bindings: [] },
