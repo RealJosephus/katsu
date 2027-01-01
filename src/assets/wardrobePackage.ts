@@ -5,13 +5,21 @@ import { libraryPath } from '../formats/kk/pluginList'
 import { readWardrobeList } from '../formats/kk/wardrobeList'
 import type { ByteSource, Span } from '../io/source'
 
+export interface WardrobeMember {
+  readonly kind: 'bundle' | 'image'
+  readonly ordinal: number
+  readonly offset: number
+  readonly record: Span
+  readonly path: string
+}
+
 export interface WardrobeTarget {
   readonly bundle: string
   readonly asset: string
-  /** Present for a complete logical locator, including external bundles. */
+  /** Selected archive path. The original bundle and object names stay intact. */
   readonly path?: string
   readonly ordinals: readonly number[]
-  readonly member?: { readonly ordinal: number; readonly offset: number; readonly record: Span }
+  readonly member?: WardrobeMember
   readonly issue?: string
 }
 
@@ -63,7 +71,7 @@ export async function readWardrobePackage(source: ByteSource, signal?: AbortSign
     const { category, columns } = list
     const keys = new Map<string, number>()
     for (const [index, column] of columns.entries()) keys.set(column, keys.has(column) ? -1 : index)
-    function target(fields: string[], ab: string, key: string): WardrobeTarget {
+    function target(fields: string[], ab: string, key: string, texture: boolean): WardrobeTarget {
       const file = keys.get(ab)
       const name = keys.get(key)
       const bundle = fields[file ?? -1] ?? ''
@@ -78,23 +86,40 @@ export async function readWardrobePackage(source: ByteSource, signal?: AbortSign
       } catch {
         return { ...values, issue: 'Invalid wardrobe bundle path' }
       }
+      // The texture hook checks a loose image first, including when a real
+      // bundle also exists. Model and accessory prefabs never take this path.
+      let kind: WardrobeMember['kind'] = 'bundle'
+      if (texture) {
+        const image = path.replace(/\.unity3d/gi, '') + '/' + asset + '.png'
+        if (byPath.has(image)) {
+          path = libraryPath(image)
+          kind = 'image'
+        }
+      }
       const ordinals = byPath.get(path) ?? []
       const result = { bundle, asset, path, ordinals }
       if (!ordinals.length) return { ...result, issue: 'Missing wardrobe bundle in package' }
-      if (ordinals.length > 1) return { ...result, issue: 'Ambiguous wardrobe bundle' }
+      if (ordinals.length > 1)
+        return {
+          ...result,
+          issue: kind === 'image' ? 'Ambiguous wardrobe image' : 'Ambiguous wardrobe bundle',
+        }
       const ordinal = ordinals[0]!
       const member = directory.entries[ordinal]!
       if (member.issue) return { ...result, issue: member.issue }
-      return { ...result, member: { ordinal, offset: member.localOffset, record: member.record } }
+      return {
+        ...result,
+        member: { kind, path, ordinal, offset: member.localOffset, record: member.record },
+      }
     }
     const entries = list.rows.map((row) => ({
       ...row,
       name: row.fields[keys.get('Name') ?? -1] ?? '',
       main:
         category === 430 || category === 431
-          ? target(row.fields, 'MainTexAB', 'MainTex')
-          : target(row.fields, 'MainAB', 'MainData'),
-      thumbnail: target(row.fields, 'ThumbAB', 'ThumbTex'),
+          ? target(row.fields, 'MainTexAB', 'MainTex', true)
+          : target(row.fields, 'MainAB', 'MainData', false),
+      thumbnail: target(row.fields, 'ThumbAB', 'ThumbTex', true),
     }))
     lists.push({ ...table, ...list, rows: entries })
   }

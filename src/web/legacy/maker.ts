@@ -2,6 +2,8 @@ import type { MakerPatternCatalog } from '../../assets/makerPatterns'
 import type { MakerTexture } from '../../assets/makerTextures'
 import type { GarmentPattern } from '../../formats/kk/garmentPatterns'
 import type { PackageInput } from '../../assets/catalog'
+import type { WardrobeRegistration } from '../../assets/wardrobeIndex'
+import { assertOrigin } from '../../io/source'
 import type { Asset } from '../../document/workspace'
 import type { MakerLiveBindings } from '../../document/makerAssembly'
 import { snapshot } from '../../io/patch'
@@ -26,6 +28,38 @@ export async function loadMakerWardrobePackage(asset: Asset, signal: AbortSignal
   const { pack } = await run({ kind: 'makerWardrobePackage', source: asset.source }, signal)
   signal.throwIfAborted()
   return pack
+}
+
+/** Open only the selected entry. A registration can still refer to an external
+ * bundle. Such a target must not borrow a same-named local asset. */
+export async function loadMakerWardrobeResource(
+  asset: Asset,
+  registration: WardrobeRegistration,
+  usage: 'main' | 'thumbnail',
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted()
+  if (asset.format !== 'zip') throw new Error('Select a wardrobe package')
+  const { source, inspection } = asset
+  assertOrigin(source, registration.source)
+  assertOrigin(source, registration.table.record)
+  const target = registration.row[usage]
+  const { member } = target
+  if (!member) throw new Error(target.issue ?? 'Missing wardrobe member')
+  assertOrigin(source, member.record)
+  if (member.kind === 'image') {
+    const { image } = await run({ kind: 'makerWardrobeImage', source, member }, signal)
+    signal.throwIfAborted()
+    return { kind: 'image' as const, image, target }
+  }
+  const { ordinal, offset, record } = member
+  const { asset: bundle } = await run(
+    { kind: 'member', source, inspection, ordinal, offset, record },
+    signal,
+  )
+  signal.throwIfAborted()
+  if (bundle.format !== 'unity') throw new Error('Expected wardrobe Unity bundle')
+  return { kind: 'bundle' as const, bundle, target }
 }
 
 export async function loadMakerReferences(asset: Asset, signal: AbortSignal) {

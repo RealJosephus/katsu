@@ -1,7 +1,8 @@
 import { matchesMakerAssembly, type MakerLiveBindings } from '../document/makerAssembly'
 import { readForegroundSettings } from '../formats/kk/foreground'
 import { readMakerReferences, readWardrobe } from '../formats/kk/wardrobe'
-import { readWardrobePackage } from '../assets/wardrobePackage'
+import { readWardrobePackage, type WardrobeMember } from '../assets/wardrobePackage'
+import { readWardrobeImage } from '../assets/wardrobeImage'
 import { readMakerCurves } from '../assets/makerCurves'
 import type { EyePattern } from '../formats/kk/eyePatterns'
 import { readMakerEyes } from '../assets/makerEyes'
@@ -80,6 +81,7 @@ export type Request =
   | { kind: 'makerWardrobe'; source: Snapshot; format: 'card' | 'outfit' }
   | { kind: 'makerReferences'; source: Snapshot; format: 'card' | 'outfit' }
   | { kind: 'makerWardrobePackage'; source: Snapshot }
+  | { kind: 'makerWardrobeImage'; source: Snapshot; member: WardrobeMember }
   | { kind: 'makerTracking'; source: Snapshot }
   | { kind: 'makerNeck'; source: Snapshot }
   | { kind: 'makerGaze'; source: Snapshot }
@@ -174,6 +176,23 @@ export async function execute(request: Request) {
         decodeUnityBlock,
       )
       return { kind: request.kind, catalog }
+    }
+    case 'makerWardrobeImage': {
+      const image = await readWardrobeImage(
+        blobSource(source.blob, source.token, source.version),
+        request.member,
+      )
+      const decoded = await createImageBitmap(image.blob, {
+        colorSpaceConversion: 'none',
+        premultiplyAlpha: 'none',
+      })
+      try {
+        if (decoded.width !== image.width || decoded.height !== image.height)
+          throw new Error('Inconsistent wardrobe image size')
+        return { kind: request.kind, image }
+      } finally {
+        decoded.close()
+      }
     }
     case 'makerWardrobePackage': {
       const pack = await readWardrobePackage(blobSource(source.blob, source.token, source.version))
