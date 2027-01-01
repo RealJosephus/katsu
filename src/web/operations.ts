@@ -7,7 +7,7 @@ import { readMakerCurves } from '../assets/makerCurves'
 import type { EyePattern } from '../formats/kk/eyePatterns'
 import { readMakerEyes } from '../assets/makerEyes'
 import { readMakerGarmentPatterns } from '../assets/makerGarmentPatterns'
-import { readMakerTextures } from '../assets/makerTextures'
+import { readMakerTextures, readWardrobeTexture } from '../assets/makerTextures'
 import { readMakerPatterns } from '../assets/makerPatterns'
 import { readMakerTracking } from '../assets/makerTracking'
 import { readMakerNeck } from '../assets/makerNeck'
@@ -82,6 +82,7 @@ export type Request =
   | { kind: 'makerReferences'; source: Snapshot; format: 'card' | 'outfit' }
   | { kind: 'makerWardrobePackage'; source: Snapshot }
   | { kind: 'makerWardrobeImage'; source: Snapshot; member: WardrobeMember }
+  | { kind: 'makerWardrobeTexture'; source: Snapshot; name: string; compressed: boolean }
   | { kind: 'makerTracking'; source: Snapshot }
   | { kind: 'makerNeck'; source: Snapshot }
   | { kind: 'makerGaze'; source: Snapshot }
@@ -176,6 +177,16 @@ export async function execute(request: Request) {
         decodeUnityBlock,
       )
       return { kind: request.kind, catalog }
+    }
+    case 'makerWardrobeTexture': {
+      const object = await readWardrobeTexture(
+        blobSource(source.blob, source.token, source.version),
+        request.name,
+        decodeUnityBlock,
+        decodeTexture,
+        request.compressed,
+      )
+      return { kind: request.kind, object }
     }
     case 'makerWardrobeImage': {
       const image = await readWardrobeImage(

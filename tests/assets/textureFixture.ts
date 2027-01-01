@@ -1,6 +1,27 @@
 import { words } from './archive'
 import { treeBuilder } from './linkedBundle'
-import { assembleScene, label, sceneRecords } from './sceneFixture'
+import { assembleScene, label, pointer, sceneRecords } from './sceneFixture'
+
+function directory(entries: readonly (readonly [string, bigint])[]) {
+  const { field, string, build } = treeBuilder()
+  field(0, 'AssetBundle', 'Base')
+  field(1, 'map', 'm_Container')
+  field(2, 'Array', 'Array')
+  field(3, 'int', 'size', 4)
+  field(3, 'pair', 'data')
+  string(4, 'first')
+  field(4, 'AssetInfo', 'second')
+  field(5, 'PPtr<Object>', 'asset', 12)
+  field(6, 'int', 'm_FileID', 4)
+  field(6, 'SInt64', 'm_PathID', 8)
+  return {
+    type: Buffer.concat([words(142), Buffer.of(0, 255, 255), Buffer.alloc(16), build()]),
+    data: Buffer.concat([
+      words(entries.length),
+      ...entries.flatMap(([key, id]) => [label(key), pointer(id)]),
+    ]),
+  }
+}
 
 type Fault =
   | 'count'
@@ -23,8 +44,16 @@ type Fault =
 
 export function textureArchive(
   fault?: Fault,
-  image?: { type: number; count: number; pixels: Buffer; srgb?: boolean; filter?: number },
+  image?: {
+    type: number
+    count: number
+    pixels: Buffer
+    srgb?: boolean
+    filter?: number
+    width?: number
+  },
   name = 'Tint',
+  entries?: readonly (readonly [string, bigint])[],
 ) {
   const { prefix } = sceneRecords()
   const { field, string, build } = treeBuilder()
@@ -46,7 +75,7 @@ export function textureArchive(
   field(2, 'int', 'm_FilterMode', 4)
   field(2, 'int', 'm_Aniso', 4)
   field(2, 'float', 'm_MipBias', 4)
-  field(1, 'TypelessData', 'image data')
+  field(1, 'TypelessData', 'image data', -1, !!entries)
   field(2, 'int', 'size', 4)
   field(2, 'UInt8', 'data', 1)
   field(1, 'StreamingInfo', 'm_StreamData')
@@ -63,7 +92,7 @@ export function textureArchive(
     const data = Buffer.concat([
       label(name),
       words(
-        4,
+        image?.width ?? 4,
         4,
         fault === 'size' ? 15 : pixels.length,
         i === 0 || fault === 'format' ? 1 : (image?.type ?? 12),
@@ -78,10 +107,17 @@ export function textureArchive(
         fault === 'length' ? 32 : pixels.length,
       ),
       pixels,
+      Buffer.alloc(entries ? (4 - (pixels.length % 4)) % 4 : 0),
       words(0, fault === 'external' ? 16 : 0),
       label(fault === 'path' ? 'file' : ''),
     ])
     return { id: BigInt(i + 1), index: 0, data }
   })
-  return assembleScene({ prefix, classes: [type], objects }).bundle
+  const classes = [type]
+  if (entries) {
+    const root = directory(entries)
+    classes.push(root.type)
+    objects.push({ id: 4n, index: 1, data: root.data })
+  }
+  return assembleScene({ prefix, classes, objects }).bundle
 }

@@ -10,6 +10,10 @@ const worker = self as unknown as {
 worker.onmessage = async ({ data }) => {
   try {
     const response = await execute(data)
+    if (response.kind === 'makerWardrobeTexture') {
+      worker.postMessage(response, [response.object.texture.pixels.buffer])
+      return
+    }
     if (response.kind === 'makerEyes' || response.kind === 'makerTextures') {
       worker.postMessage(
         response,

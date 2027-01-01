@@ -62,6 +62,27 @@ export async function loadMakerWardrobeResource(
   return { kind: 'bundle' as const, bundle, target }
 }
 
+export async function loadMakerWardrobeTexture(
+  asset: Asset,
+  registration: WardrobeRegistration,
+  usage: 'main' | 'thumbnail',
+  compressed: boolean,
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted()
+  if (usage === 'main' && ![430, 431].includes(registration.table.category))
+    throw new Error('Expected a pattern or emblem texture')
+  const resource = await loadMakerWardrobeResource(asset, registration, usage, signal)
+  if (resource.kind === 'image') return resource
+  const { target, bundle } = resource
+  const { object } = await run(
+    { kind: 'makerWardrobeTexture', source: bundle.source, name: target.asset, compressed },
+    signal,
+  )
+  signal.throwIfAborted()
+  return { kind: 'texture' as const, target, object }
+}
+
 export async function loadMakerReferences(asset: Asset, signal: AbortSignal) {
   signal.throwIfAborted()
   const { format, source } = asset
