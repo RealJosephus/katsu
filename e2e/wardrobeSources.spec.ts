@@ -23,13 +23,17 @@ test('resolves external wardrobe textures, requires a source choice and opens re
     return Buffer.from(
       textureArchive(undefined, { type: 4, count: 1, pixels: Buffer.alloc(64, r) }, 'Internal', [
         ['icons/Symbol.png', 3n],
+        ['labels/dual.png', 2n],
+        ['patches/dual.tga', 3n],
       ]),
     )
   }
   const owner = pack('owner', [
     {
       name: wardrobeSheet,
-      bytes: patternSheet('5,Patch,cloth/pattern.bundle,Symbol,icons/picture.unity3d,Thumb'),
+      bytes: patternSheet(
+        '5,Patch,cloth/pattern.bundle,Symbol,icons/picture.unity3d,Thumb\n6,Patch,cloth/pattern.bundle,Dual,0,0',
+      ),
     },
   ])
   const other = pack('exports', [
@@ -93,6 +97,14 @@ test('resolves external wardrobe textures, requires a source choice and opens re
         ])
       }
       const icon = await sources.texture(registration, 'thumbnail', false, signal)
+      const dual = index.resolve({ guid: 'owner', category: 430, slot: 6 }).candidates[0]!
+      const bySource = await sources.resolve(dual, 'main', signal, b.source)
+      const keys = []
+      for (const binding of bySource.candidates) {
+        const selected = await sources.texture(dual, 'main', true, signal, structuredClone(binding))
+        if (selected.kind !== 'texture') throw Error('Missing selected object')
+        keys.push([selected.object.key, String(selected.object.pathId), selected.object.objectName])
+      }
       const unique = await createMakerWardrobeSources([a, b], []).resolve(
         registration,
         'main',
@@ -106,6 +118,8 @@ test('resolves external wardrobe textures, requires a source choice and opens re
         aborted,
         choices,
         icon: icon.kind,
+        bySource: bySource.status,
+        keys,
         unique: unique.status,
       }
     },
@@ -114,6 +128,11 @@ test('resolves external wardrobe textures, requires a source choice and opens re
   expect(result).toEqual({
     owner: 'unavailable',
     status: 'ambiguous',
+    bySource: 'ambiguous',
+    keys: [
+      ['labels/dual.png', '2', 'Internal'],
+      ['patches/dual.tga', '3', 'Other'],
+    ],
     ambiguity: expect.stringMatching(/ambiguous/),
     stale: expect.stringMatching(/version/),
     aborted: expect.stringMatching(/AbortError/),

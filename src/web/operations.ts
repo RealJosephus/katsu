@@ -3,7 +3,7 @@ import { readForegroundSettings } from '../formats/kk/foreground'
 import { readMakerReferences, readWardrobe } from '../formats/kk/wardrobe'
 import { readWardrobePackage, type WardrobeMember } from '../assets/wardrobePackage'
 import { readWardrobeImage } from '../assets/wardrobeImage'
-import { readBundleExports } from '../assets/bundleObject'
+import { readBundleExports, type BundleObjectRef } from '../assets/bundleObject'
 import { readMakerCurves } from '../assets/makerCurves'
 import type { EyePattern } from '../formats/kk/eyePatterns'
 import { readMakerEyes } from '../assets/makerEyes'
@@ -84,7 +84,13 @@ export type Request =
   | { kind: 'makerWardrobePackage'; source: Snapshot }
   | { kind: 'bundleExports'; source: Snapshot }
   | { kind: 'makerWardrobeImage'; source: Snapshot; member: WardrobeMember }
-  | { kind: 'makerWardrobeTexture'; source: Snapshot; name: string; compressed: boolean }
+  | {
+      kind: 'makerWardrobeTexture'
+      source: Snapshot
+      name: string
+      compressed: boolean
+      selection?: BundleObjectRef
+    }
   | { kind: 'makerTracking'; source: Snapshot }
   | { kind: 'makerNeck'; source: Snapshot }
   | { kind: 'makerGaze'; source: Snapshot }
@@ -195,6 +201,8 @@ export async function execute(request: Request) {
         decodeUnityBlock,
         decodeTexture,
         request.compressed,
+        undefined,
+        request.selection,
       )
       return { kind: request.kind, object }
     }

@@ -16,6 +16,12 @@ export interface BundleExports {
   readonly entries: readonly BundleExport[]
 }
 
+export interface BundleObjectRef {
+  readonly ordinal: number
+  readonly key: string
+  readonly pathId: bigint
+}
+
 export async function openSerializedBundle(
   source: ByteSource,
   decode: UnityDecoder,
@@ -74,6 +80,7 @@ export function matchBundleExports(
   entries: readonly BundleExport[],
   name: string,
   classId: number,
+  selection?: Pick<BundleObjectRef, 'key' | 'pathId'>,
 ) {
   if (!name || name.includes('\0')) throw new Error('Invalid bundle asset name')
   const matches = []
@@ -85,7 +92,12 @@ export function matchBundleExports(
     if (type === classId) matches.push({ key, pathId })
   }
   const exact = matches.filter((m) => m.key === name)
-  return exact.length ? exact : matches
+  const candidates = exact.length ? exact : matches
+  // Restrict an already validated name and type query. A supplied PathID
+  // never authorizes an arbitrary object or a shadowed short name.
+  return selection
+    ? candidates.filter((c) => c.key === selection.key && c.pathId === selection.pathId)
+    : candidates
 }
 
 export async function resolveBundleObject(
@@ -94,8 +106,14 @@ export async function resolveBundleObject(
   name: string,
   classId: number,
   signal?: AbortSignal,
+  selection?: Pick<BundleObjectRef, 'key' | 'pathId'>,
 ) {
-  const candidates = matchBundleExports(await exportTable(source, file, signal), name, classId)
+  const candidates = matchBundleExports(
+    await exportTable(source, file, signal),
+    name,
+    classId,
+    selection,
+  )
   if (candidates.length !== 1)
     throw new Error((candidates.length ? 'Ambiguous' : 'Missing') + ' bundle asset: ' + name)
   return candidates[0]!

@@ -1,6 +1,6 @@
 import { assertOrigin, maxWindow, type ByteSource } from '../io/source'
 import type { TextureDecoder, TextureFormat } from './blocks'
-import { openSerializedBundle, resolveBundleObject } from './bundleObject'
+import { openSerializedBundle, resolveBundleObject, type BundleObjectRef } from './bundleObject'
 import { readObjectFields, type ObjectFields } from './objectFields'
 import { readObjectLinks } from './objectLinks'
 import type { UnityDecoder } from './unity'
@@ -222,10 +222,12 @@ export async function readWardrobeTexture(
   expand: Expand,
   compressed: boolean,
   signal?: AbortSignal,
+  selection?: BundleObjectRef,
 ) {
-  const { stream, file } = await openSerializedBundle(source, decode, signal)
+  const { stream, file, ordinal } = await openSerializedBundle(source, decode, signal)
   try {
-    const binding = await resolveBundleObject(stream, file, name, 28, signal)
+    if (selection && ordinal !== selection.ordinal) throw new Error('Wardrobe texture file changed')
+    const binding = await resolveBundleObject(stream, file, name, 28, signal, selection)
     const fields = await readObjectFields(stream, file, binding.pathId, signal, 'image data')
     const image = readImage(fields, name, 'wardrobe')
     const aligned = image.info.width % 4 === 0 && image.info.height % 4 === 0

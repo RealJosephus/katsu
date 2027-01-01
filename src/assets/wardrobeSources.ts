@@ -1,6 +1,6 @@
 import { libraryPath } from '../formats/kk/pluginList'
 import { assertOrigin, type Origin } from '../io/source'
-import { matchBundleExports, type BundleExports } from './bundleObject'
+import { matchBundleExports, type BundleExports, type BundleObjectRef } from './bundleObject'
 import type { AssetPackage } from './records'
 import type { WardrobeRegistration } from './wardrobeIndex'
 import { wardrobeImagePath, wardrobeTexture, type WardrobeMember } from './wardrobePackage'
@@ -26,14 +26,24 @@ export type WardrobeBinding = {
   readonly provider: WardrobeProvider
 } & (
   | { readonly kind: 'image' }
-  | {
-      readonly kind: 'bundle'
-      readonly ordinal: number
-      readonly key: string
-      readonly pathId: bigint
-      readonly classId: 1 | 28
-    }
+  | ({ readonly kind: 'bundle'; readonly classId: 1 | 28 } & BundleObjectRef)
 )
+
+/** A source can still contain several matching keys or archive records. */
+export type WardrobeSelection = Origin | WardrobeBinding
+
+function sameProvider(provider: WardrobeProvider, selected: WardrobeProvider) {
+  const a = provider.member,
+    b = selected.member
+  return (
+    provider.path === selected.path &&
+    a?.ordinal === b?.ordinal &&
+    a?.offset === b?.offset &&
+    a?.kind === b?.kind &&
+    a?.record.offset === b?.record.offset &&
+    a?.record.length === b?.record.length
+  )
+}
 
 export interface WardrobeLookup {
   readonly status: 'missing' | 'ambiguous' | 'resolved' | 'unavailable'
@@ -129,7 +139,7 @@ export class WardrobeSources {
     registration: WardrobeRegistration,
     usage: 'main' | 'thumbnail',
     signal: AbortSignal,
-    selection?: Origin,
+    selection?: WardrobeSelection,
   ): Promise<WardrobeLookup> {
     signal.throwIfAborted()
     const { source, table, row } = registration
@@ -179,10 +189,14 @@ export class WardrobeSources {
         providers = this.#paths.get(path)!
       }
     }
+    const chosen = selection && 'provider' in selection ? selection : undefined
     if (selection) {
-      providers = providers.filter((p) => p.source.token === selection.token)
+      const origin = 'provider' in selection ? selection.provider.source : selection
+      providers = providers.filter(
+        (p) => p.source.token === origin.token && (!chosen || sameProvider(p, chosen.provider)),
+      )
       if (!providers.length) return { ...result, status: 'unavailable', reason: 'selection', path }
-      for (const provider of providers) assertOrigin(provider.source, selection)
+      for (const provider of providers) assertOrigin(provider.source, origin)
     }
     if (!providers.length) return { ...result, status: 'missing', reason: 'path', path }
     for (const provider of providers) {
@@ -193,13 +207,24 @@ export class WardrobeSources {
       }
       if (provider.member?.kind === 'image') {
         if (!texture) throw new Error('Expected a wardrobe prefab bundle')
+        if (chosen && chosen.kind !== 'image') continue
         candidates.push({ kind: 'image', provider })
         continue
       }
       try {
         const { entries, ordinal } = await this.#directory(provider, signal)
         signal.throwIfAborted()
-        for (const binding of matchBundleExports(entries, target.asset, classId)) {
+        if (
+          chosen &&
+          (chosen.kind !== 'bundle' || chosen.ordinal !== ordinal || chosen.classId !== classId)
+        )
+          continue
+        for (const binding of matchBundleExports(
+          entries,
+          target.asset,
+          classId,
+          chosen?.kind === 'bundle' ? chosen : undefined,
+        )) {
           candidates.push({ kind: 'bundle', provider, ordinal, classId, ...binding })
         }
       } catch (error) {
@@ -209,6 +234,8 @@ export class WardrobeSources {
       }
     }
     if (failures.length) return { ...result, status: 'unavailable', reason: 'unreadable', path }
+    if (chosen && !candidates.length)
+      return { ...result, status: 'unavailable', reason: 'selection', path }
     if (!candidates.length) return { ...result, status: 'missing', reason: 'object', path }
     return { ...result, status: candidates.length === 1 ? 'resolved' : 'ambiguous', path }
   }

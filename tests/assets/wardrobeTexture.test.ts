@@ -40,6 +40,24 @@ it('follows local Texture2D exports ahead of internal names, preserving exact pa
   )
 })
 
+it('requires a current export within the original typed query for an explicit object selection', async () => {
+  const data = memorySource(
+    textureArchive(undefined, bc, 'Tint', [
+      ['a/Shared.png', 2n],
+      ['a/Shared.png', 3n],
+      ['Private', 2n],
+    ]),
+  )
+  const ref = { ordinal: 0, key: 'a/Shared.png', pathId: 3n }
+  const read = (selection: typeof ref) =>
+    readWardrobeTexture(data, 'Shared', block, expand, false, undefined, selection)
+  expect((await read(ref)).objectName).toBe('Other')
+  expect((await read({ ...ref, pathId: 2n })).objectName).toBe('Tint')
+  await expect(read({ ...ref, key: 'Private', pathId: 2n })).rejects.toThrow('Missing')
+  await expect(read({ ...ref, pathId: 1n })).rejects.toThrow('Missing')
+  await expect(read({ ...ref, ordinal: 1 })).rejects.toThrow('changed')
+})
+
 it('interprets a zero mip count only for one complete package level and expands unaligned BC images', async () => {
   const zero = textureArchive(undefined, { ...bc, count: 0 }, 'Tint', exportsMap)
   expect(await open(zero)).toMatchObject({

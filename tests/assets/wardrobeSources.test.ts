@@ -170,6 +170,44 @@ it('retains failed providers beside valid candidates and retries failed and canc
   })
 })
 
+it('revalidates the full archive record and typed export after an explicit choice', async () => {
+  const { a, r } = await owner()
+  const b = await pack('external', [{ name: path }, { name: path }])
+  const lib = new WardrobeSources([a, b], [], async () => {
+    const { ordinal, entries } = directory()
+    return {
+      ordinal,
+      entries: [...entries, { ...entries[0]!, key: 'other/blue.obj', pathId: pathId + 1n }],
+    }
+  })
+  const all = await lib.resolve(r, 'main', signal, b.source)
+  expect(all.status).toBe('ambiguous')
+  expect(all.candidates).toHaveLength(4)
+  for (const candidate of all.candidates) {
+    if (candidate.kind !== 'bundle') throw Error('Expected a typed binding')
+    const chosen = structuredClone(candidate)
+    expect(await lib.resolve(r, 'main', signal, chosen)).toMatchObject({
+      status: 'resolved',
+      candidates: [candidate],
+    })
+    const { provider } = candidate
+    for (const changed of [
+      { key: 'missing' },
+      { ordinal: 44 },
+      { pathId: 0n },
+      { classId: 28 as const },
+      { provider: { ...provider, path: 'unrelated' } },
+      { provider: { ...provider, member: { ...provider.member!, offset: 23 } } },
+    ]) {
+      expect(await lib.resolve(r, 'main', signal, { ...candidate, ...changed })).toMatchObject({
+        status: 'unavailable',
+        reason: 'selection',
+        candidates: [],
+      })
+    }
+  }
+})
+
 it('disallows implicit unlabelled sources, unsupported entries, aliases and unselected owners', async () => {
   const { a, r } = await owner()
   const b = await pack('', [{ name: path }])

@@ -1,12 +1,17 @@
 import type { WardrobeRegistration } from '../../../assets/wardrobeIndex'
+import type { BundleObjectRef } from '../../../assets/bundleObject'
 import {
   wardrobeTexture,
   type WardrobeMember,
   type WardrobeTarget,
 } from '../../../assets/wardrobePackage'
-import { WardrobeSources, type WardrobeProvider } from '../../../assets/wardrobeSources'
+import {
+  WardrobeSources,
+  type WardrobeProvider,
+  type WardrobeSelection,
+} from '../../../assets/wardrobeSources'
 import type { Asset } from '../../../document/workspace'
-import { assertOrigin, type Origin } from '../../../io/source'
+import { assertOrigin } from '../../../io/source'
 import { run } from '../../client'
 
 type Usage = 'main' | 'thumbnail'
@@ -78,9 +83,16 @@ async function decodeTexture(
   target: WardrobeTarget,
   compressed: boolean,
   signal: AbortSignal,
+  selection?: BundleObjectRef,
 ) {
   const { object } = await run(
-    { kind: 'makerWardrobeTexture', source: bundle.source, name: target.asset, compressed },
+    {
+      kind: 'makerWardrobeTexture',
+      source: bundle.source,
+      name: target.asset,
+      compressed,
+      ...(selection && { selection }),
+    },
     signal,
   )
   signal.throwIfAborted()
@@ -145,7 +157,7 @@ export function createMakerWardrobeSources(
     registration: WardrobeRegistration,
     usage: Usage,
     signal: AbortSignal,
-    selection?: Origin,
+    selection?: WardrobeSelection,
   ) {
     const result = await sources.resolve(registration, usage, signal, selection)
     signal.throwIfAborted()
@@ -175,14 +187,19 @@ export function createMakerWardrobeSources(
     usage: Usage,
     compressed: boolean,
     signal: AbortSignal,
-    selection?: Origin,
+    selection?: WardrobeSelection,
   ) {
     if (!wardrobeTexture(registration.table.category, usage))
       throw new Error('Expected a wardrobe texture')
     const resource = await open(registration, usage, signal, selection)
     if (resource.kind === 'image') return resource
     const { binding, target, bundle } = resource
-    const decoded = await decodeTexture(bundle, target, compressed, signal)
+    const { ordinal, key, pathId } = binding
+    const decoded = await decodeTexture(bundle, target, compressed, signal, {
+      ordinal,
+      key,
+      pathId,
+    })
     if (decoded.object.key !== binding.key || decoded.object.pathId !== binding.pathId)
       throw new Error('Wardrobe texture binding changed')
     return { ...decoded, binding }
