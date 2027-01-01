@@ -1,5 +1,6 @@
 import { matchesMakerAssembly, type MakerLiveBindings } from '../document/makerAssembly'
 import { readForegroundSettings } from '../formats/kk/foreground'
+import { readWardrobe } from '../formats/kk/wardrobe'
 import { readMakerCurves } from '../assets/makerCurves'
 import type { EyePattern } from '../formats/kk/eyePatterns'
 import { readMakerEyes } from '../assets/makerEyes'
@@ -75,6 +76,7 @@ export type Request =
   | { kind: 'makerFace'; source: Snapshot }
   | { kind: 'makerPatterns'; source: Snapshot; characters: Snapshot }
   | { kind: 'makerGarmentPatterns'; source: Snapshot; distribution: number }
+  | { kind: 'makerWardrobe'; source: Snapshot; format: 'card' | 'outfit' }
   | { kind: 'makerTracking'; source: Snapshot }
   | { kind: 'makerNeck'; source: Snapshot }
   | { kind: 'makerGaze'; source: Snapshot }
@@ -169,6 +171,13 @@ export async function execute(request: Request) {
         decodeUnityBlock,
       )
       return { kind: request.kind, catalog }
+    }
+    case 'makerWardrobe': {
+      const wardrobe = await readWardrobe(
+        blobSource(source.blob, source.token, source.version),
+        request.format,
+      )
+      return { kind: request.kind, wardrobe }
     }
     case 'makerGarmentPatterns': {
       const patterns = await readMakerGarmentPatterns(

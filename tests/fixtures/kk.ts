@@ -35,12 +35,18 @@ export function samplePreview() {
   )
 }
 
-export function sampleCoordinate(sun = false, clothes?: Uint8Array) {
+export function sampleCoordinate(
+  sun = false,
+  clothes?: Uint8Array,
+  accessory?: Uint8Array,
+  enabled = false,
+  makeup?: Uint8Array,
+) {
   return join(
     sized(clothes ?? encode({ version: sun ? '0.0.2' : '0.0.1', parts: Array(9).fill({ id: 0 }) })),
-    sized(encode({ version: '0.0.2', parts: Array(20).fill({ type: 120, id: 0 }) })),
-    Uint8Array.of(0),
-    sized(encode({ version: '0.0.0' })),
+    sized(accessory ?? encode({ version: '0.0.2', parts: Array(20).fill({ type: 120, id: 0 }) })),
+    Uint8Array.of(enabled ? 1 : 0),
+    sized(makeup ?? encode({ version: '0.0.0' })),
   )
 }
 

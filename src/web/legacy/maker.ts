@@ -19,6 +19,16 @@ export type { MakerOptions } from './maker/view'
 export type { MakerMessages } from '../i18n/maker'
 export type { ForegroundSettings } from '../../formats/kk/foreground'
 
+/** Inspect the saved wardrobe. Live dye and pattern overrides belong to the workspace. */
+export async function loadMakerWardrobe(asset: Asset, signal: AbortSignal) {
+  signal.throwIfAborted()
+  const { format, source } = asset
+  if (format !== 'card' && format !== 'outfit') throw new Error('Select a character or outfit')
+  const { wardrobe } = await run({ kind: 'makerWardrobe', format, source }, signal)
+  signal.throwIfAborted()
+  return wardrobe
+}
+
 export async function loadMakerForeground(config: File, signal: AbortSignal) {
   if (config.name !== 'system.xml') throw new Error('Select the Maker system.xml configuration')
   const { settings } = await run({ kind: 'makerForeground', source: snapshot(config) }, signal)

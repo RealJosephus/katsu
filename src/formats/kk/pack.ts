@@ -63,6 +63,24 @@ export class PackedReader {
     return value
   }
 
+  /** Slot IDs are signed Int32 values, including negative accessory sentinels. */
+  int32() {
+    const tag = this.peekTag()
+    if (tag >= 0xe0) return this.byte() - 0x100
+    if (tag >= 0xd0 && tag <= 0xd3) {
+      this.byte()
+      if (tag === 0xd0) return this.view.getInt8(this.take(1))
+      if (tag === 0xd1) return this.view.getInt16(this.take(2))
+      if (tag === 0xd2) return this.view.getInt32(this.take(4))
+      const value = this.view.getBigInt64(this.take(8))
+      if (value < -0x80000000n || value > 0x7fffffffn) this.fail('Int32 overflow')
+      return Number(value)
+    }
+    const value = this.natural()
+    if (value > 0x7fffffff) this.fail('Int32 overflow')
+    return value
+  }
+
   string() {
     const tag = this.byte()
     let length: number
