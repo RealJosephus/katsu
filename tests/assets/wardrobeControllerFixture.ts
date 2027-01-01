@@ -16,6 +16,7 @@ interface Controller {
   script?: bigint
   table?: bigint
   target?: bigint
+  implantSource?: bigint
   option?: bigint
   secondOption?: bigint[]
   separateSleeves?: boolean
@@ -127,7 +128,7 @@ export function controllerFixture(...specs: Controller[]) {
           flag('useOpt02', 1)
         }
       } else if (implant) {
-        ref('trfSrc', '$Transform', parent)
+        ref('trfSrc', '$Transform', spec.implantSource ?? parent)
         ref('trfDst', '$Transform', spec.target ?? child)
       } else if (layout === 'hair') {
         links('rendHair', [renderer])

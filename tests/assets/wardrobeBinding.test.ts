@@ -5,8 +5,9 @@ import { readKKProfile } from '../../src/assets/kkProfile'
 import { memorySource } from '../../src/io/source'
 import { readWardrobePrefab } from '../../src/scene/wardrobePrefab'
 import { bindMakerWardrobe } from '../../src/scene/wardrobeBinding'
+import { createMakerBoneList } from '../../src/scene/wardrobeBones'
 import { controllerFixture, controllerId } from './wardrobeControllerFixture'
-import { child, parent } from './rigFixture'
+import { child, parent, renderer, second } from './rigFixture'
 const { block } = await createDecoders(await readFile('src/assets/generated/blocks.wasm'))
 const coat = { ordinal: 0, key: 'items/coat.prefab', pathId: 1n }
 const read = (...specs: Parameters<typeof controllerFixture>) =>
@@ -111,6 +112,153 @@ it('keeps script positions across profiles and separates the saved schema from t
     expect(copy.components[1]).toBeNull()
     expect(copy.issues[0]).toMatchObject({ index: 1, reason })
   }
+})
+
+it('implants by Transform identity, preserves local axes and keeps swaps out of the base pose', async () => {
+  const scene = await read({ layout: 'implant', implantSource: child, target: parent, enabled: 0 })
+  const body = createMakerBoneList(
+    [
+      { name: 'Main', parent: -1 },
+      { name: 'Trim', parent: 0 },
+    ],
+    'body',
+    0,
+    0,
+  )
+  const base = [
+    Float64Array.of(0, -2, 0, 0, 3, 0, 0, 0, 0, 0, 1, 0, 7, 0, 1, 1),
+    new Float64Array(16),
+  ]
+  const { assignWeights } = bindMakerWardrobe(scene, await profile())
+  const { implants, assigned, retained } = assignWeights(body)
+  expect([...implants.indices]).toEqual([[child, 2]])
+  expect(implants.nodes[0]).toMatchObject({ name: 'Trim', parent: 0 })
+  expect(implants.issues).toEqual([])
+  expect([...implants.renderers]).toEqual([renderer, second])
+  expect(assigned.get(renderer)?.skin().bones).toEqual([2, 0])
+  expect(assigned.get(second)?.skin().bones).toEqual([0, 2])
+  expect(retained).toEqual(scene.parts)
+  const one = implants.extend(base)
+  expect(Array.from(one[2]!.slice(12))).toEqual([19, 2, 1, 1])
+  const next = assignWeights(body, one.length)
+  expect(next.assigned.get(renderer)?.bones).toEqual([3, 0])
+  expect(next.implants.extend(one)).toHaveLength(4)
+  expect(() => next.implants.extend(base)).toThrow('pose size')
+  expect(() => assignWeights(body, 1)).toThrow('index')
+  expect(() => implants.extend([new Float64Array(15), base[1]!])).toThrow('parent')
+  expect(() => implants.extend([new Float64Array(16).fill(Infinity), base[1]!])).toThrow('parent')
+  base[0]![12] = 0
+  expect(implants.extend(base)[2]![12]).toBe(12)
+  expect(one[2]![12]).toBe(19)
+  expect(base).toHaveLength(2)
+  expect(body.nodes.get('Trim')).toBe(1)
+  expect(scene.hierarchy.nodes.get(child)?.parent).toBe(parent)
+  const plain = bindMakerWardrobe(scene).assignWeights(body)
+  expect(plain.assigned.size).toBe(1)
+  expect(plain.assigned.get(renderer)?.bones).toEqual([1, 0])
+  expect(plain.implants.nodes).toEqual([])
+})
+
+it('reports invalid moves independently and ignores processes on inactive children', async () => {
+  const scene = await read(
+    { layout: 'implant', implantSource: 0n },
+    { layout: 'implant', target: parent },
+    { layout: 'implant' },
+    { layout: 'implant', implantSource: child, target: parent },
+  )
+  const body = createMakerBoneList([{ name: 'Main', parent: -1 }], 'body', 0, 0)
+  const selected = await profile()
+  const { implants, assigned } = bindMakerWardrobe(scene, selected).assignWeights(body)
+  expect(implants.issues).toEqual([
+    { pathId: controllerId, reason: 'invalid' },
+    { pathId: controllerId - 1n, reason: 'invalid' },
+    { pathId: controllerId - 2n, reason: 'missing' },
+  ])
+  expect(assigned.get(renderer)?.skin().bones).toEqual([1, 0])
+  const inactive = bindMakerWardrobe(
+    {
+      ...scene,
+      behaviours: [{ ...scene.behaviours[3]!, transformId: child, gameObjectId: 2n }],
+    },
+    selected,
+  ).assignWeights(body)
+  expect(inactive.implants.indices.size).toBe(0)
+  expect(inactive.assigned.size).toBe(1)
+  expect(inactive.assigned.get(renderer)?.missing).toEqual([0])
+})
+
+it('retains inactive descendants and honors explicit nested moves in the same prefab', async () => {
+  const body = createMakerBoneList(
+    [
+      { name: 'Main', parent: -1 },
+      { name: 'Trim', parent: 0 },
+    ],
+    'body',
+    0,
+    0,
+  )
+  const selected = await profile()
+  const root = { layout: 'implant' } as const
+  const nested = { layout: 'implant', implantSource: child, target: parent } as const
+  for (const [specs, childParent] of [
+    [[root], 2],
+    [[root, nested], 0],
+    [[nested, root], 0],
+  ] as const) {
+    const scene = await read(...specs)
+    const { implants, assigned } = bindMakerWardrobe(scene, selected).assignWeights(body)
+    expect(implants.nodes.map((n) => n.parent)).toEqual([1, childParent])
+    expect(assigned.get(renderer)?.bones).toEqual([3, 2])
+    expect(assigned.get(second)?.bones).toEqual([2, 3])
+  }
+})
+
+it('keeps moves outside detached branches even if the hook finds no live skin', async () => {
+  const scene = await read({ layout: 'implant', implantSource: child, target: parent })
+  const nodes = new Map(scene.hierarchy.nodes)
+  nodes.set(child, { ...nodes.get(child)!, name: 'cf_j_root' })
+  const input = { ...scene, hierarchy: { ...scene.hierarchy, nodes } }
+  const body = createMakerBoneList([{ name: 'Main', parent: -1 }], 'body', 0, 0)
+  const selected = await profile()
+  expect(bindMakerWardrobe(input).assignWeights(body).detached).toBe(child)
+  const active = bindMakerWardrobe(input, selected).assignWeights(body)
+  expect(active.detached).toBeNull()
+  expect(active.removed.size).toBe(0)
+  const rigid = scene.parts.filter((p) => p.kind === 'rigid')
+  const empty = bindMakerWardrobe({ ...input, parts: rigid }, selected).assignWeights(body)
+  expect(empty.implants.nodes).toEqual(active.implants.nodes)
+  expect(empty.implants.renderers.size).toBe(0)
+  expect(empty.retained).toEqual(rigid)
+  expect(empty.detached).toBeNull()
+})
+
+it('falls back to name lookup for inactive skins when no active renderer owns the move', async () => {
+  const scene = await read({ layout: 'implant', implantSource: child, target: parent })
+  const skin = scene.parts[0]!
+  if (skin.kind !== 'skinned') throw new Error('Expected skin')
+  const nodes = new Map(scene.hierarchy.nodes)
+  const root = nodes.get(parent)!
+  const branch = 3n
+  nodes.set(parent, { ...root, children: [...root.children, branch] })
+  nodes.set(branch, { ...nodes.get(child)!, name: 'Hidden', id: branch, gameObjectId: 3n })
+  const part = { ...skin, rig: { ...skin.rig, transformId: branch, gameObjectId: 3n } }
+  const binding = bindMakerWardrobe(
+    { ...scene, hierarchy: { ...scene.hierarchy, nodes }, parts: [part] },
+    await profile(),
+  )
+  const body = createMakerBoneList(
+    [
+      { name: 'Main', parent: -1 },
+      { name: 'Trim', parent: 0 },
+    ],
+    'body',
+    0,
+    0,
+  )
+  const { assigned, implants } = binding.assignWeights(body)
+  expect(implants.indices.get(child)).toBe(2)
+  expect(implants.renderers.size).toBe(0)
+  expect(assigned.get(renderer)?.bones).toEqual([1, 0])
 })
 
 it('binds original slots without dropping nulls, shared references or inactive parts', async () => {

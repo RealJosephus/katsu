@@ -124,6 +124,14 @@ export function bindMakerWardrobe(scene: Scene, profile?: KKProfile) {
     if (component?.kind !== 'clothes') throw new Error('Expected a bound clothing controller')
     return evaluateGarmentOptions(scene, component.fields, clothes, slot)
   }
-  const assignWeights = (target: MakerBoneList) => assignWardrobeWeights(scene, target)
+  const processes = components.flatMap((component) => {
+    if (component?.kind !== 'implant') return []
+    const { transformId, pathId } = component.source
+    const node = scene.hierarchy.nodes.get(transformId)!
+    // GetComponentsInChildren includes the root and ignores Behaviour.enabled.
+    return node.parent === null || node.activeInHierarchy ? [{ pathId, ...component.fields }] : []
+  })
+  const assignWeights = (target: MakerBoneList, firstNode?: number) =>
+    assignWardrobeWeights(scene, target, processes, firstNode)
   return { components, issues, options, assignWeights } as const
 }

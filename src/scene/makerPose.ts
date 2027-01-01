@@ -52,7 +52,7 @@ function rotation(local: ShapeValues, start: number): Quaternion {
 /** Rebuild a single joint in a parent-first pose, including inherited shear. */
 export function makerMatrix(
   node: MakerNode,
-  local: Float64Array,
+  local: ShapeValues,
   index: number,
   world: readonly Float64Array[],
 ) {

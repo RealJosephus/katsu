@@ -1,5 +1,6 @@
 import type { MakerNode } from './makerPose'
 import type { PrefabPart, PrefabScene } from './unity'
+import { implantWardrobeBones, type BoneImplant } from './wardrobeImplants'
 
 type Skin = Extract<PrefabPart, { kind: 'skinned' }>
 type Target = Pick<MakerNode, 'name' | 'parent'>
@@ -7,6 +8,8 @@ type Target = Pick<MakerNode, 'name' | 'parent'>
 export interface MakerBoneList {
   readonly kind: 'body' | 'head'
   readonly nodes: ReadonlyMap<string, number>
+  /** Size of the pose, including unnamed targets and other branches. */
+  readonly nodeCount: number
   readonly rootBone: number | null
 }
 
@@ -47,7 +50,7 @@ export function createMakerBoneList(
     if (next) for (let i = next.length - 1; i >= 0; i--) stack.push(next[i]!)
   }
   if (members && count !== members.size) throw new Error('Disconnected Maker bone list')
-  return { kind, nodes: names, rootBone }
+  return { kind, nodes: names, rootBone, nodeCount: nodes.length }
 }
 
 function makerSkin(part: Skin, bones: readonly number[]) {
@@ -73,15 +76,22 @@ function makerSkin(part: Skin, bones: readonly number[]) {
   }
 }
 
-/** Resolve the first skin on each Transform, including inactive objects.
- * Maker indices and source PathIDs belong to different hierarchies. Keep
- * both and never compact missing slots or rewrite the imported geometry. */
-export function assignWardrobeWeights(scene: PrefabScene, target: MakerBoneList) {
+/** Keep source PathIDs separate from Maker indices. Never compact missing
+ * slots or rewrite the imported geometry. */
+export function assignWardrobeWeights(
+  scene: PrefabScene,
+  target: MakerBoneList,
+  processes: readonly BoneImplant[] = [],
+  firstNode = target.nodeCount,
+) {
   const { nodes } = scene.hierarchy
+  const { implants, moved } = implantWardrobeBones(scene, target, processes, firstNode)
+  const { renderers } = implants
   const rootName = target.kind === 'body' ? 'cf_j_root' : 'cf_J_N_FaceRoot'
   const removed = new Set<bigint>()
   let detached: bigint | null = null
   for (const node of nodes.values()) {
+    if (moved.has(node.id)) continue
     if (detached === null && node.name === rootName) detached = node.id
     if (node.id === detached || (node.parent !== null && removed.has(node.parent)))
       removed.add(node.id)
@@ -92,9 +102,11 @@ export function assignWardrobeWeights(scene: PrefabScene, target: MakerBoneList)
     const { rig } = part
     const node = nodes.get(rig.transformId)!
     const bones = rig.bones.map((id, slot) => {
+      if (id === null && renderers.size) return -1
       if (id === null)
         throw new Error('Null source bone at renderer ' + rig.rendererId + ', slot ' + slot)
-      return target.nodes.get(nodes.get(id)!.name) ?? -1
+      const implanted = renderers.size ? implants.indices.get(id) : undefined
+      return implanted ?? target.nodes.get(nodes.get(id)!.name) ?? -1
     })
     const missing = part.slots.filter((slot) => bones[slot] === -1)
     const cloth = node.components.some((c) => c?.classId === 183)
@@ -103,15 +115,24 @@ export function assignWardrobeWeights(scene: PrefabScene, target: MakerBoneList)
     let rootBone: number | bigint | null = cloth ? null : target.rootBone
     if (rootBone === null && rig.rootBone !== null) {
       const source = rig.rootBone
-      rootBone = target.nodes.get(nodes.get(source)!.name) ?? (removed.has(source) ? null : source)
+      rootBone =
+        target.nodes.get(nodes.get(source)!.name) ??
+        implants.indices.get(source) ??
+        (removed.has(source) ? null : source)
     }
     return { part, bones, missing, rootBone, skin: () => makerSkin(part, bones) }
   }
   for (const part of scene.parts) {
-    if (part.kind !== 'skinned' || visited.has(part.rig.transformId)) continue
-    visited.add(part.rig.transformId)
+    if (part.kind !== 'skinned') continue
+    if (renderers.size) {
+      if (!renderers.has(part.rig.rendererId)) continue
+    } else {
+      // Stock KK resolves only the first skin per Transform, even when inactive.
+      if (moved.has(part.rig.transformId) || visited.has(part.rig.transformId)) continue
+      visited.add(part.rig.transformId)
+    }
     assigned.set(part.rig.rendererId, assign(part))
   }
   const retained = scene.parts.filter((part) => !removed.has(part.rig.transformId))
-  return { detached, removed, retained, assigned }
+  return { detached, removed, retained, assigned, implants }
 }

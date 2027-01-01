@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test'
 import { openRuntime } from './browser'
 import { archive } from '../tests/assets/archive'
 import { controllerFixture, controllerId } from '../tests/assets/wardrobeControllerFixture'
+import { child, parent } from '../tests/assets/rigFixture'
 import { wardrobeSheet } from '../tests/fixtures/wardrobePackage'
 
 test('opens just the chosen wardrobe prefab and transfers both renderer types from its own bundle', async ({
@@ -30,7 +31,7 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
       bytes: Buffer.from(
         controllerFixture(
           { layout: 'sleeves' },
-          { layout: 'implant' },
+          { layout: 'implant', implantSource: child, target: parent },
           { layout: 'outline', line: true },
         ),
       ),
@@ -74,6 +75,12 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
       Version: '1.2.2',
       Path: 'BepInEx/plugins/KK_ForceHighPoly.dll',
     }
+    const implant = {
+      GUID: 'com.rclcircuit.bepinex.modboneimplantor',
+      Name: 'Mod Bone Implantor',
+      Version: '1.1.2',
+      Path: 'BepInEx/plugins/ModBoneImplantor.dll',
+    }
     for (const enabled of [false, true]) {
       const input = (path: string, value: string) => ({
         path,
@@ -81,8 +88,9 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
       })
       const profile = await loadMakerProfile(
         [
-          input('BepInEx/Koikatu_PluginList.json', JSON.stringify([plugin])),
+          input('BepInEx/Koikatu_PluginList.json', JSON.stringify([plugin, implant])),
           input(plugin.Path, 'test'),
+          input(implant.Path, 'test'),
           input('BepInEx/config/' + plugin.GUID + '.cfg', '[Config]\nHigh poly mode = ' + enabled),
         ],
         signal,
@@ -98,6 +106,17 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
         model.scene.parts.length !== (enabled ? 3 : 0)
       )
         throw new Error('Changed model detail')
+      if (enabled) {
+        const body = createMakerBoneList([{ name: 'Main', parent: -1 }], 'body', 0, 0)
+        const assigned = model.assign({ body })
+        if (
+          assigned.kind !== 'body' ||
+          assigned.implants.nodes[0]?.parent !== 0 ||
+          assigned.assigned.get(901n)?.skin().bones.join(',') !== '1,0' ||
+          assigned.assigned.get(902n)?.skin().bones.join(',') !== '0,1'
+        )
+          throw new Error('Changed implanted bone assignment')
+      }
     }
     const open = async (slot: number) => {
       const r = index.resolve({ guid: 'closet', category: 105, slot }).candidates[0]!
