@@ -1,5 +1,6 @@
 import { encode } from '@msgpack/msgpack'
 import { readCharacterList } from './characterList'
+import { makeupFields, vector4 } from './makeup'
 import { PackedReader } from './pack'
 
 export const facePresetList = 'face_preset_50'
@@ -78,7 +79,7 @@ function record<T extends Schema>(
   }
 }
 
-const vector = array(4, scalar)
+const color = vector4
 const pupil = record({
   id: integer,
   baseColor: color,
@@ -94,21 +95,8 @@ function pupils(r: PackedReader) {
 }
 const makeup = record({
   version: version('0.0.0'),
-  eyeshadowId: integer,
-  eyeshadowColor: vector,
-  cheekId: integer,
-  cheekColor: vector,
-  lipId: integer,
-  lipColor: vector,
-  paintId: array(2, integer),
-  paintColor: array(2, vector),
-  paintLayout: array(2, vector),
+  ...makeupFields,
 })
-
-function color(r: PackedReader) {
-  if (r.array() !== 4) r.fail('Unexpected Maker face color length')
-  return [r.float(), r.float(), r.float(), r.float()] as const
-}
 
 const face = {
   version: version('0.0.2'),
@@ -140,10 +128,10 @@ const face = {
   eyelineDownId: integer,
   eyelineColor: color,
   moleId: integer,
-  moleColor: vector,
-  moleLayout: vector,
+  moleColor: color,
+  moleLayout: vector4,
   lipLineId: integer,
-  lipLineColor: vector,
+  lipLineColor: color,
   lipGlossPower: scalar,
   doubleTooth: (r) => r.boolean(),
   baseMakeup: makeup,
@@ -195,7 +183,19 @@ function faceSlots(bytes: Uint8Array) {
   })(reader)
   reader.finish()
   const values = Object.fromEntries(featureKeys.map((key) => [key, parsed[key]])) as FaceFeatures
-  return { values, start, end }
+  const { baseMakeup, moleId, moleColor, moleLayout, lipLineId, lipLineColor } = parsed
+  return {
+    values,
+    start,
+    end,
+    baseMakeup,
+    markings: { moleId, moleColor, moleLayout, lipLineId, lipLineColor },
+  }
+}
+
+export function readFaceAppearance(bytes: Uint8Array) {
+  const { values, baseMakeup, markings } = faceSlots(bytes)
+  return { features: values, baseMakeup, markings }
 }
 
 export function readFaceFeatures(bytes: Uint8Array) {

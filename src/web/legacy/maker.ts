@@ -4,6 +4,7 @@ import type { MakerTexture } from '../../assets/makerTextures'
 import {
   selectFaceLayers,
   selectIrisLayers,
+  selectMakeupLayers,
   type FaceLayerLists,
 } from '../../formats/kk/faceLayers'
 import type { GarmentPattern } from '../../formats/kk/garmentPatterns'
@@ -385,6 +386,38 @@ export async function loadMakerAppearanceImages(
     signal,
     'appearance',
   )
+}
+
+/** Resolve the current outfit and face together, including both independent
+ * paint slots. An empty row clears a texture without requesting a bundle. */
+export async function loadMakerFaceMakeup(
+  asset: Asset,
+  lists: FaceLayerLists,
+  archives: ReadonlyMap<string, File>,
+  compressed: boolean,
+  signal: AbortSignal,
+) {
+  if (asset.format !== 'card') throw new Error('Expected a Maker character')
+  const { makeup } = await run({ kind: 'makerFaceMakeup', source: asset.source }, signal)
+  const refs = selectMakeupLayers(lists, makeup)
+  const images = await loadMakerAppearanceImages(
+    archives,
+    Object.values(refs).filter((ref) => ref !== null),
+    compressed,
+    signal,
+  )
+  const get = (ref: AppearanceResource | null) => (ref ? images.get(ref)! : null)
+  return {
+    makeup,
+    textures: {
+      eyeshadow: get(refs.eyeshadow),
+      cheek: get(refs.cheek),
+      lip: get(refs.lip),
+      lipLine: get(refs.lipLine),
+      mole: get(refs.mole),
+      paints: [get(refs.first), get(refs.second)] as const,
+    },
+  }
 }
 
 /** Read from the staged card. Face reset can change all selected layers

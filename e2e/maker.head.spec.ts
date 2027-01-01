@@ -10,6 +10,7 @@ import { faceCard, faceRecord } from '../tests/fixtures/facePreset'
 import { characterLists } from '../tests/assets/patternFixture'
 import { textureArchive } from '../tests/assets/textureFixture'
 import { faceLayerLists } from '../tests/fixtures/appearance'
+import { wardrobeCard, wardrobeCoordinate } from '../tests/fixtures/wardrobe'
 import { openRuntime } from './browser'
 
 test('keeps the active prefab, expression targets and curve buffers together through the worker', async ({
@@ -250,6 +251,96 @@ test('stages a verified head without dropping edits and rejects stale or cancell
     { shapeValueBody: Array(44).fill(0.5).with(0, 0.625) },
   )
   expect(Uint8Array.from(result.bytes)).toEqual(expected)
+})
+
+test('resolves enabled outfit makeup from the staged card and loads shared paints once', async ({
+  page,
+}) => {
+  await openRuntime(page)
+  const result = await page.evaluate(
+    async ({ card, base, extra, tint, paint }) => {
+      const path = '/web/legacy/maker.js'
+      const {
+        loadMakerFaceLayerLists,
+        loadMakerFaceMakeup,
+      }: typeof import('../src/web/legacy/maker') = await import(path)
+      const { Workspace, openFiles } = window.runtime
+      const w = new Workspace()
+      const { signal } = new AbortController()
+      const file = (data: number[], name: string) => new File([Uint8Array.from(data)], name)
+      await openFiles(w, [file(card, 'Face.png')], signal)
+      const asset = w.selected!.asset
+      const lists = await loadMakerFaceLayerLists(
+        file(base, '00.unity3d'),
+        file(extra, '50.unity3d'),
+        signal,
+      )
+      const archives = new Map(
+        [
+          file(tint, 'mt_eyeshadow_00.unity3d'),
+          file(tint, 'mt_lip_00.unity3d'),
+          file(tint, 'mt_lipline_00.unity3d'),
+          file(paint, 'mt_face_paint_50.unity3d'),
+        ].map((f) => ['chara/' + f.name, f]),
+      )
+      const load = (s = signal) => loadMakerFaceMakeup(asset, lists, archives, false, s)
+      const { makeup, textures } = await load()
+      archives.delete('chara/mt_face_paint_50.unity3d')
+      const errors = []
+      for (const action of [() => load(), () => load(AbortSignal.abort())]) {
+        try {
+          await action()
+        } catch (e) {
+          errors.push(String(e))
+        }
+      }
+      return {
+        makeup,
+        errors,
+        shared: textures.paints[0] === textures.paints[1],
+        maps: [
+          textures.eyeshadow,
+          textures.lip,
+          textures.lipLine,
+          textures.mole,
+          textures.cheek,
+          ...textures.paints,
+        ].map((t) => t?.format ?? null),
+      }
+    },
+    {
+      card: [
+        ...wardrobeCard({
+          status: { coordinateType: 6 },
+          face: { ...faceRecord(201, false), moleId: 0 },
+          outfit: wardrobeCoordinate(6, {
+            makeup: { eyeshadowId: 4, cheekId: 0, lipId: 4, paintId: [201, 201] },
+          }),
+        }),
+      ],
+      base: [...characterLists([...faceLayerLists()])],
+      extra: [...characterLists([...faceLayerLists(true)])],
+      tint: [...textureArchive(undefined, undefined, 'Main_4')],
+      paint: [...textureArchive(undefined, undefined, 'Main_201')],
+    },
+  )
+  expect(result.makeup).toMatchObject({
+    coordinate: 6,
+    override: true,
+    headId: 201,
+    lipLineId: 4,
+    paintId: [201, 201],
+    paintLayout: [
+      [0.125, 0.25, 0.375, 0.5],
+      [0.5, 0.375, 0.25, 0.125],
+    ],
+  })
+  expect(result.shared).toBe(true)
+  expect(result.maps).toEqual(['rgba8', 'rgba8', 'rgba8', null, null, 'rgba8', 'rgba8'])
+  expect(result.errors).toEqual([
+    expect.stringContaining('mt_face_paint_50'),
+    expect.stringContaining('AbortError'),
+  ])
 })
 
 test('loads selected face layers with a separate shadow, empty nose and calibrated sclera mask', async ({

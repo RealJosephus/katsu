@@ -67,6 +67,7 @@ export function wardrobeCoordinate(
 
 export function wardrobeCard(
   options: {
+    face?: Record<string, unknown>
     status?: Record<string, unknown>
     outfit?: Uint8Array
     extension?: Uint8Array
@@ -87,5 +88,13 @@ export function wardrobeCard(
     wardrobeCoordinate(i, { transforms: !!options.transforms }),
   )
   if (options.outfit) sets[sets.length - 1] = options.outfit
-  return sampleCard(options.edition, false, status, undefined, undefined, sets, options.extension)
+  return sampleCard(
+    options.edition,
+    false,
+    status,
+    options.face,
+    undefined,
+    sets,
+    options.extension,
+  )
 }

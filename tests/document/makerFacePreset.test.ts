@@ -6,6 +6,7 @@ import { inspectFile, prepareCopy } from '../../src/document/files'
 import {
   changeMakerHead,
   readMakerFaceFeatures,
+  readMakerFaceMakeup,
   resetMakerFace,
 } from '../../src/document/makerFacePreset'
 import { readFacePresetList, upgradeFacePreset } from '../../src/formats/kk/facePreset'
@@ -19,8 +20,85 @@ import {
   faceRecord,
   presetRecord,
 } from '../fixtures/facePreset'
+import { wardrobeCard } from '../fixtures/wardrobe'
 
 const decode = await createBlockDecoder(await readFile('src/assets/generated/blocks.wasm'))
+
+it('uses only the active coordinate makeup and never replaces lip lines or moles with it', async () => {
+  const face = faceRecord(200, false)
+  const read = (coordinateType: number, extension?: Uint8Array) =>
+    readMakerFaceMakeup(
+      snapshot(
+        new Blob([
+          wardrobeCard({
+            face,
+            status: { coordinateType },
+            ...(extension && { extension }),
+          }),
+        ]),
+      ),
+    )
+  const fromFace = await read(5)
+  const { version, ...base } = face.baseMakeup
+  expect(version).toBe('0.0.0')
+  expect(fromFace).toEqual({
+    headId: 200,
+    coordinate: 5,
+    override: false,
+    ...base,
+    moleId: face.moleId,
+    moleColor: face.moleColor,
+    moleLayout: face.moleLayout,
+    lipLineId: face.lipLineId,
+    lipLineColor: face.lipLineColor,
+  })
+  const fromOutfit = await read(2)
+  expect(fromOutfit).toEqual({
+    ...fromFace,
+    coordinate: 2,
+    override: true,
+    eyeshadowId: 27,
+    cheekId: 4,
+    lipId: 19,
+    paintId: [2, 11],
+    eyeshadowColor: [0.125, 0.25, 0.375, 0.5],
+    cheekColor: [0.125, 0.25, 0.375, 0.5],
+    lipColor: [0.125, 0.25, 0.375, 0.5],
+    paintColor: [
+      [0.125, 0.25, 0.375, 0.5],
+      [0.125, 0.25, 0.375, 0.5],
+    ],
+    paintLayout: [
+      [0.125, 0.25, 0.375, 0.5],
+      [0.5, 0.375, 0.25, 0.125],
+    ],
+  })
+  await expect(read(7)).rejects.toThrow('active outfit')
+  await expect(read(5, refs('ChaFileBody.PaintID1', 421))).resolves.toEqual(fromFace)
+  await expect(read(2, refs('outfit0.ChaFileMakeup.PaintID2', 405))).resolves.toEqual(fromOutfit)
+  await expect(read(5, refs('outfit5.ChaFileMakeup.PaintID1', 405))).resolves.toEqual(fromFace)
+  await expect(read(2, refs('ChaFileMakeup.lipId', 403))).resolves.toEqual(fromOutfit)
+  for (const [field, category] of [
+    ['lipId', 403],
+    ['cheekId', 402],
+    ['eyeshadowId', 401],
+    ['PaintID1', 405],
+    ['PaintID2', 405],
+  ] as const) {
+    await expect(read(5, refs('ChaFileMakeup.' + field, 400))).rejects.toThrow('makeup references')
+    await expect(read(2, refs('outfit2.Other', category))).rejects.toThrow('makeup references')
+    await expect(read(2, extension('outfit2.ChaFileMakeup.' + field))).rejects.toThrow(
+      'makeup references',
+    )
+  }
+  for (const [field, category] of [
+    ['lipLineId', 404],
+    ['moleId', 415],
+  ] as const) {
+    await expect(read(2, refs('ChaFileFace.' + field, 400))).rejects.toThrow('marking references')
+    await expect(read(5, refs('Other', category))).rejects.toThrow('marking references')
+  }
+})
 
 it('resizes only the selected head ID and its enclosing lengths, independently of face reset', async () => {
   const plugin = extension('outfit0.ChaFileClothes.ClothesTop')

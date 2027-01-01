@@ -5,11 +5,12 @@ import { littleEndian, resizeCardBlock } from '../formats/kk/blockEdits'
 import {
   changeFaceHead,
   facePresetList,
-  readFaceFeatures,
+  readFaceAppearance,
   readFacePresetList,
   upgradeFacePreset,
 } from '../formats/kk/facePreset'
 import { pngEnd } from '../formats/kk/png'
+import { readWardrobe } from '../formats/kk/wardrobe'
 import { snapshot, spliceFields, type Snapshot } from '../io/patch'
 import { blobSource, span, subspan, type ByteSource } from '../io/source'
 import { inspectFile } from './files'
@@ -18,7 +19,7 @@ import { makerFields } from './maker'
 async function locate(
   source: Snapshot,
   signal: AbortSignal | undefined,
-  operation: 'reset' | 'head' | 'features',
+  operation: 'reset' | 'head' | 'features' | 'makeup',
 ) {
   const input = blobSource(source.blob, source.token, source.version)
   const envelope = await readCardEnvelope(input, await pngEnd(input, signal), signal)
@@ -54,14 +55,67 @@ async function locate(
   if (length > 4 * 1024 * 1024) throw new RangeError('Oversized Maker face')
   const at = subspan(block, 4, length)
   const face = await input.read(at.offset, at.length, signal)
-  const features = readFaceFeatures(face)
-  return { input, envelope, block, at, size, face, head: features.headId, features }
+  const appearance = readFaceAppearance(face)
+  return {
+    input,
+    envelope,
+    block,
+    at,
+    size,
+    face,
+    head: appearance.features.headId,
+    plugins,
+    ...appearance,
+  }
 }
 
 export async function readMakerFaceFeatures(source: Snapshot, signal?: AbortSignal) {
   const { features } = await locate(source, signal, 'features')
   signal?.throwIfAborted()
   return features
+}
+
+/** Coordinate overrides affect makeup only. The mole and lip line always
+ * come from the same staged face as the selected head. */
+export async function readMakerFaceMakeup(source: Snapshot, signal?: AbortSignal) {
+  const { input, plugins, head, baseMakeup, markings } = await locate(source, signal, 'makeup')
+  const wardrobe = await readWardrobe(input, 'card', signal)
+  if (wardrobe.format !== 'card') throw new Error('Expected a Maker character wardrobe')
+  const coordinate = wardrobe.status.coordinateType
+  const { enableMakeup, makeup } = wardrobe.outfits[coordinate]!
+  for (const { references } of plugins) {
+    for (const { category, property } of references) {
+      const owner = /^outfit([0-6])\./.exec(property)
+      if (owner && (!enableMakeup || Number(owner[1]) !== coordinate)) continue
+      if (category === 404 || category === 415 || /(^|\.)(lipLineId|moleId)$/.test(property))
+        throw new Error('Unresolved Maker face marking references')
+      if (!owner && enableMakeup) continue
+      // Body and face paints share the same short property names.
+      if (
+        (category !== undefined && ((category >= 401 && category <= 403) || category === 405)) ||
+        /(^|\.)(eyeshadowId|cheekId|lipId)$/.test(property) ||
+        (/(^|\.)PaintID[12]$/.test(property) && !/(^|\.)ChaFileBody\./.test(property))
+      )
+        throw new Error('Unresolved Maker makeup references')
+    }
+  }
+  signal?.throwIfAborted()
+  const selected = enableMakeup ? makeup : baseMakeup
+  return {
+    headId: head,
+    coordinate,
+    override: enableMakeup,
+    ...markings,
+    eyeshadowId: selected.eyeshadowId,
+    eyeshadowColor: selected.eyeshadowColor,
+    cheekId: selected.cheekId,
+    cheekColor: selected.cheekColor,
+    lipId: selected.lipId,
+    lipColor: selected.lipColor,
+    paintId: selected.paintId,
+    paintColor: selected.paintColor,
+    paintLayout: selected.paintLayout,
+  }
 }
 
 /** Reset from the current head, independently of the sex-specific slider

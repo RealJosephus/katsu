@@ -1,6 +1,7 @@
 import { readCardEnvelope, cardResolvers, trailingExtension } from './index'
 import { readCharacterResolver } from './resolver'
 import { PackedReader } from './pack'
+import { makeupFields } from './makeup'
 import { pngEnd } from './png'
 import { readOutfit } from '../outfit'
 import { span, type ByteSource, type Origin } from '../../io/source'
@@ -91,15 +92,7 @@ const accessory = record(
 const accessories = record({ version: version('0.0.2'), parts: array(20, accessory) })
 const makeup = record({
   version: version('0.0.0'),
-  eyeshadowId: integer,
-  eyeshadowColor: rgba,
-  cheekId: integer,
-  cheekColor: rgba,
-  lipId: integer,
-  lipColor: rgba,
-  paintId: array(2, integer),
-  paintColor: array(2, rgba),
-  paintLayout: array(2, array(4, scalar)),
+  ...makeupFields,
 })
 
 const status = record({

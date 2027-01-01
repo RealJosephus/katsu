@@ -3,7 +3,12 @@ import { matchesMakerAssembly, type MakerLiveBindings } from '../document/makerA
 import { readMakerPreset } from '../document/makerPreset'
 import { baseAppearance, extraAppearance, readAppearanceLists } from '../formats/kk/appearance'
 import { readMakerScripts } from '../assets/makerScripts'
-import { changeMakerHead, readMakerFaceFeatures, resetMakerFace } from '../document/makerFacePreset'
+import {
+  changeMakerHead,
+  readMakerFaceFeatures,
+  readMakerFaceMakeup,
+  resetMakerFace,
+} from '../document/makerFacePreset'
 import { readForegroundSettings } from '../formats/kk/foreground'
 import { readAccessorySettings } from '../formats/kk/wardrobeDetail'
 import { readMakerReferences, readWardrobe } from '../formats/kk/wardrobe'
@@ -87,6 +92,7 @@ export type Request =
   | { kind: 'makerCurves'; source: Snapshot; base: Snapshot; head: Snapshot }
   | { kind: 'makerPreset'; source: Snapshot; sex: 0 | 1 }
   | { kind: 'makerFaceFeatures'; source: Snapshot }
+  | { kind: 'makerFaceMakeup'; source: Snapshot }
   | { kind: 'makerFaceLayers'; source: Snapshot; additional: Snapshot }
   | { kind: 'makerAppearance'; source: Snapshot; additional: Snapshot }
   | { kind: 'makerFaceReset'; source: Snapshot; name: string; list: Snapshot; archive: Snapshot }
@@ -190,6 +196,8 @@ export async function execute(request: Request) {
   switch (request.kind) {
     case 'makerFaceFeatures':
       return { kind: request.kind, features: await readMakerFaceFeatures(source) }
+    case 'makerFaceMakeup':
+      return { kind: request.kind, makeup: await readMakerFaceMakeup(source) }
     case 'makerFaceLayers':
     case 'makerAppearance': {
       const scripts = (file: Snapshot, names: readonly string[]) =>
