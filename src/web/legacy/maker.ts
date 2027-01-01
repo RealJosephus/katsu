@@ -80,9 +80,13 @@ export async function loadMakerPreset(archive: File, sex: 0 | 1, signal: AbortSi
   return preset
 }
 
-export async function loadMakerFaceLineLists(base: File, signal: AbortSignal) {
-  if (base.name !== '00.unity3d') throw new Error('Select the base Maker character list')
-  const { catalog } = await run({ kind: 'makerFaceLines', source: snapshot(base) }, signal)
+export async function loadMakerFaceLineLists(base: File, additional: File, signal: AbortSignal) {
+  if (base.name !== '00.unity3d' || additional.name !== '50.unity3d')
+    throw new Error('Select the base and additional Maker character lists')
+  const { catalog } = await run(
+    { kind: 'makerFaceLines', source: snapshot(base), additional: snapshot(additional) },
+    signal,
+  )
   signal.throwIfAborted()
   return catalog
 }

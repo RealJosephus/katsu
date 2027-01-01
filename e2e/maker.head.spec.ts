@@ -257,7 +257,7 @@ test('loads the card-selected face lines, including a separate upper shadow and 
 }) => {
   await openRuntime(page)
   const result = await page.evaluate(
-    async ({ data, base, brow, upper, lower }) => {
+    async ({ data, base, extra, brow, upper, lower }) => {
       const path = '/web/legacy/maker.js'
       const {
         loadMakerFaceLineLists,
@@ -269,7 +269,11 @@ test('loads the card-selected face lines, including a separate upper shadow and 
       const file = (bytes: number[], name: string) => new File([Uint8Array.from(bytes)], name)
       await openFiles(w, [file(data, 'First.png')], signal)
       const asset = w.selected!.asset
-      const lists = await loadMakerFaceLineLists(file(base, '00.unity3d'), signal)
+      const lists = await loadMakerFaceLineLists(
+        file(base, '00.unity3d'),
+        file(extra, '50.unity3d'),
+        signal,
+      )
       const archives = new Map(
         [
           file(brow, 'mt_eyebrow_00.unity3d'),
@@ -297,10 +301,11 @@ test('loads the card-selected face lines, including a separate upper shadow and 
       }
     },
     {
-      data: [...faceCard(201, false, 'KK', undefined, { eyelineDownId: 21 })],
+      data: [...faceCard(201, false, 'KK', undefined, { eyelineDownId: 21, eyelineUpId: 208 })],
       base: [...characterLists([...faceLineLists()])],
+      extra: [...characterLists([...faceLineLists(true)])],
       brow: [...textureArchive(undefined, undefined, 'Main_4')],
-      upper: [...textureArchive(undefined, undefined, 'Main_4_201', undefined, 'Shade_4_201')],
+      upper: [...textureArchive(undefined, undefined, 'Main_208_201', undefined, 'Shade_208_201')],
       lower: [...textureArchive(undefined, undefined, 'Main_21_201')],
     },
   )
@@ -310,7 +315,7 @@ test('loads the card-selected face lines, including a separate upper shadow and 
     eyelineDownId: 21,
     doubleTooth: false,
   })
-  expect(result.keys).toEqual([4, 3, 2, 1, 0])
+  expect(result.keys).toEqual([4, 3, 2, 1, 0, 201, 200])
   expect(result.formats).toEqual(['rgba8', null, 'rgba8', 'rgba8', 'rgba8'])
   expect(result.separate).toBe(true)
   expect(result.errors).toEqual([

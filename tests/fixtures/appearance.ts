@@ -97,18 +97,21 @@ export function appearanceLists(fault?: Fault) {
   return { base, extra }
 }
 
-export function faceLineLists(fault?: 'nose' | 'shadow' | 'eye' | 'icon' | 'source' | 'id') {
+export function faceLineLists(
+  additional = false,
+  fault?: 'nose' | 'shadow' | 'eye' | 'icon' | 'source' | 'id',
+) {
   function lines(name: string, category: number, column: string, count: number, blank?: number) {
-    const script = 'mt_' + name + '_00'
+    const script = 'mt_' + name + (additional ? '_50' : '_00')
     const rows = Array.from({ length: count }, (_, index) => {
-      const id = count - index - 1
+      const id = count - index - 1 + (additional ? 200 : 0)
       const empty = category === 414 && id === blank
       const none = id === blank
       return {
         ID: String(id),
         Name: 'Line ' + id,
         Kind: '0',
-        Possess: '1',
+        Possess: additional ? '2' : '1',
         MainAB: empty
           ? '0'
           : 'chara/' +
@@ -128,6 +131,12 @@ export function faceLineLists(fault?: 'nose' | 'shadow' | 'eye' | 'icon' | 'sour
     if (fault === 'id' && category === 412) rows.shift()
     return list(script, category, rows)
   }
+  if (additional)
+    return new Map([
+      lines('eyeline_up', 412, 'EyelineUpTex', 9),
+      lines('nose', 414, 'NoseTex', 2),
+      lines('eyebrow', 406, 'EyebrowTex', 2),
+    ])
   return new Map([
     lines('eyeline_up', 412, 'EyelineUpTex', 53),
     lines('nose', 414, 'NoseTex', 5, 4),

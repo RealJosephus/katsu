@@ -3,17 +3,46 @@ import { readCharacterList } from './characterList'
 import { makerHeadIds } from './facePreset'
 
 const definitions = {
-  eyebrow: ['mt_eyebrow_00', 406, 'EyebrowTex', 15],
-  nose: ['mt_nose_00', 414, 'NoseTex', 5],
-  upper: ['mt_eyeline_up_00', 412, 'EyelineUpTex', 53],
-  lower: ['mt_eyeline_down_00', 413, 'EyelineDownTex', 22],
+  eyebrow: {
+    name: 'mt_eyebrow',
+    category: 406,
+    column: 'EyebrowTex',
+    baseCount: 15,
+    extraCount: 2,
+  },
+  nose: { name: 'mt_nose', category: 414, column: 'NoseTex', baseCount: 5, extraCount: 2 },
+  upper: {
+    name: 'mt_eyeline_up',
+    category: 412,
+    column: 'EyelineUpTex',
+    baseCount: 53,
+    extraCount: 9,
+  },
+  lower: {
+    name: 'mt_eyeline_down',
+    category: 413,
+    column: 'EyelineDownTex',
+    baseCount: 22,
+    extraCount: 0,
+  },
 } as const
 
-export const faceLineScripts = Object.values(definitions).map(([name]) => name)
+export const baseFaceLines = Object.values(definitions).map(({ name }) => name + '_00')
+export const extraFaceLines = Object.values(definitions).flatMap(({ name, extraCount }) =>
+  extraCount ? [name + '_50'] : [],
+)
 
-export function readFaceLineLists(records: ReadonlyMap<string, Uint8Array>) {
-  function list(part: keyof typeof definitions) {
-    const [script, category, column, count] = definitions[part]
+export function readFaceLineLists(
+  base: ReadonlyMap<string, Uint8Array>,
+  extra: ReadonlyMap<string, Uint8Array>,
+) {
+  function rows(part: keyof typeof definitions, distribution: 0 | 50) {
+    const { name, category, column, baseCount, extraCount } = definitions[part]
+    const additional = distribution === 50
+    const possess = additional ? 2 : 1
+    const script = name + (additional ? '_50' : '_00')
+    const records = additional ? extra : base
+    const count = additional ? extraCount : baseCount
     const archive = 'chara/' + script + '.unity3d'
     const bytes = records.get(script)
     if (!bytes) throw new Error('Missing Maker face line list: ' + script)
@@ -21,7 +50,7 @@ export function readFaceLineLists(records: ReadonlyMap<string, Uint8Array>) {
       bytes,
       {
         category,
-        distribution: 0,
+        distribution,
         script,
         columns: [
           ...common,
@@ -30,7 +59,7 @@ export function readFaceLineLists(records: ReadonlyMap<string, Uint8Array>) {
           ...(part === 'upper' ? ['EyelineShadowTex' as const] : []),
           ...thumb,
         ] as const,
-        ids: Array.from({ length: count }, (_, id) => id),
+        ids: Array.from({ length: count }, (_, id) => (additional ? 200 + id : id)),
       },
       (id, get) => {
         const empty = part === 'nose' && id === 4
@@ -42,7 +71,7 @@ export function readFaceLineLists(records: ReadonlyMap<string, Uint8Array>) {
         )
         const path = get('MainAB')
         if (
-          get('Possess') !== '1' ||
+          get('Possess') !== String(possess) ||
           (none && row.thumbnail.name !== 'thumb_none') ||
           (empty && (path !== '0' || get(column) !== '0'))
         )
@@ -51,9 +80,15 @@ export function readFaceLineLists(records: ReadonlyMap<string, Uint8Array>) {
         const main = empty ? null : resource(path, get(column), archive)
         const shadow = part === 'upper' ? resource(path, get('EyelineShadowTex'), archive) : null
         if (shadow && shadow.name === main?.name) throw new Error('Duplicate Maker eyeline shadow')
-        return { ...row, main, shadow }
+        return { ...row, possess, main, shadow } as const
       },
     )
+  }
+  function list(part: keyof typeof definitions) {
+    const records = rows(part, 0)
+    if (definitions[part].extraCount)
+      for (const [id, value] of rows(part, 50)) records.set(id, value)
+    return records
   }
   return {
     eyebrow: list('eyebrow'),
@@ -74,7 +109,7 @@ interface Selection {
 }
 
 /** Each supported additional head has a complete set of high-detail eye
- * maps. The brow and nose always come from the base lists. */
+ * maps. Brow and nose maps stay in the archive selected by their row. */
 export function selectFaceLines(lists: FaceLineLists, selection: Selection) {
   const { headId, eyebrowId, noseId, eyelineUpId, eyelineDownId } = selection
   if (!makerHeadIds.some((id) => id === headId)) throw new Error('Unsupported Maker head ID')

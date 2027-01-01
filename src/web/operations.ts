@@ -1,4 +1,4 @@
-import { faceLineScripts, readFaceLineLists } from '../formats/kk/faceLines'
+import { baseFaceLines, extraFaceLines, readFaceLineLists } from '../formats/kk/faceLines'
 import { matchesMakerAssembly, type MakerLiveBindings } from '../document/makerAssembly'
 import { readMakerPreset } from '../document/makerPreset'
 import { baseAppearance, extraAppearance, readAppearanceLists } from '../formats/kk/appearance'
@@ -87,7 +87,7 @@ export type Request =
   | { kind: 'makerCurves'; source: Snapshot; base: Snapshot; head: Snapshot }
   | { kind: 'makerPreset'; source: Snapshot; sex: 0 | 1 }
   | { kind: 'makerFaceFeatures'; source: Snapshot }
-  | { kind: 'makerFaceLines'; source: Snapshot }
+  | { kind: 'makerFaceLines'; source: Snapshot; additional: Snapshot }
   | { kind: 'makerAppearance'; source: Snapshot; additional: Snapshot }
   | { kind: 'makerFaceReset'; source: Snapshot; name: string; list: Snapshot; archive: Snapshot }
   | { kind: 'makerHeadChange'; source: Snapshot; name: string; head: number }
@@ -184,17 +184,15 @@ export async function execute(request: Request) {
   switch (request.kind) {
     case 'makerFaceFeatures':
       return { kind: request.kind, features: await readMakerFaceFeatures(source) }
-    case 'makerFaceLines': {
-      const base = await readMakerScripts(
-        blobSource(source.blob, source.token, source.version),
-        faceLineScripts,
-        decodeUnityBlock,
-      )
-      return { kind: request.kind, catalog: readFaceLineLists(base) }
-    }
+    case 'makerFaceLines':
     case 'makerAppearance': {
       const scripts = (file: Snapshot, names: readonly string[]) =>
         readMakerScripts(blobSource(file.blob, file.token, file.version), names, decodeUnityBlock)
+      if (request.kind === 'makerFaceLines') {
+        const base = await scripts(source, baseFaceLines)
+        const extra = await scripts(request.additional, extraFaceLines)
+        return { kind: request.kind, catalog: readFaceLineLists(base, extra) }
+      }
       const base = await scripts(source, baseAppearance)
       const extra = await scripts(request.additional, extraAppearance)
       return { kind: request.kind, catalog: readAppearanceLists(base, extra) }
