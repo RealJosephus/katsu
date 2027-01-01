@@ -1,6 +1,7 @@
 import { span, subspan, type ByteSource, type Span } from '../../io/source'
 import { bodyLabels, faceLabels, pupilKeys, pupilLabels, type PupilKey } from './labels'
 import { browPatterns, eyePatterns, mouthPatterns, tongueState } from './patterns'
+import { skinColorFields } from './skinColors'
 import { PackedReader } from './pack'
 import { trackingFields, type LookField } from './tracking'
 import { editions, pngEnd } from './png'
@@ -38,6 +39,7 @@ export interface CharacterCard {
   readonly tail: Span
   readonly fields: readonly ShapeField[]
   readonly scalars: readonly ShapeField[]
+  readonly skinColors: readonly ShapeField[]
   readonly pupils: readonly ShapeField[]
   readonly eyesShaking?: boolean
   readonly eyesShakingOffset?: number
@@ -237,7 +239,12 @@ const scalarLabels = new Map([
 
 const foregroundChoices = ['Use configuration', 'Off', 'On'] as const
 
-function shapeFields(reader: PackedReader, part: 'Face' | 'Body', scalars: ShapeField[]) {
+function shapeFields(
+  reader: PackedReader,
+  part: 'Face' | 'Body',
+  scalars: ShapeField[],
+  colors?: ReturnType<typeof skinColorFields>,
+) {
   const labels = part === 'Body' ? bodyLabels : faceLabels
   const prefix = part === 'Body' ? 'b' : 'f'
   const fields: ShapeField[] = []
@@ -266,6 +273,7 @@ function shapeFields(reader: PackedReader, part: 'Face' | 'Body', scalars: Shape
         choices: foregroundChoices,
       })
     } else {
+      if (colors?.read(key, reader)) return
       const id = part.toLowerCase() + '.' + key
       if (Object.hasOwn(pupilLabels, id) && reader.peekTag() === 0xca) {
         const value = reader.float()
@@ -296,7 +304,7 @@ function shapeFields(reader: PackedReader, part: 'Face' | 'Body', scalars: Shape
   }
 }
 
-function customFields(bytes: Uint8Array, custom: Span) {
+function customFields(bytes: Uint8Array, custom: Span, maker: boolean) {
   let position = 0
   function section() {
     check(position + 4 <= bytes.length, custom.offset + position, 'Missing Custom section')
@@ -309,7 +317,8 @@ function customFields(bytes: Uint8Array, custom: Span) {
   }
   const scalars: ShapeField[] = []
   const face = shapeFields(section(), 'Face', scalars)
-  const body = shapeFields(section(), 'Body', scalars)
+  const colors = maker ? skinColorFields() : undefined
+  const body = shapeFields(section(), 'Body', scalars, colors)
   const hair = section()
   hair.map(() => hair.skip())
   hair.finish()
@@ -319,6 +328,7 @@ function customFields(bytes: Uint8Array, custom: Span) {
     scalars,
     foreground: face.foreground,
     pupils: face.pupils,
+    skinColors: colors?.finish() ?? [],
   }
 }
 
@@ -387,13 +397,17 @@ export async function readCard(source: ByteSource, signal?: AbortSignal): Promis
   const end = data.offset + data.length
   const tail = span(source, end, source.size - end)
   await checkTail(source, tail, signal)
-  const customData = customFields(await source.read(custom.offset, custom.length, signal), custom)
+  const maker = (edition === 'KK' || edition === 'KK SP') && version === '0.0.0'
+  const customData = customFields(
+    await source.read(custom.offset, custom.length, signal),
+    custom,
+    maker,
+  )
   const sex = await makerSex(
     source,
     blocks.find((block) => block.name === 'Parameter')!,
     signal,
   )
-  const maker = (edition === 'KK' || edition === 'KK SP') && version === '0.0.0'
   return {
     version: edition + ' ' + version,
     ...customData,

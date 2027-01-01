@@ -1,6 +1,7 @@
 import { choicePatches } from './patterns'
 import { supportsMakerVersion } from './maker'
 import { readCard } from '../formats/kk'
+import { skinChannels, skinColorKeys } from '../formats/kk/skinColors'
 import { pupilKeys } from '../formats/kk/labels'
 import { PatchMismatch, verifyPatch, type Snapshot, type Replacement } from '../io/patch'
 import { blobSource, span } from '../io/source'
@@ -11,6 +12,7 @@ export interface MakerLiveBindings {
   readonly foreground?: boolean
   readonly pupils?: boolean
   readonly tracking?: boolean
+  readonly skinColors?: boolean
   readonly shaking?: boolean
 }
 
@@ -23,7 +25,11 @@ export async function matchesMakerAssembly(
   live: MakerLiveBindings = {},
 ) {
   signal?.throwIfAborted()
-  if ((live.eyes && !live.face) || ((live.foreground || live.pupils) && !live.eyes)) return false
+  if (
+    (live.eyes && !live.face) ||
+    ((live.foreground || live.pupils || live.skinColors) && !live.eyes)
+  )
+    return false
   if ((live.tracking || live.shaking) && !live.pupils) return false
   if (reference.size !== candidate.size) return false
   const read = (file: Snapshot) => readCard(blobSource(file.blob, file.token, file.version), signal)
@@ -125,8 +131,19 @@ export async function matchesMakerAssembly(
         })
     } else if (before.eyesShaking !== false || after.eyesShaking !== false) return false
   }
-  const floats = live.pupils ? [...before.fields, ...before.pupils] : before.fields
-  const next = live.pupils ? [...after.fields, ...after.pupils] : after.fields
+  if (live.skinColors) {
+    const count = skinChannels.length * skinColorKeys.length
+    if (before.skinColors.length !== count || after.skinColors.length !== count) return false
+  }
+  function controls(card: typeof before) {
+    return [
+      ...card.fields,
+      ...(live.pupils ? card.pupils : []),
+      ...(live.skinColors ? card.skinColors : []),
+    ]
+  }
+  const floats = controls(before)
+  const next = controls(after)
   for (const [index, field] of floats.entries()) {
     const current = next[index]!
     if (current.id !== field.id || current.offset !== field.offset) return false

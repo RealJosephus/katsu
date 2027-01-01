@@ -50,6 +50,7 @@ export function sampleCard(
   withScalars = false,
   status?: Uint8Array,
   faceFields?: Record<string, unknown>,
+  bodyFields?: Record<string, unknown>,
 ) {
   const preview = samplePreview()
   const sun = edition === 'KKS'
@@ -75,6 +76,7 @@ export function sampleCard(
         {
           version: '0.0.2',
           shapeValueBody: Array(44).fill(0.5),
+          ...bodyFields,
           ...(withScalars && {
             bustSoftness: 0.375,
             bustWeight: 0.625,
