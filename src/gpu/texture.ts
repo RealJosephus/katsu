@@ -17,30 +17,20 @@ export function makerSampler(device: GPUDevice, repeat: boolean, maxAnisotropy =
 /** Preserve source mip levels and bilinear sampling in Unity row order. */
 export function uploadMakerTexture(device: GPUDevice, image: MakerTexture, maxAnisotropy = 1) {
   const { width, height, pixels, format, srgb, repeat, mipCount = 1 } = image
-  const layout = makerMipLayout(width, height, mipCount)
+  const layout = makerMipLayout(width, height, mipCount, format)
   const compressed = format !== 'rgba8'
-  if (compressed && format !== 'bc3' && format !== 'bc7')
+  if (compressed && format !== 'bc1' && format !== 'bc3' && format !== 'bc7')
     throw new Error('Unsupported Maker texture format')
   if (compressed && !device.features.has('texture-compression-bc'))
     throw new Error('Expected expanded Maker texture')
   if (
     Math.max(width, height) > device.limits.maxTextureDimension2D ||
     (compressed && (width % 4 || height % 4)) ||
-    pixels.byteLength !== (compressed ? layout.bytes : layout.texels * 4)
+    pixels.byteLength !== layout.bytes
   )
     throw new RangeError('Invalid Maker texture extent')
-  const target: GPUTextureFormat =
-    format === 'bc3'
-      ? srgb
-        ? 'bc3-rgba-unorm-srgb'
-        : 'bc3-rgba-unorm'
-      : format === 'bc7'
-        ? srgb
-          ? 'bc7-rgba-unorm-srgb'
-          : 'bc7-rgba-unorm'
-        : srgb
-          ? 'rgba8unorm-srgb'
-          : 'rgba8unorm'
+  const linear = format === 'rgba8' ? 'rgba8unorm' : (`${format}-rgba-unorm` as const)
+  const target: GPUTextureFormat = srgb ? `${linear}-srgb` : linear
   const sampler = makerSampler(device, repeat, maxAnisotropy)
   const size: GPUExtent3D = [width, height]
   const texture = device.createTexture({
@@ -50,13 +40,13 @@ export function uploadMakerTexture(device: GPUDevice, image: MakerTexture, maxAn
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
   })
   try {
-    for (const { mipLevel, width, height, row, offset, texel } of layout.levels) {
+    for (const { mipLevel, width, height, row, offset } of layout.levels) {
       // Copies into BC tails use physical extents, even at 2x2 and 1x1.
       device.queue.writeTexture(
         { texture, mipLevel },
         pixels,
-        compressed ? { offset, bytesPerRow: row } : { offset: texel * 4, bytesPerRow: width * 4 },
-        compressed ? [row / 4, Math.ceil(height / 4) * 4] : [width, height],
+        { offset, bytesPerRow: row },
+        compressed ? [Math.ceil(width / 4) * 4, Math.ceil(height / 4) * 4] : [width, height],
       )
     }
     return { view: texture.createView(), sampler, destroy: () => texture.destroy() }

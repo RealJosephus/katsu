@@ -103,6 +103,25 @@ function bc3Block(first: number, last: number) {
   return block
 }
 
+it('distinguishes all BC1 endpoint orders and crops partial blocks in both dimensions', async () => {
+  const { texture } = await createDecoders(wasm)
+  const packed = Buffer.from(
+    '00f81f00e4e4e4e41f0000f8e4e4e4e4ffffffffffffffffe007000000000000',
+    'hex',
+  )
+  const result = texture('bc1', packed, 7, 5)
+  const red = [255, 0, 0, 255],
+    blue = [0, 0, 255, 255]
+  const green = [0, 255, 0, 255],
+    clear = [0, 0, 0, 0]
+  const row = [red, blue, [170, 0, 85, 255], [85, 0, 170, 255], blue, red, [127, 0, 127, 255]]
+  const last = [clear, clear, clear, clear, green, green, green]
+  expect([...result]).toEqual([row, row, row, row, last].flat(2))
+  expect([...texture('bc1', packed.subarray(8, 16), 4, 1).slice(-4)]).toEqual([0, 0, 0, 0])
+  for (const size of [7, 9, 16])
+    expect(() => texture('bc1', packed.subarray(0, size), 1, 1)).toThrow(/texture block length/)
+})
+
 it('decodes both BC3 palettes, including selectors above bit 31 on wasm32', async () => {
   const { texture, block } = await createDecoders(wasm)
   const rgb = [

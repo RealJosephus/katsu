@@ -72,7 +72,7 @@ for (const level of ['core', 'compatibility'] as const) {
             usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
           })
           async function sample(
-            format: 'bc3' | 'bc7' | 'rgba8',
+            format: 'bc1' | 'bc3' | 'bc7' | 'rgba8',
             pixels: Uint8Array<ArrayBuffer>,
             repeat: boolean,
             srgb: boolean,
@@ -159,6 +159,11 @@ for (const level of ['core', 'compatibility'] as const) {
               new DataView(mips.buffer).setUint16(16 * i + 8, color, true)
             }
             await sample('bc3', mips, false, false, 3)
+            const mask = new Uint8Array(24)
+            mask.set([0, 248])
+            mask.set([224, 7], 8)
+            mask.fill(255, 16)
+            await sample('bc1', mask, false, false, 3)
           }
           const error = await device.popErrorScope()
           if (error) throw new Error(error.message)
@@ -173,7 +178,10 @@ for (const level of ['core', 'compatibility'] as const) {
       expect(result.rows[0]).toEqual([55, 0, 0, 255, 0, 255, 0, 0, 0, 255, 0, 0])
       expect(result.rows[1]).toEqual([128, 0, 0, 255, 0, 255, 0, 0, 128, 0, 0, 255])
       const mips = [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255]
-      expect(result.rows.slice(2 + (result.bc ? 2 : 0))).toEqual(result.bc ? [mips, mips] : [mips])
+      const mask = [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 0, 0]
+      expect(result.rows.slice(2 + (result.bc ? 2 : 0))).toEqual(
+        result.bc ? [mips, mips, mask] : [mips],
+      )
       expect(result.clamped).toEqual([expect.closeTo(0.21586, 2), 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 0])
       expect(result.repeated).toEqual([
         expect.closeTo(128 / 255, 3),

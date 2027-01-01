@@ -6,7 +6,7 @@ export type BlockDecoder = (
   size: number,
 ) => Uint8Array<ArrayBuffer>
 
-export type TextureFormat = 'bc3' | 'bc7'
+export type TextureFormat = 'bc1' | 'bc3' | 'bc7'
 export type TextureDecoder = (
   format: TextureFormat,
   packed: Uint8Array,
@@ -76,7 +76,8 @@ export async function createDecoders(wasm: BufferSource) {
   }
 
   const texture: TextureDecoder = (format, packed, width, height) => {
-    if (format !== 'bc3' && format !== 'bc7') throw new RangeError('Unsupported texture format')
+    if (format !== 'bc1' && format !== 'bc3' && format !== 'bc7')
+      throw new RangeError('Unsupported texture format')
     if (
       !Number.isSafeInteger(width) ||
       !Number.isSafeInteger(height) ||
@@ -86,7 +87,8 @@ export async function createDecoders(wasm: BufferSource) {
     )
       throw new RangeError('Invalid texture dimensions')
     checkInput(packed)
-    const input = texture_prepare(format === 'bc3' ? 3 : 7, packed.byteLength, width, height) >>> 0
+    const kind = format === 'bc1' ? 1 : format === 'bc3' ? 3 : 7
+    const input = texture_prepare(kind, packed.byteLength, width, height) >>> 0
     return consume(format, input, packed, width * height * 4)
   }
   return { block, texture }

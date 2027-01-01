@@ -163,6 +163,35 @@ it('retains independently authored BC tail blocks and expands each at its logica
   expect(calls).toBe(1)
 })
 
+it('preserves eight-byte DXT1 mask levels and transparent selectors through expansion', async () => {
+  const pixels = Buffer.from('00f8000000000000e0070000000000001f0000f8ffffffff', 'hex')
+  const source = archive(undefined, { type: 10, count: 3, pixels })
+  const names = new Set(['Tint'])
+  const compressed = (await readMakerTextures(source, names, block, undefined)).get('Tint')!
+  expect(compressed).toMatchObject({ format: 'bc1', mipCount: 3, srgb: false })
+  expect(compressed.pixels).toEqual(new Uint8Array(pixels))
+  const expanded = (
+    await readMakerTextures(source, names, block, async (...args) => texture(...args))
+  ).get('Tint')!
+  expect(expanded.format).toBe('rgba8')
+  expect([...expanded.pixels]).toEqual(
+    Array.from({ length: 21 }, (_, i) =>
+      i < 16 ? [255, 0, 0, 255] : i < 20 ? [0, 255, 0, 255] : [0, 0, 0, 0],
+    ).flat(),
+  )
+  for (const length of [23, 25, 48]) {
+    const malformed = archive(undefined, { type: 10, count: 3, pixels: Buffer.alloc(length) })
+    await expect(readMakerTextures(malformed, names, block, undefined)).rejects.toThrow(/length/)
+  }
+  const { levels } = makerMipLayout(12, 4, 4, 'bc1')
+  expect(levels.map(({ row, offset }) => [row, offset])).toEqual([
+    [24, 0],
+    [16, 24],
+    [8, 40],
+    [8, 48],
+  ])
+})
+
 it('keeps linear RGB24 ramp samples in source order without a display transfer', async () => {
   const pixels = Buffer.from(Array.from({ length: 48 }, (_, i) => i * 5))
   const source = archive(undefined, { type: 3, count: 1, pixels })

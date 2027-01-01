@@ -21,7 +21,12 @@ export interface MakerTexture {
 type Expand = (...args: Parameters<TextureDecoder>) => Promise<Uint8Array<ArrayBuffer>>
 
 /** Even a single texel at the tail of a BC chain occupies an entire block. */
-export function makerMipLayout(width: number, height: number, count: number) {
+export function makerMipLayout(
+  width: number,
+  height: number,
+  count: number,
+  format: MakerTexture['format'] | 'rgb24' = 'bc7',
+) {
   if (
     !Number.isSafeInteger(width) ||
     !Number.isSafeInteger(height) ||
@@ -33,12 +38,13 @@ export function makerMipLayout(width: number, height: number, count: number) {
     count > 1 + Math.floor(Math.log2(Math.max(width, height)))
   )
     throw new RangeError('Invalid Maker texture dimensions or level count')
+  const stride = format === 'rgb24' ? 3 : format === 'rgba8' ? 4 : 0
   const levels = []
   let texels = 0,
     bytes = 0
   for (let mipLevel = 0; mipLevel < count; ++mipLevel) {
-    const row = Math.ceil(width / 4) * 16
-    const length = row * Math.ceil(height / 4)
+    const row = stride ? width * stride : Math.ceil(width / 4) * (format === 'bc1' ? 8 : 16)
+    const length = row * (stride ? height : Math.ceil(height / 4))
     levels.push({ mipLevel, width, height, row, length, offset: bytes, texel: texels })
     bytes += length
     texels += width * height
@@ -60,7 +66,7 @@ function readImage(fields: ObjectFields, name: string, singleBC: boolean) {
   const streams = fields.links.streams,
     stream = streams[0]
   if (
-    (singleBC && (mipCount !== 1 || type === 3)) ||
+    (singleBC && (mipCount !== 1 || (type !== 12 && type !== 25))) ||
     fields.int('m_ImageCount') !== 1 ||
     fields.int('m_TextureDimension') !== 2 ||
     fields.int('m_TextureSettings.m_FilterMode') !== 1 ||
@@ -69,7 +75,7 @@ function readImage(fields: ObjectFields, name: string, singleBC: boolean) {
     (mipCount > 1 && (fields.float('m_TextureSettings.m_MipBias') !== 0 || anisotropy !== 1)) ||
     (space !== 0 && space !== 1) ||
     (wrap !== 0 && wrap !== 1) ||
-    (type !== 3 && type !== 12 && type !== 25) ||
+    (type !== 3 && type !== 10 && type !== 12 && type !== 25) ||
     streams.length !== 1 ||
     stream?.field !== 'm_StreamData' ||
     stream.offset !== 0n ||
@@ -77,15 +83,13 @@ function readImage(fields: ObjectFields, name: string, singleBC: boolean) {
     stream.path !== ''
   )
     throw new Error('Unsupported Maker texture: ' + name)
-  const layout = makerMipLayout(width, height, mipCount)
+  const format = type === 3 ? 'rgb24' : type === 10 ? 'bc1' : type === 12 ? 'bc3' : 'bc7'
+  const layout = makerMipLayout(width, height, mipCount, format)
   const pixels = fields.bytes('image data')
-  if (
-    pixels.byteLength !== fields.int('m_CompleteImageSize') ||
-    pixels.byteLength !== (type === 3 ? layout.texels * 3 : layout.bytes)
-  )
+  if (pixels.byteLength !== fields.int('m_CompleteImageSize') || pixels.byteLength !== layout.bytes)
     throw new Error('Invalid Maker image length: ' + name)
   const info = { width, height, srgb: space === 1, repeat: wrap === 0, mipCount, anisotropy }
-  return { info, type, layout, pixels }
+  return { info, format, layout, pixels } as const
 }
 
 async function unpack(
@@ -93,8 +97,8 @@ async function unpack(
   expand?: Expand,
   signal?: AbortSignal,
 ): Promise<MakerTexture> {
-  const { info, type, layout, pixels } = image
-  if (type === 3) {
+  const { info, format, layout, pixels } = image
+  if (format === 'rgb24') {
     const rgba = new Uint8Array(layout.texels * 4)
     for (let i = 0, j = 0; i < pixels.length; i += 3, j += 4) {
       rgba[j] = pixels[i]!
@@ -104,7 +108,6 @@ async function unpack(
     }
     return { ...info, format: 'rgba8', pixels: rgba }
   }
-  const format: TextureFormat = type === 12 ? 'bc3' : 'bc7'
   if (!expand) {
     if (info.width % 4 || info.height % 4) throw new Error('Unaligned compressed Maker texture')
     return { ...info, format, pixels }

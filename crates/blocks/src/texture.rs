@@ -1,8 +1,18 @@
 use super::{Error, WINDOW, resize};
 
 enum Format {
+    Bc1,
     Bc3,
     Bc7,
+}
+
+impl Format {
+    fn block_bytes(&self) -> usize {
+        match self {
+            Self::Bc1 => 8,
+            Self::Bc3 | Self::Bc7 => 16,
+        }
+    }
 }
 
 pub(super) struct Texture {
@@ -19,6 +29,7 @@ impl Texture {
         height: usize,
     ) -> Result<Self, Error> {
         let format = match kind {
+            1 => Format::Bc1,
             3 => Format::Bc3,
             7 => Format::Bc7,
             _ => return Err(Error("Unsupported texture format", 0)),
@@ -26,7 +37,7 @@ impl Texture {
         if width == 0 || height == 0 || width > WINDOW / 4 / height {
             return Err(Error("Invalid or oversized texture dimensions", 0));
         }
-        let expected = width.div_ceil(4) * height.div_ceil(4) * 16;
+        let expected = width.div_ceil(4) * height.div_ceil(4) * format.block_bytes();
         if packed != expected || packed > WINDOW {
             return Err(Error("Invalid texture block length", 0));
         }
@@ -42,8 +53,9 @@ impl Texture {
         resize(output, width * height * 4)?;
         let mut pixels = [0u32; 16];
         let stride = width.div_ceil(4);
-        for (index, block) in input.chunks_exact(16).enumerate() {
+        for (index, block) in input.chunks_exact(self.format.block_bytes()).enumerate() {
             match self.format {
+                Format::Bc1 => colors(block, true, &mut pixels),
                 Format::Bc3 => bc3(block, &mut pixels),
                 Format::Bc7 => {
                     texture2ddecoder::decode_bc7_block(block, &mut pixels);
@@ -71,20 +83,15 @@ impl Texture {
     }
 }
 
-fn bc3(data: &[u8], pixels: &mut [u32; 16]) {
-    let mut alpha = [0u32; 8];
-    alpha[0] = u32::from(data[0]);
-    alpha[1] = u32::from(data[1]);
-    alpha[7] = 255;
-    let count = if alpha[0] > alpha[1] { 7 } else { 5 };
-    for i in 1..count {
-        alpha[i as usize + 1] = ((count - i) * alpha[0] + i * alpha[1]) / count;
-    }
-
+fn colors(data: &[u8], bc1: bool, pixels: &mut [u32; 16]) {
     // BC3 always uses the four-color palette, regardless of RGB565 endpoint order.
-    let mut color = [0u32; 4];
-    let left = u32::from(u16::from_le_bytes([data[8], data[9]]));
-    let right = u32::from(u16::from_le_bytes([data[10], data[11]]));
+    let left = u32::from(u16::from_le_bytes([data[0], data[1]]));
+    let right = u32::from(u16::from_le_bytes([data[2], data[3]]));
+    let transparent = bc1 && left <= right;
+    let mut color = [if bc1 { 0xff000000 } else { 0 }; 4];
+    if transparent {
+        color[3] = 0;
+    }
     for (shift, mask, extra, out) in [(11, 31, 3, 0), (5, 63, 2, 8), (0, 31, 3, 16)] {
         let expand = |word: u32| {
             let channel = (word >> shift) & mask;
@@ -94,17 +101,36 @@ fn bc3(data: &[u8], pixels: &mut [u32; 16]) {
         let b = expand(right);
         color[0] |= a << out;
         color[1] |= b << out;
-        color[2] |= ((2 * a + b) / 3) << out;
-        color[3] |= ((a + 2 * b) / 3) << out;
+        if transparent {
+            color[2] |= ((a + b) / 2) << out;
+        } else {
+            color[2] |= ((2 * a + b) / 3) << out;
+            color[3] |= ((a + 2 * b) / 3) << out;
+        }
     }
-    let mut rgb = u32::from_le_bytes([data[12], data[13], data[14], data[15]]);
+    let mut rgb = u32::from_le_bytes([data[4], data[5], data[6], data[7]]);
+    for pixel in pixels {
+        *pixel = color[(rgb & 3) as usize];
+        rgb >>= 2;
+    }
+}
+
+fn bc3(data: &[u8], pixels: &mut [u32; 16]) {
+    colors(&data[8..], false, pixels);
+    let mut alpha = [0u32; 8];
+    alpha[0] = u32::from(data[0]);
+    alpha[1] = u32::from(data[1]);
+    alpha[7] = 255;
+    let count = if alpha[0] > alpha[1] { 7 } else { 5 };
+    for i in 1..count {
+        alpha[i as usize + 1] = ((count - i) * alpha[0] + i * alpha[1]) / count;
+    }
     // Two groups of eight 3-bit indices keep all 48 bits intact on wasm32.
     for (half, bytes) in pixels.chunks_exact_mut(8).zip(data[2..8].chunks_exact(3)) {
         let mut indices = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], 0]);
         for pixel in half {
-            *pixel = color[(rgb & 3) as usize] | (alpha[(indices & 7) as usize] << 24);
+            *pixel |= alpha[(indices & 7) as usize] << 24;
             indices >>= 3;
-            rgb >>= 2;
         }
     }
 }
