@@ -1,5 +1,6 @@
 import type { MakerTexture } from '../assets/makerTextures'
 import type { Point } from './camera'
+import type { MakerSkinSettings } from './makerSkin'
 import { makerAnisotropy, type MakerEyeEnvironment } from './makerEyeLight'
 
 type Vector = readonly [number, number, number, number]
@@ -35,6 +36,7 @@ export interface MakerHairSettings {
 
 export interface MakerEnvironment extends MakerEyeEnvironment {
   readonly hair?: MakerHairSettings
+  readonly skin?: MakerSkinSettings
 }
 
 /** Hair takes the hue of the global shadow before the signed brightness

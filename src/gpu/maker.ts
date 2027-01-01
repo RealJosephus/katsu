@@ -3,7 +3,7 @@ import { createHairBindings, createHairPipelines, type HairBinding } from './mak
 import { makerRimColor, type MakerHair, type MakerEnvironment } from '../scene/makerHair'
 import { createMakerLayers, eyeStencil, makerDepthFormat, passFor } from './makerLayers'
 import { createShadowPass, type MakerShadowAtlas } from './makerShadows'
-import { createEyeLighting, type MakerDirectLight } from '../scene/makerEyeLight'
+import { createEyeLighting, makerAnisotropy, type MakerDirectLight } from '../scene/makerEyeLight'
 import { foregroundQueue, type MakerLayer, type MakerForeground } from '../scene/makerForeground'
 import type { Point } from '../scene/camera'
 import type { PupilTransforms } from '../scene/makerPupils'
@@ -15,6 +15,8 @@ import { highlightWeights, type HighlightSelection } from '../scene/sliderHighli
 import type { FaceDelta } from '../scene/makerFace'
 import { createSkinPipeline, skinVertexLayout, type SkinSource, type SkinPart } from './skin'
 import { checkVector } from './skinInput'
+import type { MakerSkinMaterial } from '../scene/makerSkin'
+import { createSkinBindings, createSkinLighting, type SkinBinding } from './makerSkin'
 import { createScreenShadows } from './makerLit'
 import cameraSource from './makerView.wgsl?raw'
 import surfaceSource from './makerSurface.wgsl?raw'
@@ -22,6 +24,14 @@ import source from './maker.wgsl?raw'
 
 type Color = readonly [number, number, number, number]
 const surfaceFloats = 32
+
+export interface MakerScene {
+  readonly position: Point
+  readonly screenShadow?: GPUTexture
+  /** Linear light color active before the first forward pass. Omit when
+   * the camera starts with the current directional light already bound. */
+  readonly initialLight?: Point
+}
 
 export interface MakerSkinCoverage {
   readonly castShadows: boolean
@@ -43,6 +53,7 @@ export interface MakerSurface {
   readonly layer?: MakerLayer
   readonly hair?: MakerHair
   readonly skinCoverage?: MakerSkinCoverage
+  readonly skin?: MakerSkinMaterial
   readonly tint: Color
   /** Linear shadow color of a lit eye material, independent of face makeup. */
   readonly shadowColor?: Point
@@ -58,7 +69,7 @@ export interface MakerSurface {
 export interface MakerMesh extends SkinSource {
   readonly name: string
   readonly iris?: MakerIris
-  /** Face makeup uses a second UV set and a linear tint, independent of the skin map. */
+  /** Explicit makeup coordinates for the base pass. A lit face provides this in its third overlay. */
   readonly eyeShadow?: {
     readonly uv: Float32Array
     readonly map: EyeTexture
@@ -86,7 +97,7 @@ interface Part {
 
 interface Command {
   part: Part
-  group: GPUBindGroup | Awaited<ReturnType<typeof bindIris>> | HairBinding
+  group: GPUBindGroup | Awaited<ReturnType<typeof bindIris>> | HairBinding | SkinBinding
   indices: GPUBuffer
   count: number
   queue: number
@@ -150,6 +161,7 @@ export async function createMakerRenderer(
   const lighting = environment && createEyeLighting(environment)
   let hasHair = false
   let hasSkin = false
+  let litSkin = false
   for (const mesh of meshes) {
     if (mesh.surfaces.some((surface) => surface.layer === 'eyelineShadow')) {
       const [line, shadow] = mesh.surfaces
@@ -162,7 +174,28 @@ export async function createMakerRenderer(
       )
         throw new Error('Unmatched Maker eyeline shadow')
     }
-    for (const { layer, shadowColor, hair, skinCoverage, mask, palette } of mesh.surfaces) {
+    for (const {
+      layer,
+      shadowColor,
+      hair,
+      skinCoverage,
+      skin: material,
+      albedo,
+      mask,
+      palette,
+    } of mesh.surfaces) {
+      if (material) {
+        if (
+          !skinCoverage ||
+          !mesh.basis ||
+          mesh.eyeShadow ||
+          !environment?.skin ||
+          !albedo ||
+          albedo instanceof Uint8Array
+        )
+          throw new Error('Missing or incompatible Maker skin inputs')
+        litSkin = true
+      }
       if (skinCoverage) {
         const { channels, castShadows, mask: map } = skinCoverage
         if (
@@ -324,7 +357,7 @@ export async function createMakerRenderer(
     commands: Command[] = []
   let version = 0
   try {
-    const cameraData = new Float32Array(40)
+    const cameraData = new Float32Array(52)
     const renderClip = cameraData.subarray(0, 16)
     if (environment) cameraData.set(environment.rampST, 24)
     if (hasHair && environment?.hair) {
@@ -334,12 +367,29 @@ export async function createMakerRenderer(
       cameraData[31] = lineWidth
       cameraData.set(makerRimColor(environment.ambientShadow), 32)
     }
-    const camera = own(
-      device.createBuffer({
-        size: cameraData.byteLength,
-        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-      }),
-    )
+    if (litSkin && environment?.skin && lighting) {
+      const { lineWidth, quality, line, faceNormal, faceShadow } = environment.skin
+      if (
+        lineWidth < 0 ||
+        !Number.isFinite(Math.fround(lineWidth)) ||
+        (hasHair &&
+          (environment.hair?.lineWidth !== lineWidth || environment.hair.quality !== quality))
+      )
+        throw new RangeError('Inconsistent Maker skin settings')
+      const controls = new Float32Array([...line, faceNormal, faceShadow])
+      checkVector(controls, 6, 'skin settings')
+      cameraData[31] = lineWidth
+      cameraData.set(lighting.shadow, 40)
+      cameraData.set(controls, 44)
+    }
+    const cameraBuffer = () =>
+      own(
+        device.createBuffer({
+          size: cameraData.byteLength,
+          usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+        }),
+      )
+    const camera = cameraBuffer()
     const overlayView =
       overlay &&
       device.createBindGroup({
@@ -362,19 +412,31 @@ export async function createMakerRenderer(
     const neutral = await texture(undefined, true)
     const ramp =
       environment && own(uploadMakerTexture(device, environment.ramp, environment.rampAnisotropy))
-    const view = device.createBindGroup({
-      layout: pipelines.camera,
-      entries: [
-        { binding: 0, resource: { buffer: camera } },
-        { binding: 2, resource: ramp?.sampler ?? sampler },
-        { binding: 3, resource: ramp?.view ?? neutral },
-      ],
-    })
+    const bindView = (camera: GPUBuffer) =>
+      device.createBindGroup({
+        layout: pipelines.camera,
+        entries: [
+          { binding: 0, resource: { buffer: camera } },
+          { binding: 2, resource: ramp?.sampler ?? sampler },
+          { binding: 3, resource: ramp?.view ?? neutral },
+        ],
+      })
+    const view = bindView(camera)
+    let initial: { buffer: GPUBuffer; view: GPUBindGroup } | undefined
     const noShadow = shadowGroup([0, 0, 0, 0], neutral, sampler)
-    const screenShadows = hasHair ? createScreenShadows(device, neutral) : undefined
-    const hairPipelines = screenShadows
-      ? await createHairPipelines(device, pipelines.camera, screenShadows.layout)
-      : undefined
+    const screenShadows = hasHair || litSkin ? createScreenShadows(device, neutral) : undefined
+    const [hairPipelines, skinLighting] = await Promise.all([
+      hasHair && screenShadows
+        ? createHairPipelines(device, pipelines.camera, screenShadows.layout)
+        : undefined,
+      litSkin && screenShadows
+        ? createSkinLighting(device, pipelines.camera, pipelines.surface, screenShadows.layout)
+        : undefined,
+    ])
+    const bindSkin =
+      skinLighting && environment?.skin
+        ? createSkinBindings(device, skinLighting, environment.skin, buffer, own)
+        : undefined
     const caster =
       hairPipelines || hasSkin
         ? own(
@@ -556,7 +618,11 @@ export async function createMakerRenderer(
         } else {
           if (mask || palette || layer === 'special')
             throw new Error('Incompatible Maker archive texture')
-          const image = own(uploadMakerTexture(device, albedo, maxAnisotropy))
+          const anisotropy =
+            surface.skin && environment?.skin
+              ? makerAnisotropy(albedo.anisotropy ?? 1, environment.skin.quality)
+              : maxAnisotropy
+          const image = own(uploadMakerTexture(device, albedo, anisotropy))
           flags[18] = 1
           color = image.view
           filtering = image.sampler
@@ -579,7 +645,7 @@ export async function createMakerRenderer(
         })
         commands.push({
           part,
-          group,
+          group: surface.skin ? bindSkin!(surface.skin, group, count) : group,
           ...(skinCoverage?.castShadows && {
             caster: shadowBinding(caster?.skinDepth, group),
           }),
@@ -664,7 +730,7 @@ export async function createMakerRenderer(
       },
       foreground?: MakerForeground,
       light?: MakerDirectLight | null,
-      scene?: { position: Point; screenShadow?: GPUTexture },
+      scene?: MakerScene,
     ) {
       signal?.throwIfAborted()
       if (disposed) throw new Error('Inactive Maker renderer')
@@ -704,17 +770,35 @@ export async function createMakerRenderer(
         cameraData[19] = 1
         cameraData.set(frame.gain, 20)
       }
-      if (hasHair) {
+      if (litSkin) cameraData[50] = Number(!!special)
+      if (hasHair || litSkin) {
         if (
           !cameraPosition ||
           cameraPosition.length !== 3 ||
           cameraPosition.some((v) => !Number.isFinite(Math.fround(v)))
         )
-          throw new Error('Missing Maker hair camera position')
+          throw new Error(
+            litSkin ? 'Missing Maker skin camera position' : 'Missing Maker hair camera position',
+          )
         cameraData.set(cameraPosition, 28)
         for (let i = 0; i < 3; i++) cameraData[36 + i] = 0.4 + 0.6 * (light?.color[i] ?? 0)
       }
       queue.writeBuffer(camera, 0, cameraData)
+      // The unlit shell sees the light left by the preceding draw. The
+      // forward pass establishes this camera's light for subsequent shells.
+      let shellView = view
+      if (scene?.initialLight && screenShadows) {
+        const color = scene.initialLight
+        if (color.length !== 3 || color.some((c) => !Number.isFinite(Math.fround(c)) || c < 0))
+          throw new RangeError('Invalid Maker initial light')
+        if (!initial) {
+          const buffer = cameraBuffer()
+          initial = { buffer, view: bindView(buffer) }
+        }
+        for (let i = 0; i < 3; i++) cameraData[36 + i] = 0.4 + 0.6 * color[i]!
+        queue.writeBuffer(initial.buffer, 0, cameraData)
+        shellView = initial.view
+      }
       const streams = new Map<Part, ReturnType<SkinPart['deform']>>()
       for (const part of parts) streams.set(part, deform(part, world, face))
       if (
@@ -784,11 +868,13 @@ export async function createMakerRenderer(
           pass.setVertexBuffer(2, stream.basis!)
           pass.setVertexBuffer(3, group.uv)
           pass.setPipeline(group.line)
-          pass.setBindGroup(0, view)
+          pass.setBindGroup(0, shellView)
           pass.setBindGroup(1, group.group)
           pass.setBindGroup(2, attenuation!)
+          if ('skin' in group) pass.setBindGroup(3, group.skin)
           pass.drawIndexed(count)
           pass.setPipeline(group.fill)
+          if (shellView !== view) pass.setBindGroup(0, view)
           active = undefined
         } else {
           const pipeline = pipelines.pipeline(layer)
@@ -804,6 +890,7 @@ export async function createMakerRenderer(
           pass.setBindGroup(2, shadow?.group ?? noShadow)
           pass.setBindGroup(1, special && eye?.specialSlot === part.slot ? special : group)
         }
+        if ('line' in group || passFor(layer) === 'eye') shellView = view
         pass.drawIndexed(count)
       }
       if (selection && overlay && overlayView) {

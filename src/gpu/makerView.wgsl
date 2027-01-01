@@ -6,6 +6,9 @@ struct View {
     eyeWidth: vec4f,
     rim: vec4f,
     lineGain: vec4f,
+    shadow: vec4f,
+    ink: vec4f,
+    face: vec4f, // normal adjustment, shadow adjustment, hide eye makeup
 }
 
 @group(0) @binding(0) var<uniform> view: View;

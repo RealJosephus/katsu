@@ -63,6 +63,7 @@ export function createEyeLighting({
     clamp(adjustment > 0 ? 1 - (1 - adjustment) * (1 - value) : value * (1 + adjustment))
   const shadow = [base(ambientShadow[0]), base(ambientShadow[1]), base(ambientShadow[2])] as const
   return {
+    shadow,
     tint(color: Point): Point {
       check(color, 3, 'eye shadow tint')
       function overlay(i: 0 | 1 | 2) {
