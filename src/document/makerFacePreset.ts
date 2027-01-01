@@ -78,7 +78,11 @@ export async function readMakerFaceFeatures(source: Snapshot, signal?: AbortSign
 /** Coordinate overrides affect makeup only. The mole and lip line always
  * come from the same staged face as the selected head. */
 export async function readMakerFaceMakeup(source: Snapshot, signal?: AbortSignal) {
-  const { input, plugins, head, baseMakeup, markings } = await locate(source, signal, 'makeup')
+  const { input, plugins, head, baseMakeup, lipGlossPower, markings } = await locate(
+    source,
+    signal,
+    'makeup',
+  )
   const wardrobe = await readWardrobe(input, 'card', signal)
   if (wardrobe.format !== 'card') throw new Error('Expected a Maker character wardrobe')
   const coordinate = wardrobe.status.coordinateType
@@ -105,6 +109,7 @@ export async function readMakerFaceMakeup(source: Snapshot, signal?: AbortSignal
     headId: head,
     coordinate,
     override: enableMakeup,
+    lipGlossPower,
     ...markings,
     eyeshadowId: selected.eyeshadowId,
     eyeshadowColor: selected.eyeshadowColor,

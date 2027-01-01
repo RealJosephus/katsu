@@ -51,6 +51,7 @@ it('uses only the active coordinate makeup and never replaces lip lines or moles
     moleLayout: face.moleLayout,
     lipLineId: face.lipLineId,
     lipLineColor: face.lipLineColor,
+    lipGlossPower: face.lipGlossPower,
   })
   const fromOutfit = await read(2)
   expect(fromOutfit).toEqual({

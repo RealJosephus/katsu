@@ -10,6 +10,7 @@ import {
   resetMakerFace,
 } from '../document/makerFacePreset'
 import { readForegroundSettings } from '../formats/kk/foreground'
+import { readMakerHeadState } from '../formats/kk/headState'
 import { readAccessorySettings } from '../formats/kk/wardrobeDetail'
 import { readMakerReferences, readWardrobe } from '../formats/kk/wardrobe'
 import { readWardrobePackage, type WardrobeMember } from '../assets/wardrobePackage'
@@ -94,6 +95,7 @@ export type Request =
   | { kind: 'makerPreset'; source: Snapshot; sex: 0 | 1 }
   | { kind: 'makerFaceFeatures'; source: Snapshot }
   | { kind: 'makerFaceMakeup'; source: Snapshot }
+  | { kind: 'makerHeadState'; source: Snapshot; config: Snapshot }
   | { kind: 'makerFaceTemplate'; source: Snapshot; compressed: boolean }
   | { kind: 'makerFaceLayers'; source: Snapshot; additional: Snapshot }
   | { kind: 'makerAppearance'; source: Snapshot; additional: Snapshot }
@@ -200,6 +202,14 @@ export async function execute(request: Request) {
       return { kind: request.kind, features: await readMakerFaceFeatures(source) }
     case 'makerFaceMakeup':
       return { kind: request.kind, makeup: await readMakerFaceMakeup(source) }
+    case 'makerHeadState': {
+      const { config } = request
+      const state = await readMakerHeadState(
+        blobSource(source.blob, source.token, source.version),
+        blobSource(config.blob, config.token, config.version),
+      )
+      return { kind: request.kind, state }
+    }
     case 'makerFaceTemplate': {
       const template = await readMakerFaceTemplate(
         blobSource(source.blob, source.token, source.version),

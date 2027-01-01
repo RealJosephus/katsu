@@ -263,6 +263,7 @@ test('resolves enabled outfit makeup from the staged card and loads shared paint
       const {
         loadMakerFaceLayerLists,
         loadMakerFaceMakeup,
+        loadMakerHeadState,
       }: typeof import('../src/web/legacy/maker') = await import(path)
       const { Workspace, openFiles } = window.runtime
       const w = new Workspace()
@@ -285,6 +286,11 @@ test('resolves enabled outfit makeup from the staged card and loads shared paint
       )
       const load = (s = signal) => loadMakerFaceMakeup(asset, lists, archives, false, s)
       const { makeup, textures } = await load()
+      const state = await loadMakerHeadState(
+        asset,
+        new File(['<System><Etc><hohoAka>True</hohoAka></Etc></System>'], 'system.xml'),
+        signal,
+      )
       archives.delete('chara/mt_face_paint_50.unity3d')
       const errors = []
       for (const action of [() => load(), () => load(AbortSignal.abort())]) {
@@ -296,6 +302,7 @@ test('resolves enabled outfit makeup from the staged card and loads shared paint
       }
       return {
         makeup,
+        state,
         errors,
         shared: textures.paints[0] === textures.paints[1],
         paintAlpha: textures.paints[0]?.pixels[3],
@@ -312,7 +319,12 @@ test('resolves enabled outfit makeup from the staged card and loads shared paint
     {
       card: [
         ...wardrobeCard({
-          status: { coordinateType: 6 },
+          status: {
+            coordinateType: 6,
+            hohoAkaRate: 0.75,
+            siruLv: Uint8Array.of(2, 0, 3, 0, 1),
+            tearsLv: 1,
+          },
           face: { ...faceRecord(201, false), moleId: 0 },
           outfit: wardrobeCoordinate(6, {
             makeup: { eyeshadowId: 4, cheekId: 0, lipId: 4, paintId: [201, 201] },
@@ -341,12 +353,14 @@ test('resolves enabled outfit makeup from the staged card and loads shared paint
     override: true,
     headId: 201,
     lipLineId: 4,
+    lipGlossPower: 0.625,
     paintId: [201, 201],
     paintLayout: [
       [0.125, 0.25, 0.375, 0.5],
       [0.5, 0.375, 0.25, 0.125],
     ],
   })
+  expect(result.state).toEqual({ blushEnabled: true, blushRate: 0.75, faceLiquid: 2, tears: 1 })
   expect(result.shared).toBe(true)
   // The face paint uses the reference BC3 palette, including opacity.
   expect(result.paintAlpha).toBe(48)

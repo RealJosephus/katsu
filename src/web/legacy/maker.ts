@@ -211,6 +211,17 @@ export async function prepareMakerFaceReset(
   }
 }
 
+export async function loadMakerHeadState(asset: Asset, config: File, signal: AbortSignal) {
+  if (asset.format !== 'card') throw new Error('Expected a Maker character')
+  if (config.name !== 'system.xml') throw new Error('Select the Maker system.xml configuration')
+  const { state } = await run(
+    { kind: 'makerHeadState', source: asset.source, config: snapshot(config) },
+    signal,
+  )
+  signal.throwIfAborted()
+  return state
+}
+
 export async function loadMakerAccessorySettings(config: File, signal: AbortSignal) {
   if (config.name !== 'system.xml') throw new Error('Select the Maker system.xml configuration')
   const { settings } = await run(

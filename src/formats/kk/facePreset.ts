@@ -189,13 +189,14 @@ function faceSlots(bytes: Uint8Array) {
     start,
     end,
     baseMakeup,
+    lipGlossPower: parsed.lipGlossPower,
     markings: { moleId, moleColor, moleLayout, lipLineId, lipLineColor },
   }
 }
 
 export function readFaceAppearance(bytes: Uint8Array) {
-  const { values, baseMakeup, markings } = faceSlots(bytes)
-  return { features: values, baseMakeup, markings }
+  const { values, baseMakeup, lipGlossPower, markings } = faceSlots(bytes)
+  return { features: values, baseMakeup, lipGlossPower, markings }
 }
 
 export function readFaceFeatures(bytes: Uint8Array) {

@@ -76,7 +76,7 @@ export function wardrobeCard(
     edition?: 'KK' | 'KK SP' | 'KKS'
   } = {},
 ) {
-  const status = encode({
+  const status = pack({
     version: '0.0.0',
     coordinateType: 5,
     shoesType: 1,
