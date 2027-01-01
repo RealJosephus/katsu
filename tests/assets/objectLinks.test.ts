@@ -257,6 +257,17 @@ describe('Unity v17 object links', () => {
     expect(result.streams[0]!.range.offset).toBe(f.stream + delta)
     expect(result.pointers[0]!.pathId).toBe(key)
     expect(requests.reduce((n, r) => n + r[1]!, 0)).toBeLessThan(8192)
+    await expect(readObjectFields(source, file, key)).rejects.toThrow('Object field budget')
+    const fields = await readObjectFields(source, file, key, undefined, 'pixels')
+    expect(fields.binary).toMatchObject({ offset: f.pixels + 4, length: delta + 13 })
+    expect(fields.links).toEqual(result)
+    expect(fields.text('m_Name')).toBe(result.name)
+    expect(fields.count('entries')).toBe(result.pointers.length)
+    expect(() => fields.bytes('pixels')).toThrow('TypelessData')
+    await expect(readObjectFields(source, file, key, undefined, 'entries')).rejects.toThrow(
+      'binary field',
+    )
+    expect(requests.reduce((n, r) => n + r[1]!, 0)).toBeLessThan(24576)
     expect(requests.some((r) => r[0]! > f.pixels + 4096 && r[0]! < f.array + delta)).toBe(false)
   })
 

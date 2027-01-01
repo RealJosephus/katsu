@@ -1,4 +1,4 @@
-import { maxWindow, type ByteSource } from '../io/source'
+import { assertOrigin, maxWindow, type ByteSource } from '../io/source'
 import type { TextureDecoder, TextureFormat } from './blocks'
 import { readObjectFields, type ObjectFields } from './objectFields'
 import { readObjectLinks } from './objectLinks'
@@ -95,8 +95,8 @@ function readImage(fields: ObjectFields, name: string, singleBC: boolean) {
   )
     throw new Error('Unsupported Maker texture: ' + name)
   const layout = makerMipLayout(width, height, mipCount, format)
-  const pixels = fields.bytes('image data')
-  if (pixels.byteLength !== fields.int('m_CompleteImageSize') || pixels.byteLength !== layout.bytes)
+  const range = fields.binary
+  if (!range || range.length !== fields.int('m_CompleteImageSize') || range.length !== layout.bytes)
     throw new Error('Invalid Maker image length: ' + name)
   const info = {
     width,
@@ -107,15 +107,16 @@ function readImage(fields: ObjectFields, name: string, singleBC: boolean) {
     anisotropy,
     trilinear: filter === 2,
   }
-  return { info, format, layout, pixels } as const
+  return { info, format, layout, range } as const
 }
 
 async function unpack(
   image: ReturnType<typeof readImage>,
+  pixels: Uint8Array<ArrayBuffer>,
   expand?: Expand,
   signal?: AbortSignal,
 ): Promise<MakerTexture> {
-  const { info, format, layout, pixels } = image
+  const { info, format, layout } = image
   // Embedded RGBA32 is already in upload order, including color under
   // zero alpha and all artist-supplied levels. Never pass it through a canvas.
   if (format === 'rgba8') return { ...info, format, pixels }
@@ -169,10 +170,19 @@ export async function readMakerTextures(
       const { name } = await readObjectLinks(stream, file, pathId, signal)
       if (!name || !names.has(name)) continue
       if (textures.has(name)) throw new Error('Ambiguous Maker texture: ' + name)
-      const image = readImage(await readObjectFields(stream, file, pathId, signal), name, singleBC)
-      budget -= Math.max(image.layout.texels * 4, image.pixels.byteLength)
+      const image = readImage(
+        await readObjectFields(stream, file, pathId, signal, 'image data'),
+        name,
+        singleBC,
+      )
+      budget -= Math.max(image.layout.texels * 4, image.range.length)
       if (budget < 0) throw new RangeError('Oversized Maker texture set')
-      textures.set(name, await unpack(image, expand, signal))
+      assertOrigin(stream, image.range)
+      const pixels = await stream.read(image.range.offset, image.range.length, signal)
+      if (pixels.length !== image.range.length)
+        throw new RangeError('Incomplete Maker texture: ' + name)
+      assertOrigin(stream, image.range)
+      textures.set(name, await unpack(image, pixels, expand, signal))
     }
     for (const name of names)
       if (!textures.has(name)) throw new Error('Missing Maker texture: ' + name)

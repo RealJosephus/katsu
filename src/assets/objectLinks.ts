@@ -39,7 +39,9 @@ export async function readObjectLinks(
   file: SerializedFile,
   pathId: bigint,
   signal?: AbortSignal,
-  capture?: (field: string, layout: FieldLayout, bytes: DataView) => void,
+  capture?:
+    | ((field: string, layout: FieldLayout, bytes: DataView) => void)
+    | { range(field: string, layout: FieldLayout, bytes: Span): void },
 ): Promise<ObjectLinks> {
   signal?.throwIfAborted()
   assertOrigin(source, file.metadata)
@@ -58,7 +60,7 @@ export async function readObjectLinks(
   let page = new Uint8Array()
   // Only an explicit field projection retains object data. Link scans can still
   // skip large arrays and stream control fields in small windows.
-  if (capture) {
+  if (typeof capture === 'function') {
     if (range.length > 8 * 1024 * 1024) throw new Error('Object field budget exceeded')
     page = await source.read(cursor, range.length, signal)
     if (page.length !== range.length) throw new Error('Incomplete object at PathID ' + pathId)
@@ -212,12 +214,15 @@ export async function readObjectLinks(
         node.type === 'string' ||
         node.type === 'Array' ||
         node.type === 'TypelessData')
-    )
-      capture(
-        field,
-        plan,
-        new DataView(page.buffer, page.byteOffset + start - pageStart, cursor - start),
-      )
+    ) {
+      if (typeof capture === 'function')
+        capture(
+          field,
+          plan,
+          new DataView(page.buffer, page.byteOffset + start - pageStart, cursor - start),
+        )
+      else capture.range(field, plan, span(source, start, cursor - start))
+    }
     if (aligned) align(field)
   }
   await visit(root, '')
