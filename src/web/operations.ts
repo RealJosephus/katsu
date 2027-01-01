@@ -3,6 +3,7 @@ import { readForegroundSettings } from '../formats/kk/foreground'
 import { readMakerCurves } from '../assets/makerCurves'
 import type { EyePattern } from '../formats/kk/eyePatterns'
 import { readMakerEyes } from '../assets/makerEyes'
+import { readMakerGarmentPatterns } from '../assets/makerGarmentPatterns'
 import { readMakerTextures } from '../assets/makerTextures'
 import { readMakerPatterns } from '../assets/makerPatterns'
 import { readMakerTracking } from '../assets/makerTracking'
@@ -73,6 +74,7 @@ export type Request =
   | { kind: 'makerTextures'; source: Snapshot; names: readonly string[]; compressed: boolean }
   | { kind: 'makerFace'; source: Snapshot }
   | { kind: 'makerPatterns'; source: Snapshot; characters: Snapshot }
+  | { kind: 'makerGarmentPatterns'; source: Snapshot; distribution: number }
   | { kind: 'makerTracking'; source: Snapshot }
   | { kind: 'makerNeck'; source: Snapshot }
   | { kind: 'makerGaze'; source: Snapshot }
@@ -167,6 +169,14 @@ export async function execute(request: Request) {
         decodeUnityBlock,
       )
       return { kind: request.kind, catalog }
+    }
+    case 'makerGarmentPatterns': {
+      const patterns = await readMakerGarmentPatterns(
+        blobSource(source.blob, source.token, source.version),
+        request.distribution,
+        decodeUnityBlock,
+      )
+      return { kind: request.kind, patterns }
     }
     case 'makerTextures': {
       const textures = await readMakerTextures(

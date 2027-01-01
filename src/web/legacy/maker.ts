@@ -1,4 +1,6 @@
 import type { MakerPatternCatalog } from '../../assets/makerPatterns'
+import type { MakerTexture } from '../../assets/makerTextures'
+import type { GarmentPattern } from '../../formats/kk/garmentPatterns'
 import type { PackageInput } from '../../assets/catalog'
 import type { Asset } from '../../document/workspace'
 import type { MakerLiveBindings } from '../../document/makerAssembly'
@@ -96,6 +98,70 @@ export async function loadMakerTextures(
   )
   signal.throwIfAborted()
   return textures
+}
+
+/** Read selected character lists in distribution order, retaining the ordering
+ * within each list. The sparse IDs are the values used by the clothing data. */
+export async function loadMakerGarmentPatterns(lists: readonly File[], signal: AbortSignal) {
+  signal.throwIfAborted()
+  const sources = new Map<number, File>()
+  for (const list of lists) {
+    const match = /^(\d{2})\.unity3d$/.exec(list.name)
+    if (!match || sources.has(Number(match[1])))
+      throw new Error('Invalid or duplicate Maker garment pattern list')
+    sources.set(Number(match[1]), list)
+  }
+  if (!sources.size) throw new Error('Select a Maker garment pattern list')
+  const result = new Map<number, GarmentPattern>()
+  for (const [distribution, list] of [...sources].sort(([a], [b]) => a - b)) {
+    const { patterns } = await run(
+      { kind: 'makerGarmentPatterns', distribution, source: snapshot(list) },
+      signal,
+    )
+    signal.throwIfAborted()
+    for (const [id, row] of patterns) {
+      if (result.has(id)) throw new Error('Ambiguous Maker garment pattern ' + id)
+      result.set(id, row)
+    }
+  }
+  return result
+}
+
+/** Main textures and thumbnails can share an archive filename. Use the full
+ * relative path from each row, and read only the requested pattern images. */
+export async function loadMakerGarmentTextures(
+  archives: ReadonlyMap<string, File>,
+  patterns: ReadonlyMap<number, GarmentPattern>,
+  ids: ReadonlySet<number>,
+  kind: 'main' | 'thumbnail',
+  compressed: boolean,
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted()
+  const groups = new Map<string, Map<number, string>>()
+  const result = new Map<number, MakerTexture | null>()
+  for (const id of ids) {
+    const row = patterns.get(id)
+    if (!row || row.id !== id) throw new Error('Missing Maker garment pattern ' + id)
+    const ref = row[kind]
+    if (!ref) {
+      if (id !== 0 || kind !== 'main') throw new Error('Missing Maker pattern image ' + id)
+      result.set(id, null)
+      continue
+    }
+    let names = groups.get(ref.archive)
+    if (!names) groups.set(ref.archive, (names = new Map()))
+    names.set(id, ref.name)
+  }
+  for (const [path, names] of groups) {
+    const file = archives.get(path)
+    if (!file || file.name !== path.split('/').at(-1))
+      throw new Error('Missing Maker garment pattern archive: ' + path)
+    const textures = await loadMakerTextures(file, [...new Set(names.values())], compressed, signal)
+    for (const [id, name] of names) result.set(id, textures.get(name)!)
+  }
+  signal.throwIfAborted()
+  return result
 }
 
 export async function loadMakerEyes(

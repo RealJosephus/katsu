@@ -1,0 +1,87 @@
+import { words } from './archive'
+import { treeBuilder } from './linkedBundle'
+import { assembleScene, label, sceneRecords } from './sceneFixture'
+
+type Fault =
+  | 'count'
+  | 'missing'
+  | 'duplicate'
+  | 'wrap'
+  | 'space'
+  | 'format'
+  | 'mip'
+  | 'dimension'
+  | 'size'
+  | 'length'
+  | 'path'
+  | 'external'
+  | 'filter'
+  | 'aniso'
+  | 'anisoOff'
+  | 'anisoHigh'
+  | 'bias'
+
+export function textureArchive(
+  fault?: Fault,
+  image?: { type: number; count: number; pixels: Buffer; srgb?: boolean; filter?: number },
+  name = 'Tint',
+) {
+  const { prefix } = sceneRecords()
+  const { field, string, build } = treeBuilder()
+  field(0, 'Texture2D', 'Base')
+  string(1, 'm_Name')
+  for (const name of [
+    'm_Width',
+    'm_Height',
+    'm_CompleteImageSize',
+    'm_TextureFormat',
+    'm_MipCount',
+    'm_ImageCount',
+    'm_TextureDimension',
+    'm_ColorSpace',
+  ])
+    field(1, 'int', name, 4)
+  field(1, 'GLTextureSettings', 'm_TextureSettings', 16)
+  field(2, 'int', 'm_WrapMode', 4)
+  field(2, 'int', 'm_FilterMode', 4)
+  field(2, 'int', 'm_Aniso', 4)
+  field(2, 'float', 'm_MipBias', 4)
+  field(1, 'TypelessData', 'image data')
+  field(2, 'int', 'size', 4)
+  field(2, 'UInt8', 'data', 1)
+  field(1, 'StreamingInfo', 'm_StreamData')
+  field(2, 'unsigned int', 'offset', 4)
+  field(2, 'unsigned int', 'size', 4)
+  string(2, 'path')
+  const type = Buffer.concat([words(28), Buffer.of(0, 255, 255), Buffer.alloc(16), build()])
+  const objects = [
+    name + '_low',
+    fault === 'missing' ? 'Else' : name,
+    fault === 'duplicate' ? name : 'Other',
+  ].map((name, i) => {
+    const pixels = image?.pixels ?? Buffer.of(255, 0, 0, 0, 0, 0, 0, 0, 0, 248, 0, 0, 0, 0, 0, 0)
+    const data = Buffer.concat([
+      label(name),
+      words(
+        4,
+        4,
+        fault === 'size' ? 15 : pixels.length,
+        i === 0 || fault === 'format' ? 1 : (image?.type ?? 12),
+        fault === 'mip' ? 2 : (image?.count ?? 1) >>> 0,
+        fault === 'count' ? 3 : 1,
+        fault === 'dimension' ? 3 : 2,
+        fault === 'space' ? 2 : Number(!!image?.srgb),
+        fault === 'wrap' ? 2 : 1,
+        fault === 'filter' ? 0 : (image?.filter ?? 1),
+        fault === 'aniso' ? 2 : fault === 'anisoOff' ? 0 : fault === 'anisoHigh' ? 17 : 1,
+        fault === 'bias' ? 0x3f800000 : 0,
+        fault === 'length' ? 32 : pixels.length,
+      ),
+      pixels,
+      words(0, fault === 'external' ? 16 : 0),
+      label(fault === 'path' ? 'file' : ''),
+    ])
+    return { id: BigInt(i + 1), index: 0, data }
+  })
+  return assembleScene({ prefix, classes: [type], objects }).bundle
+}
