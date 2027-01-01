@@ -1,3 +1,4 @@
+import { PagedReader } from '../../io/pagedReader'
 import {
   assertOrigin,
   byteLength,
@@ -10,16 +11,8 @@ import {
 import type { StudioVector } from './index'
 
 const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
-const windowSize = 16384
 
-// Variable-size records are traversed in order. Embedded images, card payloads
-// and plugin data can be much larger than the field we need to edit.
-export class SceneReader {
-  readonly source: ByteSource
-  readonly signal: AbortSignal | undefined
-  private page = new Uint8Array()
-  private base = 0
-  private cursor: number
+export class SceneReader extends PagedReader {
   private highestKey = -1
   private readonly onKey: ((key: number) => void) | undefined
 
@@ -29,9 +22,7 @@ export class SceneReader {
     signal?: AbortSignal,
     onKey?: (key: number) => void,
   ) {
-    this.source = source
-    this.signal = signal
-    this.cursor = start
+    super(source, span(source, start, source.size - start), 'Studio', signal)
     this.onKey = onKey
   }
 
@@ -45,44 +36,8 @@ export class SceneReader {
     return new SceneReader(window, 0, signal)
   }
 
-  get offset() {
-    return this.cursor
-  }
-  get remaining() {
-    return this.source.size - this.cursor
-  }
   get nextKey() {
     return this.highestKey + 1
-  }
-
-  fail(detail: string): never {
-    throw new Error('Studio at byte ' + this.cursor + ': ' + detail)
-  }
-
-  skip(size: number) {
-    if (!Number.isSafeInteger(size) || size < 0 || size > this.remaining)
-      this.fail('Invalid record size ' + size)
-    this.cursor += size
-  }
-
-  private async peek(size: number) {
-    this.signal?.throwIfAborted()
-    if (size > this.remaining) this.fail('Truncated record')
-    if (this.cursor + size > this.base + this.page.length) {
-      this.page = await this.source.read(
-        this.cursor,
-        Math.min(this.remaining, Math.max(size, windowSize)),
-        this.signal,
-      )
-      this.base = this.cursor
-    }
-    return new DataView(this.page.buffer, this.page.byteOffset + this.cursor - this.base, size)
-  }
-
-  async take(size: number) {
-    const data = await this.peek(size)
-    this.skip(size)
-    return data
   }
 
   async int() {
@@ -184,7 +139,7 @@ export class SceneReader {
     if ((await this.int()) !== version) this.fail('Unsupported KKEx version')
     const size = await this.int()
     if (size <= 0) this.fail('Invalid KKEx size')
-    const payload = span(this.source, this.cursor, size)
+    const payload = span(this.source, this.offset, size)
     this.skip(size)
     return payload
   }
