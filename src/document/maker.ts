@@ -1,7 +1,7 @@
 import type { SliderLimits } from '../formats/kk/sliderUnlocker'
 import type { PupilKey } from '../formats/kk/labels'
 import { lookControls } from '../formats/kk/tracking'
-import { currentValue, type Asset, type Field, type Workspace } from './workspace'
+import { currentValue, fieldIndex, type Asset, type Field, type Workspace } from './workspace'
 import type { MakerExpression } from '../scene/makerFace'
 
 const f = Math.fround
@@ -29,7 +29,7 @@ export function makerFields(asset: Asset) {
     !supportsMakerVersion(asset.version)
   )
     throw new Error('Expected a KK character with a supported Maker profile')
-  return new Map(asset.fields.map((field) => [field.id, field]))
+  return fieldIndex(asset)
 }
 
 /** Read the initial character separately. Reset is independent of the loaded

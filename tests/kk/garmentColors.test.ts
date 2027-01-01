@@ -1,9 +1,10 @@
 import { encode } from '@msgpack/msgpack'
 import { expect, it } from 'vitest'
 import { inspectFile, prepareCopy, verifyCopy } from '../../src/document/files'
+import { makerExpressionState, makerFields, makerShapeState } from '../../src/document/maker'
 import { matchesMakerAssembly } from '../../src/document/makerAssembly'
 import { bindGarmentColors, type GarmentSlot } from '../../src/document/makerGarmentColors'
-import { Workspace, changes } from '../../src/document/workspace'
+import { Workspace, changes, currentValue } from '../../src/document/workspace'
 import { snapshot } from '../../src/io/patch'
 import { sampleCard, sampleCoordinate } from '../fixtures/kk'
 
@@ -91,6 +92,54 @@ for (const edition of ['KK', 'KK SP'] as const) {
     },
   )
 }
+
+it('isolates full outfit edits across duplicate characters, undo and replacement', async () => {
+  const outfits = Array<Uint8Array>(7).fill(coordinate())
+  const asset = await inspectFile(card('KK', outfits), 'original.png')
+  const w = new Workspace()
+  w.add([asset])
+  const fields = asset.fields.filter((f) => f.id.startsWith('coordinate.'))
+  const first = fields[0]!
+  const last = fields.at(-1)!
+  const dyes = fields.map(({ id }) => ({ field: id, value: 0.0625 }))
+  const controls = [
+    { field: 'b23', value: 0.375 },
+    { field: 'b22', value: 0.625 },
+    { field: 'status.eyesBlink', value: 0 },
+    { field: 'status.eyesOpenMax', value: 0.875 },
+  ]
+  w.commitFields([...controls, ...dyes])
+  const original = w.selected!
+  expect(changes(original)).toHaveLength(2524)
+  w.duplicate()
+  const revision = w.revision
+  expect(() => w.commitFields([...dyes, dyes[0]!])).toThrow('duplicate')
+  expect(w.revision).toBe(revision)
+  w.commitFields(fields.map(({ id, value }) => ({ field: id, value })))
+  const copy = w.selected!
+  expect(changes(copy)).toHaveLength(4)
+  for (const field of [first, last]) {
+    expect(currentValue(original, field)).toBe(0.0625)
+    expect(currentValue(copy, field)).toBe(field.value)
+  }
+  expect(makerShapeState(w).widthLast).toBe(true)
+  expect(makerExpressionState(w).eyesLast).toBe(true)
+  w.undo()
+  expect(currentValue(w.selected!, last)).toBe(0.0625)
+  w.redo()
+  expect(currentValue(w.selected!, last)).toBe(last.value)
+  const replacement = await inspectFile(card('KK SP', outfits), 'replacement.png')
+  expect(() => w.replace(replacement, w.capture(), [dyes[0]!, dyes[0]!])).toThrow('duplicate')
+  expect(w.selected).toBe(copy)
+  w.replace(replacement, w.capture(), [dyes[0]!])
+  w.begin(first.id)
+  expect(w.preview?.field).toBe(makerFields(replacement).get(first.id))
+  expect(w.preview?.field).not.toBe(first)
+  expect(w.preview?.value).toBe(0.0625)
+  w.cancel()
+  w.undo()
+  expect(currentValue(w.selected!, first)).toBe(first.value)
+})
 
 it('keeps incomplete, mixed and unsupported clothing layouts opaque', async () => {
   const valid = coordinate()

@@ -115,13 +115,54 @@ export function checkedValue(format: Format, value: Value, field?: Field): Value
   return field?.unit === 'scale' ? value : stored
 }
 
+// Field offsets belong to an immutable asset. A replacement or structural
+// revision gets its own index, even when the field names are unchanged.
+const fieldsByAsset = new WeakMap<Asset, ReadonlyMap<string, Field>>()
+
+export function fieldIndex(asset: Asset): ReadonlyMap<string, Field> {
+  let index = fieldsByAsset.get(asset)
+  if (!index) {
+    index = new Map(asset.fields.map((field) => [field.id, field]))
+    fieldsByAsset.set(asset, index)
+  }
+  return index
+}
+
+function commandFields(asset: Asset) {
+  const fields = fieldIndex(asset)
+  const seen = new Set<string>()
+  return (id: string) => {
+    const field = fields.get(id)
+    if (!field || seen.has(id)) throw new Error('Unknown or duplicate field ' + id)
+    seen.add(id)
+    return field
+  }
+}
+
+// Keep one lookup per asset, even across a long undo history. Duplicates
+// share the ordered writes until either instance edits a field.
+const lastWrites = new WeakMap<
+  Asset,
+  { writes: readonly Edit[]; values: ReadonlyMap<string, Value> }
+>()
+
+function writtenValues({ asset, writes }: Instance) {
+  const prior = lastWrites.get(asset)
+  if (prior?.writes === writes) return prior.values
+  const values = new Map<string, Value>()
+  for (const { field, value } of writes) values.set(field, value)
+  lastWrites.set(asset, { writes, values })
+  return values
+}
+
 export function currentValue(item: Instance, field: Field) {
-  return item.writes.find((write) => write.field === field.id)?.value ?? field.value
+  if (!item.writes.length) return field.value
+  return writtenValues(item).get(field.id) ?? field.value
 }
 
 export function changes(item: Instance) {
   if (!item.writes.length) return []
-  const values = new Map(item.writes.map((write) => [write.field, write.value]))
+  const values = writtenValues(item)
   return item.asset.fields
     .filter((field) => values.has(field.id) && !Object.is(values.get(field.id), field.value))
     .map((field) => ({ field: field.id, value: values.get(field.id)! }))
@@ -253,11 +294,9 @@ export class Workspace {
     const item = this.selected
     if (!item || item.asset.format !== asset.format)
       throw new Error('Choose a source of the same format.')
-    const fields = new Map(asset.fields.map((field) => [field.id, field]))
+    const resolve = commandFields(asset)
     const writes = initial.map(({ field, value }) => {
-      const target = fields.get(field)
-      if (!target || !fields.delete(field)) throw new Error('Unknown or duplicate field ' + field)
-      return { field, value: checkedValue(asset.format, value, target) }
+      return { field, value: checkedValue(asset.format, value, resolve(field)) }
     })
     this.update({ id: item.id, name: item.name, asset, writes })
   }
@@ -298,12 +337,10 @@ export class Workspace {
     this.assertCurrent(intent)
     const item = this.selected
     if (!item || this.preview) throw new Error('No idle selection')
-    const fields = new Map(item.asset.fields.map((field) => [field.id, field]))
+    const resolve = commandFields(item.asset)
     const next = new Map<string, Value>()
     for (const { field: id, value } of edits) {
-      const field = fields.get(id)
-      if (!field) throw new Error('Unknown or duplicate field ' + id)
-      fields.delete(id)
+      const field = resolve(id)
       const stored = Object.is(field.value, value)
         ? field.value
         : checkedValue(item.asset.format, value, field)
@@ -321,7 +358,7 @@ export class Workspace {
 
   begin(id: string) {
     const item = this.selected
-    const field = item?.asset.fields.find((field) => field.id === id)
+    const field = item && fieldIndex(item.asset).get(id)
     if (!item || !field) throw new Error('Select a field to edit.')
     this.#sequence++
     this.#gesture = { intent: this.capture(), field, value: currentValue(item, field) }
