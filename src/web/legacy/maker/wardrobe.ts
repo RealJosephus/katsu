@@ -1,0 +1,191 @@
+import type { WardrobeRegistration } from '../../../assets/wardrobeIndex'
+import {
+  wardrobeTexture,
+  type WardrobeMember,
+  type WardrobeTarget,
+} from '../../../assets/wardrobePackage'
+import { WardrobeSources, type WardrobeProvider } from '../../../assets/wardrobeSources'
+import type { Asset } from '../../../document/workspace'
+import { assertOrigin, type Origin } from '../../../io/source'
+import { run } from '../../client'
+
+type Usage = 'main' | 'thumbnail'
+
+export async function loadMakerWardrobePackage(asset: Asset, signal: AbortSignal) {
+  signal.throwIfAborted()
+  if (asset.format !== 'zip') throw new Error('Select a wardrobe package')
+  const { pack } = await run({ kind: 'makerWardrobePackage', source: asset.source }, signal)
+  signal.throwIfAborted()
+  return pack
+}
+
+/** Open only the selected entry. A registration can still refer to an external
+ * bundle. Such a target must not borrow a same-named local asset. */
+export async function loadMakerWardrobeResource(
+  asset: Asset,
+  registration: WardrobeRegistration,
+  usage: Usage,
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted()
+  if (asset.format !== 'zip') throw new Error('Select a wardrobe package')
+  const { source } = asset
+  assertOrigin(source, registration.source)
+  assertOrigin(source, registration.table.record)
+  const target = registration.row[usage]
+  const { member } = target
+  if (!member) throw new Error(target.issue ?? 'Missing wardrobe member')
+  if (member.kind === 'image') {
+    assertOrigin(source, member.record)
+    const { image } = await run({ kind: 'makerWardrobeImage', source, member }, signal)
+    signal.throwIfAborted()
+    return { kind: 'image' as const, image, target }
+  }
+  const bundle = await openBundle(asset, member, signal)
+  return { kind: 'bundle' as const, bundle, target }
+}
+
+async function openBundle(asset: Asset, member: WardrobeMember, signal: AbortSignal) {
+  const { source, inspection } = asset
+  const { ordinal, offset, record, path } = member
+  assertOrigin(source, record)
+  const { asset: bundle } = await run(
+    { kind: 'member', source, inspection, ordinal, offset, record, path },
+    signal,
+  )
+  signal.throwIfAborted()
+  if (bundle.format !== 'unity') throw new Error('Expected wardrobe Unity bundle')
+  return bundle
+}
+
+export async function loadMakerWardrobeTexture(
+  asset: Asset,
+  registration: WardrobeRegistration,
+  usage: Usage,
+  compressed: boolean,
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted()
+  if (!wardrobeTexture(registration.table.category, usage))
+    throw new Error('Expected a pattern or emblem texture')
+  const resource = await loadMakerWardrobeResource(asset, registration, usage, signal)
+  if (resource.kind === 'image') return resource
+  return decodeTexture(resource.bundle, resource.target, compressed, signal)
+}
+
+async function decodeTexture(
+  bundle: Asset,
+  target: WardrobeTarget,
+  compressed: boolean,
+  signal: AbortSignal,
+) {
+  const { object } = await run(
+    { kind: 'makerWardrobeTexture', source: bundle.source, name: target.asset, compressed },
+    signal,
+  )
+  signal.throwIfAborted()
+  return { kind: 'texture' as const, target, object }
+}
+
+export async function loadMakerReferences(asset: Asset, signal: AbortSignal) {
+  signal.throwIfAborted()
+  const { format, source } = asset
+  if (format !== 'card' && format !== 'outfit') throw new Error('Select a character or outfit')
+  const { resolvers } = await run({ kind: 'makerReferences', format, source }, signal)
+  signal.throwIfAborted()
+  return resolvers
+}
+
+/** Inspect the saved wardrobe. Live dye and pattern overrides belong to the workspace. */
+export async function loadMakerWardrobe(asset: Asset, signal: AbortSignal) {
+  signal.throwIfAborted()
+  const { format, source } = asset
+  if (format !== 'card' && format !== 'outfit') throw new Error('Select a character or outfit')
+  const { wardrobe } = await run({ kind: 'makerWardrobe', format, source }, signal)
+  signal.throwIfAborted()
+  return wardrobe
+}
+
+/** Bind only explicitly selected snapshots. Base files carry their library
+ * paths, not just filenames. Rebuild this set after a library change. */
+export function createMakerWardrobeSources(
+  packages: readonly Asset[],
+  base: readonly { path: string; asset: Asset }[],
+) {
+  const assets = new Map<string, Asset>()
+  const archives = packages.map((asset) => {
+    if (asset.format !== 'zip' || !asset.members || !asset.manifest)
+      throw new Error('Select a wardrobe package with a manifest')
+    const source = asset.manifest.package
+    assertOrigin(asset.source, source)
+    assets.set(source.token, asset)
+    return { source, members: asset.members }
+  })
+  const files = base.map(({ path, asset }) => {
+    if (asset.format !== 'unity') throw new Error('Expected base Unity bundle')
+    assets.set(asset.source.token, asset)
+    return { path, source: asset.source }
+  })
+  function selected({ source }: WardrobeProvider) {
+    const asset = assets.get(source.token)!
+    assertOrigin(asset.source, source)
+    return asset
+  }
+  async function bundleFor(provider: WardrobeProvider, signal: AbortSignal) {
+    const asset = selected(provider)
+    return provider.member ? openBundle(asset, provider.member, signal) : asset
+  }
+  const sources = new WardrobeSources(archives, files, async (provider, signal) => {
+    const { source } = await bundleFor(provider, signal)
+    const { directory } = await run({ kind: 'bundleExports', source }, signal)
+    return directory
+  })
+
+  async function open(
+    registration: WardrobeRegistration,
+    usage: Usage,
+    signal: AbortSignal,
+    selection?: Origin,
+  ) {
+    const result = await sources.resolve(registration, usage, signal, selection)
+    signal.throwIfAborted()
+    if (result.status !== 'resolved')
+      throw new Error(
+        result.failures[0]?.message ?? 'Wardrobe resource ' + result.status + ': ' + result.path,
+      )
+    const binding = result.candidates[0]!
+    const { provider } = binding
+    const target = registration.row[usage]
+    if (binding.kind === 'image') {
+      const { source } = selected(provider)
+      const { image } = await run(
+        { kind: 'makerWardrobeImage', source, member: provider.member! },
+        signal,
+      )
+      signal.throwIfAborted()
+      return { kind: 'image' as const, binding, target, image }
+    }
+    const bundle = await bundleFor(provider, signal)
+    signal.throwIfAborted()
+    return { kind: 'bundle' as const, binding, target, bundle }
+  }
+
+  async function texture(
+    registration: WardrobeRegistration,
+    usage: Usage,
+    compressed: boolean,
+    signal: AbortSignal,
+    selection?: Origin,
+  ) {
+    if (!wardrobeTexture(registration.table.category, usage))
+      throw new Error('Expected a wardrobe texture')
+    const resource = await open(registration, usage, signal, selection)
+    if (resource.kind === 'image') return resource
+    const { binding, target, bundle } = resource
+    const decoded = await decodeTexture(bundle, target, compressed, signal)
+    if (decoded.object.key !== binding.key || decoded.object.pathId !== binding.pathId)
+      throw new Error('Wardrobe texture binding changed')
+    return { ...decoded, binding }
+  }
+  return { resolve: sources.resolve.bind(sources), open, texture }
+}

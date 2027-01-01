@@ -3,6 +3,7 @@ import { readForegroundSettings } from '../formats/kk/foreground'
 import { readMakerReferences, readWardrobe } from '../formats/kk/wardrobe'
 import { readWardrobePackage, type WardrobeMember } from '../assets/wardrobePackage'
 import { readWardrobeImage } from '../assets/wardrobeImage'
+import { readBundleExports } from '../assets/bundleObject'
 import { readMakerCurves } from '../assets/makerCurves'
 import type { EyePattern } from '../formats/kk/eyePatterns'
 import { readMakerEyes } from '../assets/makerEyes'
@@ -81,6 +82,7 @@ export type Request =
   | { kind: 'makerWardrobe'; source: Snapshot; format: 'card' | 'outfit' }
   | { kind: 'makerReferences'; source: Snapshot; format: 'card' | 'outfit' }
   | { kind: 'makerWardrobePackage'; source: Snapshot }
+  | { kind: 'bundleExports'; source: Snapshot }
   | { kind: 'makerWardrobeImage'; source: Snapshot; member: WardrobeMember }
   | { kind: 'makerWardrobeTexture'; source: Snapshot; name: string; compressed: boolean }
   | { kind: 'makerTracking'; source: Snapshot }
@@ -117,6 +119,7 @@ export type Request =
   | {
       kind: 'member'
       record?: Span
+      path?: string
       source: Snapshot
       ordinal: number
       offset: number
@@ -177,6 +180,13 @@ export async function execute(request: Request) {
         decodeUnityBlock,
       )
       return { kind: request.kind, catalog }
+    }
+    case 'bundleExports': {
+      const directory = await readBundleExports(
+        blobSource(source.blob, source.token, source.version),
+        decodeUnityBlock,
+      )
+      return { kind: request.kind, directory }
     }
     case 'makerWardrobeTexture': {
       const object = await readWardrobeTexture(
@@ -428,6 +438,12 @@ export async function execute(request: Request) {
       const entry = (await readZipDirectory(archive)).entries[request.ordinal]
       if (!entry || entry.localOffset !== request.offset)
         throw new Error('ZIP member changed. Reopen this archive.')
+      if (
+        request.kind === 'member' &&
+        request.path !== undefined &&
+        entry.name.replaceAll('\\', '/') !== request.path
+      )
+        throw new Error('Mismatched ZIP member path')
       if (request.kind === 'member' && request.record) {
         assertOrigin(archive, request.record)
         if (
