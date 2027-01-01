@@ -1,20 +1,18 @@
 import { readCharacterList } from './characterList'
 import { skinDetailIds, type SkinPart } from './skinDetails'
 import { facePresetList, readFacePresetList } from './facePreset'
+import {
+  choice,
+  common,
+  resource,
+  thumb,
+  type Choice,
+  type AppearanceResource,
+} from './appearanceRow'
+export type { AppearanceResource } from './appearanceRow'
 
 export const baseAppearance = ['bo_head_00', 'mt_face_detail_00', 'mt_body_detail_00'] as const
 export const extraAppearance = ['bo_head_50', facePresetList] as const
-
-export interface AppearanceResource {
-  readonly archive: string
-  readonly name: string
-}
-
-interface Choice {
-  readonly id: number
-  readonly label: string
-  readonly thumbnail: AppearanceResource
-}
 
 export interface HeadChoice extends Choice {
   readonly possess: 1 | 2
@@ -29,23 +27,6 @@ export interface HeadChoice extends Choice {
 
 export interface DetailChoice extends Choice {
   readonly maps: { readonly normal: AppearanceResource; readonly line: AppearanceResource } | null
-}
-
-function resource(archive: string, name: string, expected: string): AppearanceResource {
-  if (archive !== expected || !/^[a-zA-Z0-9_]+$/.test(name) || name === '0')
-    throw new Error('Invalid Maker appearance resource')
-  return { archive, name }
-}
-
-const common = ['ID', 'Kind', 'Possess', 'Name'] as const
-const thumb = ['ThumbAB', 'ThumbTex'] as const
-type Common = (typeof common)[number] | (typeof thumb)[number]
-
-function choice(id: number, get: (key: Common) => string, archive: string): Choice {
-  const label = get('Name')
-  if (get('ID') !== String(id) || get('Kind') !== '0' || !label || label.includes('\0'))
-    throw new Error('Invalid Maker appearance row')
-  return { id, label, thumbnail: resource(get('ThumbAB'), get('ThumbTex'), archive) }
 }
 
 function heads(bytes: Uint8Array, distribution: 0 | 50, presets: ReadonlyMap<number, string>) {

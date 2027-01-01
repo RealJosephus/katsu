@@ -24,7 +24,9 @@ function list(
       encode('filePath'),
       encode('Lists/' + distribution + '/' + script + '.bytes'),
       encode('dictList'),
-      Buffer.of(0x80 + rows.length),
+      rows.length < 16
+        ? Buffer.of(0x80 + rows.length)
+        : Buffer.of(0xde, rows.length >> 8, rows.length & 255),
       ...data,
       encode('lstKey'),
       encode(columns),
@@ -93,4 +95,43 @@ export function appearanceLists(fault?: Fault) {
     list('bo_head_50', 100, [head(201), head(200)]),
   ]
   return { base, extra }
+}
+
+export function faceLineLists(fault?: 'nose' | 'shadow' | 'eye' | 'icon' | 'source' | 'id') {
+  function lines(name: string, category: number, column: string, count: number, blank?: number) {
+    const script = 'mt_' + name + '_00'
+    const rows = Array.from({ length: count }, (_, index) => {
+      const id = count - index - 1
+      const empty = category === 414 && id === blank
+      const none = id === blank
+      return {
+        ID: String(id),
+        Name: 'Line ' + id,
+        Kind: '0',
+        Possess: '1',
+        MainAB: empty
+          ? '0'
+          : 'chara/' +
+            (fault === 'source' && category === 412 ? 'mt_eyeline_up_50' : script) +
+            '.unity3d',
+        [column]:
+          (empty && fault !== 'nose') || (none && category === 413 && fault === 'eye')
+            ? '0'
+            : 'Main_' + id,
+        ...(category === 412 && {
+          EyelineShadowTex: (fault === 'shadow' ? 'Main_' : 'Shade_') + id,
+        }),
+        ThumbAB: none ? 'chara/etc.unity3d' : 'chara/thumb/' + script + '.unity3d',
+        ThumbTex: none && fault !== 'icon' ? 'thumb_none' : 'Icon_' + id,
+      }
+    })
+    if (fault === 'id' && category === 412) rows.shift()
+    return list(script, category, rows)
+  }
+  return new Map([
+    lines('eyeline_up', 412, 'EyelineUpTex', 53),
+    lines('nose', 414, 'NoseTex', 5, 4),
+    lines('eyebrow', 406, 'EyebrowTex', 15),
+    lines('eyeline_down', 413, 'EyelineDownTex', 22, 21),
+  ])
 }
