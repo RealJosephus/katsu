@@ -1,10 +1,13 @@
 import { bindIris, createIrisPipeline, type MakerIris } from './makerIris'
-import { createMakerLayers, eyeStencil, makerDepthFormat, passFor } from './makerLayers'
 import {
-  createEyeLighting,
-  type MakerDirectLight,
-  type MakerEyeEnvironment,
-} from '../scene/makerEyeLight'
+  createHairBindings,
+  createHairPipelines,
+  hairShadowBinding,
+  type HairBinding,
+} from './makerHair'
+import { makerRimColor, type MakerHair, type MakerEnvironment } from '../scene/makerHair'
+import { createMakerLayers, eyeStencil, makerDepthFormat, passFor } from './makerLayers'
+import { createEyeLighting, type MakerDirectLight } from '../scene/makerEyeLight'
 import { foregroundQueue, type MakerLayer, type MakerForeground } from '../scene/makerForeground'
 import type { Point } from '../scene/camera'
 import type { PupilTransforms } from '../scene/makerPupils'
@@ -27,6 +30,7 @@ export interface MakerSurface {
   readonly queue: number
   /** Resolved from the material and its renderer, never from queue number alone. */
   readonly layer?: MakerLayer
+  readonly hair?: MakerHair
   readonly tint: Color
   /** Linear shadow color of a lit eye material, independent of face makeup. */
   readonly shadowColor?: Point
@@ -70,7 +74,7 @@ interface Part {
 
 interface Command {
   part: Part
-  group: GPUBindGroup | Awaited<ReturnType<typeof bindIris>>
+  group: GPUBindGroup | Awaited<ReturnType<typeof bindIris>> | HairBinding
   indices: GPUBuffer
   count: number
   queue: number
@@ -116,13 +120,14 @@ export async function createMakerRenderer(
   meshes: readonly MakerMesh[],
   signal?: AbortSignal,
   eyeTextures?: ReadonlyMap<string, EyeTexture>,
-  environment?: MakerEyeEnvironment,
+  environment?: MakerEnvironment,
 ) {
   signal?.throwIfAborted()
   if (!meshes.length) throw new Error('Empty Maker model')
   const module = device.createShaderModule({ code: source, label: 'Maker base color' })
   const layers = new Set<MakerLayer>()
   const lighting = environment && createEyeLighting(environment)
+  let hasHair = false
   for (const mesh of meshes) {
     if (mesh.surfaces.some((surface) => surface.layer === 'eyelineShadow')) {
       const [line, shadow] = mesh.surfaces
@@ -135,7 +140,12 @@ export async function createMakerRenderer(
       )
         throw new Error('Unmatched Maker eyeline shadow')
     }
-    for (const { layer, shadowColor } of mesh.surfaces) {
+    for (const { layer, shadowColor, hair } of mesh.surfaces) {
+      if (hair) {
+        if (!mesh.basis || mesh.iris || mesh.eyeShadow || !environment?.hair)
+          throw new Error('Missing or incompatible Maker hair inputs')
+        hasHair = true
+      }
       if (
         !!shadowColor !== (!!lighting && passFor(layer) === 'eye') ||
         (lighting && mesh.iris && !layer)
@@ -277,9 +287,16 @@ export async function createMakerRenderer(
     commands: Command[] = []
   let version = 0
   try {
-    const cameraData = new Float32Array(28)
+    const cameraData = new Float32Array(40)
     const renderClip = cameraData.subarray(0, 16)
     if (environment) cameraData.set(environment.rampST, 24)
+    if (hasHair && environment?.hair) {
+      const { lineWidth } = environment.hair
+      if (!Number.isFinite(Math.fround(lineWidth)) || lineWidth < 0)
+        throw new RangeError('Invalid Maker hair line width')
+      cameraData[31] = lineWidth
+      cameraData.set(makerRimColor(environment.ambientShadow), 32)
+    }
     const camera = own(
       device.createBuffer({
         size: cameraData.byteLength,
@@ -317,6 +334,12 @@ export async function createMakerRenderer(
       ],
     })
     const noShadow = shadowGroup([0, 0, 0, 0], neutral, sampler)
+    const hairPipelines = hasHair ? await createHairPipelines(device, pipelines.camera) : undefined
+    const hairShadow = hairPipelines && hairShadowBinding(device, hairPipelines.shadow, neutral)
+    const bindHair =
+      hairPipelines && environment?.hair
+        ? createHairBindings(device, hairPipelines, environment.hair, neutral, buffer, own)
+        : undefined
     const marks = new Map<string, GPUTextureView>()
     const specials = new Map<string, GPUBindGroup>()
     const motion =
@@ -389,18 +412,19 @@ export async function createMakerRenderer(
         part.overlay = { colors, paint: highlightWeights(mesh) }
       }
       parts.push(part)
-      for (const {
-        queue,
-        tint,
-        shadowColor,
-        albedo,
-        maxAnisotropy,
-        scaleOffset,
-        palette,
-        mask,
-        indices,
-        layer,
-      } of mesh.surfaces) {
+      for (const surface of mesh.surfaces) {
+        const {
+          queue,
+          tint,
+          shadowColor,
+          albedo,
+          maxAnisotropy,
+          scaleOffset,
+          palette,
+          mask,
+          indices,
+          layer,
+        } = surface
         if (!indices.length || indices.length % 3 || indices.some((index) => index >= count))
           throw new Error('Invalid Maker triangles')
         if (!Number.isFinite(queue) || (palette && albedo && layer !== 'frontHair'))
@@ -412,6 +436,18 @@ export async function createMakerRenderer(
           (!albedo || mask || palette || (layer !== 'nose' && passFor(layer) !== 'eye'))
         )
           throw new Error('Incompatible Maker face sampler')
+        if (surface.hair) {
+          if (!lighting || !bindHair) throw new Error('Missing Maker hair lighting')
+          commands.push({
+            part,
+            group: bindHair(surface, surface.hair, lighting.tint(surface.hair.shadow), count),
+            indices: buffer(indices, GPUBufferUsage.INDEX),
+            count: indices.length,
+            queue,
+            layer,
+          })
+          continue
+        }
         const shade = shadowColor && lighting?.tint(shadowColor)
         if (mesh.iris && irisPipeline) {
           const group = await bindIris(
@@ -502,12 +538,15 @@ export async function createMakerRenderer(
       },
       foreground?: MakerForeground,
       light?: MakerDirectLight | null,
+      scene?: { position: Point; screenShadow?: GPUTexture },
     ) {
       signal?.throwIfAborted()
       if (disposed) throw new Error('Inactive Maker renderer')
       if (!!lighting !== (light !== undefined))
         throw new Error('Inconsistent Maker directional light')
       const frame = lighting?.frame(light ?? null)
+      const cameraPosition = scene?.position ?? eyes?.position
+      const attenuation = hairShadow?.(target, scene?.screenShadow)
       const eye = eyes?.selection
       if (foreground && eye && foreground.pattern !== eye.pattern.id)
         throw new Error('Stale Maker foreground state')
@@ -539,8 +578,18 @@ export async function createMakerRenderer(
         cameraData[19] = 1
         cameraData.set(frame.gain, 20)
       }
+      if (hasHair) {
+        if (
+          !cameraPosition ||
+          cameraPosition.length !== 3 ||
+          cameraPosition.some((v) => !Number.isFinite(Math.fround(v)))
+        )
+          throw new Error('Missing Maker hair camera position')
+        cameraData.set(cameraPosition, 28)
+        for (let i = 0; i < 3; i++) cameraData[36 + i] = 0.4 + 0.6 * (light?.color[i] ?? 0)
+      }
       queue.writeBuffer(camera, 0, cameraData)
-      const streams = new Map<Part, GPUBuffer>()
+      const streams = new Map<Part, ReturnType<SkinPart['deform']>>()
       for (const [slotIndex, part] of parts.entries()) {
         // The live channels replace the captured expression on this mesh.
         // Unaffected parts retain their compute streams through a blink.
@@ -557,7 +606,7 @@ export async function createMakerRenderer(
           signal,
         )
         part.pose = { world, morph, revision }
-        streams.set(part, stream.buffer)
+        streams.set(part, stream)
       }
       if (
         !linear ||
@@ -607,18 +656,30 @@ export async function createMakerRenderer(
       let active: GPURenderPipeline | undefined
       for (const { part, group, indices, count, layer } of order) {
         if (isHidden(part.slot)) continue
-        pass.setVertexBuffer(0, streams.get(part)!)
+        const stream = streams.get(part)!
+        pass.setVertexBuffer(0, stream.buffer)
         pass.setVertexBuffer(1, part.uv)
+        pass.setIndexBuffer(indices, 'uint32')
         if (typeof group === 'function') {
           group(
             pass,
             renderClip,
             part.joints,
-            eyes?.position,
+            cameraPosition,
             eye?.pattern.overlay?.name,
             eyes?.pupils?.get(part.slot),
             frame,
           )
+          active = undefined
+        } else if ('line' in group) {
+          pass.setVertexBuffer(2, stream.basis!)
+          pass.setVertexBuffer(3, group.uv)
+          pass.setPipeline(group.line)
+          pass.setBindGroup(0, view)
+          pass.setBindGroup(1, group.group)
+          pass.setBindGroup(2, attenuation!)
+          pass.drawIndexed(count)
+          pass.setPipeline(group.fill)
           active = undefined
         } else {
           const pipeline = pipelines.pipeline(layer)
@@ -634,7 +695,6 @@ export async function createMakerRenderer(
           pass.setBindGroup(2, shadow?.group ?? noShadow)
           pass.setBindGroup(1, special && eye?.specialSlot === part.slot ? special : group)
         }
-        pass.setIndexBuffer(indices, 'uint32')
         pass.drawIndexed(count)
       }
       if (selection && overlay && overlayView) {
@@ -645,7 +705,7 @@ export async function createMakerRenderer(
           const colors = part.overlay.paint(selection)
           if (!colors) continue
           queue.writeBuffer(part.overlay.colors, 0, colors)
-          pass.setVertexBuffer(0, streams.get(part)!)
+          pass.setVertexBuffer(0, streams.get(part)!.buffer)
           pass.setVertexBuffer(1, part.overlay.colors)
           for (const command of commands) {
             if (command.part !== part) continue
@@ -670,7 +730,7 @@ export async function createMakerRenderer(
       output.draw(3)
       output.end()
       queue.submit([encoder.finish()])
-      return parts.map((part) => streams.get(part)!)
+      return parts.map((part) => streams.get(part)!.buffer)
     }
     return { draw, destroy }
   } catch (error) {

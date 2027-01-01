@@ -6,7 +6,8 @@ import type { PupilTransforms } from '../../../scene/makerPupils'
 import type { MakerPatternCatalog } from '../../../assets/makerPatterns'
 import { bindMakerEyes, type EyeSelection } from '../../../scene/makerEyes'
 import { createMakerLight } from '../../../scene/makerLight'
-import type { MakerEyeEnvironment, MakerDirectLight } from '../../../scene/makerEyeLight'
+import type { MakerDirectLight } from '../../../scene/makerEyeLight'
+import type { MakerEnvironment } from '../../../scene/makerHair'
 import { mountCameraSlots, type MakerCamOptions } from './slots'
 import { makerClip, makerCameraPosition, type MakerCamera } from '../../../scene/makerCamera'
 import { bindMakerCamera } from './camera'
@@ -41,7 +42,7 @@ export type MakerModel = (
   readonly eyes?: {
     readonly catalog: MakerPatternCatalog
     readonly textures: ReadonlyMap<string, EyeTexture>
-    readonly lighting?: MakerEyeEnvironment & { readonly color: MakerDirectLight['color'] }
+    readonly lighting?: MakerEnvironment & { readonly color: MakerDirectLight['color'] }
     /** Omit for a frozen assembly. Null means the host has no Etc object. */
     readonly foreground?: ForegroundSettings | null
     /** Captured alongside the left and vertical rates in the face rig. */
@@ -247,12 +248,12 @@ export async function mountMakerPreview(
         ? {
             selection: eye,
             seconds: blendTime / 1000,
-            position,
             ...(pupils && { pupils }),
           }
         : undefined,
       foreground,
       direct,
+      position && { position },
     )
     lastEye = eye
     lastWorld = world
