@@ -1,11 +1,13 @@
 import { encode } from '@msgpack/msgpack'
 import { sampleCoordinate, samplePreview } from './kk'
 
-export function sampleOutfit(coordinate = sampleCoordinate()) {
+export function sampleOutfit(
+  coordinate = sampleCoordinate(),
+  extension = encode({ example: [1, { data: Uint8Array.of(0, 3, 5, 7) }] }),
+) {
   const marker = new TextEncoder().encode('\u3010KoiKatuClothes\u3011')
   const version = new TextEncoder().encode('0.0.0')
   const name = new TextEncoder().encode('Travel')
-  const extension = encode({ example: [1, { data: Uint8Array.of(0, 3, 5, 7) }] })
   function size(bytes: Uint8Array) {
     const field = new Uint8Array(4)
     new DataView(field.buffer).setUint32(0, bytes.length, true)

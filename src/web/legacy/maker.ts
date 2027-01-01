@@ -19,6 +19,15 @@ export type { MakerOptions } from './maker/view'
 export type { MakerMessages } from '../i18n/maker'
 export type { ForegroundSettings } from '../../formats/kk/foreground'
 
+export async function loadMakerReferences(asset: Asset, signal: AbortSignal) {
+  signal.throwIfAborted()
+  const { format, source } = asset
+  if (format !== 'card' && format !== 'outfit') throw new Error('Select a character or outfit')
+  const { resolvers } = await run({ kind: 'makerReferences', format, source }, signal)
+  signal.throwIfAborted()
+  return resolvers
+}
+
 /** Inspect the saved wardrobe. Live dye and pattern overrides belong to the workspace. */
 export async function loadMakerWardrobe(asset: Asset, signal: AbortSignal) {
   signal.throwIfAborted()

@@ -1,7 +1,7 @@
 import { encode } from '@msgpack/msgpack'
 import type { Replacement } from '../../io/patch'
 import { span, type ByteSource, type Span } from '../../io/source'
-import { readCardEnvelope, readGarmentControls } from './index'
+import { readCardEnvelope, readGarmentControls, trailingExtension } from './index'
 import { isGarmentPattern } from './garmentPatterns'
 import { pngEnd } from './png'
 
@@ -40,7 +40,9 @@ export async function garmentPatternEdits(
   const { edition, data, blocks, directory } = await readCardEnvelope(source, start, signal)
   if (edition !== 'KK' && edition !== 'KK SP') throw new Error('Unsupported garment card')
   const block = blocks.find((entry) => entry.name === 'Coordinate')!
-  const controls = await readGarmentControls(source, block, signal)
+  const end = data.offset + data.length
+  const trailing = await trailingExtension(source, span(source, end, source.size - end), signal)
+  const controls = await readGarmentControls(source, blocks, trailing, signal)
   if (!controls) throw new Error('Unsupported garment layout')
 
   const edits: Replacement[] = []

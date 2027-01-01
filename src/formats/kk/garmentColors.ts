@@ -30,13 +30,55 @@ interface Outfit {
   readonly patterns: readonly GarmentPatternField[]
 }
 
-interface Controls {
+export interface GarmentControls {
   readonly colors: readonly Field[]
   readonly patterns: readonly GarmentPatternField[]
   readonly outfits: readonly Outfit[]
+  readonly patternIssue?: string
 }
 
-const opaque: Controls = { colors: [], patterns: [], outfits: [] }
+const opaque: GarmentControls = { colors: [], patterns: [], outfits: [] }
+
+export const clothingNames: readonly string[] = [
+  'Top',
+  'Bot',
+  'Bra',
+  'Shorts',
+  'Gloves',
+  'Pants',
+  'Socks',
+  'ShoesInner',
+  'ShoesOuter',
+]
+
+/** A mod's original slot can be numerically identical to a built-in pattern.
+ * The property path, even on a legacy or unresolved entry, owns this field. */
+export function excludeModPatterns(
+  controls: GarmentControls,
+  properties: Iterable<string>,
+): GarmentControls {
+  const owned = new Set<string>()
+  for (const property of properties) {
+    const match = /^outfit([0-6])\.ChaFileClothes\.Clothes([A-Za-z]+)Pattern([0-3])$/.exec(property)
+    if (!match) continue
+    const part = clothingNames.indexOf(match[2]!)
+    if (part >= 0) owned.add(garmentGroup(Number(match[1]), part, Number(match[3])) + '.pattern')
+  }
+  if (!owned.size) return controls
+  const outfits = controls.outfits.map((o) => ({
+    ...o,
+    patterns: o.patterns.filter((p) => !owned.has(p.id)),
+  }))
+  const patterns = outfits.flatMap((o) => o.patterns)
+  if (patterns.length === controls.patterns.length) return controls
+  return {
+    colors: controls.colors,
+    outfits,
+    patterns,
+    patternIssue:
+      'Mod-owned pattern slots preserved: ' + (controls.patterns.length - patterns.length),
+  }
+}
 
 export function garmentGroup(coordinate: number, part: number, group: number) {
   return `coordinate.${coordinate}.clothes.${part}.colorInfo.${group}`
@@ -140,7 +182,7 @@ function clothes(bytes: Uint8Array, offset: number, coordinate: number, header: 
 
 /** Keep the enclosing binary and clothing lengths for changes of pattern ID
  * width. Never reinterpret the other records that follow a clothing section. */
-export function garmentControls(bytes: Uint8Array, offset: number): Controls {
+export function garmentControls(bytes: Uint8Array, offset: number): GarmentControls {
   if (bytes[0] !== 0x97) return opaque
   const reader = new PackedReader(bytes, offset)
   const count = reader.array()

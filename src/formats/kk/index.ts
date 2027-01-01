@@ -1,11 +1,17 @@
-import { span, subspan, type ByteSource, type Span } from '../../io/source'
+import { assertOrigin, span, subspan, type ByteSource, type Span } from '../../io/source'
 import { bodyLabels, faceLabels, pupilKeys, pupilLabels, type PupilKey } from './labels'
 import { browPatterns, eyePatterns, mouthPatterns, tongueState } from './patterns'
 import { skinColorFields } from './skinColors'
-import { garmentControls, type GarmentPatternField } from './garmentColors'
+import {
+  excludeModPatterns,
+  garmentControls,
+  type GarmentControls,
+  type GarmentPatternField,
+} from './garmentColors'
 import { PackedReader } from './pack'
 import { trackingFields, type LookField } from './tracking'
 import { editions, pngEnd } from './png'
+import { readCharacterResolver, type CharacterResolver } from './resolver'
 
 interface CardBlock extends Span {
   readonly name: string
@@ -45,6 +51,7 @@ export interface CharacterCard {
   readonly skinColors: readonly ShapeField[]
   readonly garmentColors: readonly ShapeField[]
   readonly garmentPatterns: readonly GarmentPatternField[]
+  readonly garmentPatternIssue?: string
   readonly coordinateType?: number
   readonly pupils: readonly ShapeField[]
   readonly eyesShaking?: boolean
@@ -352,7 +359,8 @@ function customFields(bytes: Uint8Array, custom: Span, maker: boolean) {
   }
 }
 
-async function checkTail(source: ByteSource, tail: Span, signal?: AbortSignal) {
+export async function trailingExtension(source: ByteSource, tail: Span, signal?: AbortSignal) {
+  assertOrigin(source, tail)
   if (!tail.length) return
   const bytes = await source.read(tail.offset, Math.min(13, tail.length), signal)
   // Older cards can have a separate length-prefixed KKEx record after all indexed blocks.
@@ -365,8 +373,37 @@ async function checkTail(source: ByteSource, tail: Span, signal?: AbortSignal) {
     if (view(bytes).getUint32(5, true) === 2) {
       const size = view(bytes).getUint32(9, true)
       check(size > 0 && size <= tail.length - 13, tail.offset, 'Invalid KKEx v2 size')
+      return subspan(tail, 13, size)
     }
   }
+}
+
+export async function cardResolvers(
+  source: ByteSource,
+  blocks: readonly CardBlock[],
+  trailing: Span | undefined,
+  signal?: AbortSignal,
+) {
+  const result: CharacterResolver[] = []
+  const block = blocks.find((b) => b.name === 'KKEx')
+  if (block) {
+    assertOrigin(source, block)
+    if (block.formatVersion !== '3' && block.formatVersion !== '2')
+      throw new Error('Unsupported character KKEx version')
+    const range = span(source, block.offset, block.length)
+    result.push(
+      await readCharacterResolver(
+        source,
+        { owner: 'block', version: Number(block.formatVersion), range },
+        signal,
+      ),
+    )
+  }
+  if (trailing)
+    result.push(
+      await readCharacterResolver(source, { owner: 'tail', version: 2, range: trailing }, signal),
+    )
+  return result
 }
 
 // An embedded character starts at its product number, without the outer PNG.
@@ -410,11 +447,36 @@ export async function readCardEnvelope(source: ByteSource, start: number, signal
 
 export async function readGarmentControls(
   source: ByteSource,
-  block: CardBlock,
+  blocks: readonly CardBlock[],
+  trailing: Span | undefined,
   signal?: AbortSignal,
-) {
+): Promise<GarmentControls | undefined> {
+  const block = blocks.find((entry) => entry.name === 'Coordinate')!
+  assertOrigin(source, block)
   if (block.formatVersion !== '0.0.0' || block.length > 4 * 1024 * 1024) return
-  return garmentControls(await source.read(block.offset, block.length, signal), block.offset)
+  const controls = garmentControls(
+    await source.read(block.offset, block.length, signal),
+    block.offset,
+  )
+  if (!controls.patterns.length) return controls
+  try {
+    const plugins = await cardResolvers(source, blocks, trailing, signal)
+    return excludeModPatterns(
+      controls,
+      plugins.flatMap((p) => p.references.map((r) => r.property)),
+    )
+  } catch (error) {
+    signal?.throwIfAborted()
+    // Unknown plugin data must not expose unverified IDs as base patterns.
+    // Other independently located fields can still be read and edited.
+    return {
+      colors: controls.colors,
+      patterns: [],
+      outfits: [],
+      patternIssue:
+        'Pattern editing unavailable: ' + (error instanceof Error ? error.message : String(error)),
+    }
+  }
 }
 
 export async function readCard(source: ByteSource, signal?: AbortSignal): Promise<CharacterCard> {
@@ -425,10 +487,9 @@ export async function readCard(source: ByteSource, signal?: AbortSignal): Promis
   check(custom.length <= 4 * 1024 * 1024, custom.offset, 'Custom block exceeds the editing limit')
   const end = data.offset + data.length
   const tail = span(source, end, source.size - end)
-  await checkTail(source, tail, signal)
+  const trailing = await trailingExtension(source, tail, signal)
   const maker = (edition === 'KK' || edition === 'KK SP') && version === '0.0.0'
-  const outfits = blocks.find((entry) => entry.name === 'Coordinate')!
-  const garments = maker ? await readGarmentControls(source, outfits, signal) : undefined
+  const garments = maker ? await readGarmentControls(source, blocks, trailing, signal) : undefined
   const customData = customFields(
     await source.read(custom.offset, custom.length, signal),
     custom,
@@ -443,6 +504,7 @@ export async function readCard(source: ByteSource, signal?: AbortSignal): Promis
     version: edition + ' ' + version,
     garmentColors: garments?.colors ?? [],
     garmentPatterns: garments?.patterns ?? [],
+    ...(garments?.patternIssue && { garmentPatternIssue: garments.patternIssue }),
     ...customData,
     pupils: maker ? customData.pupils : [],
     foreground: maker ? customData.foreground : [],

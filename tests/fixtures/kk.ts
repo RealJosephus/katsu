@@ -58,6 +58,7 @@ export function sampleCard(
   faceFields?: Record<string, unknown>,
   bodyFields?: Record<string, unknown>,
   coordinates?: readonly Uint8Array[],
+  extension?: Uint8Array,
 ) {
   const preview = samplePreview()
   const sun = edition === 'KKS'
@@ -105,6 +106,7 @@ export function sampleCard(
     ['Status', '0.0.0', status ?? encode({ version: '0.0.0', coordinateType: 0 })],
   ]
   if (sun) blocks.push(['About', '0.0.0', encode({ version: '0.0.0' })])
+  if (extension) blocks.splice(2, 0, ['KKEx', '3', extension])
   let total = 0
   const lstInfo = blocks.map(([name, version, data]) => {
     const pos = total

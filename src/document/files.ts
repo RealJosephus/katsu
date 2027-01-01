@@ -114,6 +114,7 @@ async function parse(
         const card = await readCard(source, signal)
         const sections = card.blocks.map((block) => block.name + ' ' + block.length + ' B')
         if (card.tail.length) sections.push('Preserved tail ' + card.tail.length + ' B')
+        if (card.garmentPatternIssue) sections.push(card.garmentPatternIssue)
         return {
           format: 'card',
           version: card.version,

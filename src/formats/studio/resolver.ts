@@ -1,6 +1,7 @@
 import { PackedReader } from '../kk/pack'
+import { resolverPlugin } from '../kk/resolver'
 
-export const studioResolverPlugin = 'com.bepis.sideloader.universalautoresolver'
+export const studioResolverPlugin = resolverPlugin
 export const maxStudioResolverBytes = 16 * 1024 * 1024
 
 /** The same array can contain items and lights. Only the scene object identifies its kind. */

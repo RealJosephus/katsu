@@ -1,4 +1,5 @@
-import { readCardEnvelope } from './index'
+import { readCardEnvelope, cardResolvers, trailingExtension } from './index'
+import { readCharacterResolver } from './resolver'
 import { PackedReader } from './pack'
 import { pngEnd } from './png'
 import { readOutfit } from '../outfit'
@@ -169,6 +170,26 @@ function coordinate(source: Origin, bytes: Uint8Array, offset: number) {
 }
 
 export type Coordinate = ReturnType<typeof coordinate>
+
+/** Locate saved package references independently of resource availability. */
+export async function readMakerReferences(
+  source: ByteSource,
+  format: 'card' | 'outfit',
+  signal?: AbortSignal,
+) {
+  if (format === 'outfit') {
+    const { extension } = readOutfit(await source.read(0, source.size, signal))
+    if (!extension) return []
+    const { offset, length, version } = extension
+    const range = span(source, offset, length)
+    return [await readCharacterResolver(source, { owner: 'outfit', version, range }, signal)]
+  }
+  const start = await pngEnd(source, signal)
+  const { blocks, data } = await readCardEnvelope(source, start, signal)
+  const end = data.offset + data.length
+  const trailing = await trailingExtension(source, span(source, end, source.size - end), signal)
+  return cardResolvers(source, blocks, trailing, signal)
+}
 
 /** Read saved slots on demand. Modded IDs and empty slots are source values,
  * independent of which resources are installed or visible in a running scene. */

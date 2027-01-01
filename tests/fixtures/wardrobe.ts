@@ -69,6 +69,7 @@ export function wardrobeCard(
   options: {
     status?: Record<string, unknown>
     outfit?: Uint8Array
+    extension?: Uint8Array
     count?: number
     transforms?: boolean
     edition?: 'KK' | 'KK SP' | 'KKS'
@@ -86,5 +87,5 @@ export function wardrobeCard(
     wardrobeCoordinate(i, { transforms: !!options.transforms }),
   )
   if (options.outfit) sets[sets.length - 1] = options.outfit
-  return sampleCard(options.edition, false, status, undefined, undefined, sets)
+  return sampleCard(options.edition, false, status, undefined, undefined, sets, options.extension)
 }
