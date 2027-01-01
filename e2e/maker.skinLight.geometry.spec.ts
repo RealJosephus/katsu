@@ -3,6 +3,7 @@ import type { MakerMesh, MakerScene } from '../src/gpu/maker'
 import type { MakerSkinMaterial } from '../src/scene/makerSkin'
 import type { MakerFaceBase } from '../src/scene/makerSkinBase'
 import type { Point } from '../src/scene/camera'
+import { sampleCard } from '../tests/fixtures/kk'
 import { openRuntime } from './browser'
 
 for (const level of ['core', 'compatibility'] as const) {
@@ -10,7 +11,10 @@ for (const level of ['core', 'compatibility'] as const) {
     'composites and lights Maker skin, including the first shell on ' + level,
     async ({ page }) => {
       await openRuntime(page)
-      const result = await page.evaluate(async (level) => {
+      const card = [...sampleCard('KK', true, undefined, undefined, { drawAddLine: false })]
+      const request = { level, card }
+      const result = await page.evaluate(async (input) => {
+        const { level, card } = input
         const adapter = await navigator.gpu?.requestAdapter({ featureLevel: level })
         if (!adapter) return null
         const d = await adapter.requestDevice()
@@ -242,12 +246,16 @@ for (const level of ['core', 'compatibility'] as const) {
             toLight: Point = front,
             special = false,
             initialLight?: Point,
+            scene: { renderer: typeof renderer; meshes: readonly MakerMesh[] } = {
+              renderer,
+              meshes,
+            },
           ) {
-            const hidden = new Set(meshes.keys())
+            const hidden = new Set(scene.meshes.keys())
             hidden.delete(slot)
             if (shadow !== undefined)
               d.queue.writeTexture({ texture: mask }, Uint8Array.of(shadow), {}, [1, 1])
-            renderer.draw(
+            scene.renderer.draw(
               target,
               clip,
               world,
@@ -320,6 +328,78 @@ for (const level of ['core', 'compatibility'] as const) {
           renderer.updateSkinLighting(14, { ...neutral, specularPower: 0.5 })
           renderer.updateSkinLighting(detailSlot, neutral)
           frames.push(await read(11), await read(14), await read(detailSlot))
+          // Resolve the card against two identically named meshes in body-first
+          // order. The face material follows an unrelated surface on its mesh.
+          const lightingPath = '/web/legacy/maker/skinLighting.js'
+          const { bindPreviewSkinLighting }: typeof import('../src/web/legacy/maker/skinLighting') =
+            await import(lightingPath)
+          const { Workspace, openFiles } = window.runtime
+          const workspace = new Workspace()
+          await openFiles(
+            workspace,
+            [new File([Uint8Array.from(card)], 'Skin.png')],
+            new AbortController().signal,
+          )
+          const asset = workspace.selected!.asset
+          const body = part({
+            base: { ...recipe, kind: 'body', tanColor: white, nailColor: white },
+            line: green,
+            lineStrength: 1,
+            directSpecular: 1,
+          })
+          const first = {
+            queue: 2000,
+            indices: Uint32Array.of(0, 2, 1),
+            tint: white,
+            scaleOffset,
+          }
+          const face = part({ base: recipe, line: green, lineStrength: 1, directSpecular: 1 })
+          const layered = { ...face, surfaces: [first, ...face.surfaces] }
+          const bindingFailures: string[] = []
+          for (const list of [[body], [face, body, face], [part(), body]]) {
+            try {
+              bindPreviewSkinLighting(asset, workspace, list)
+            } catch (e) {
+              bindingFailures.push(String(e))
+            }
+          }
+          const live = bindPreviewSkinLighting(asset, workspace, [body, layered])
+          const responses = live.meshes.map((mesh) => {
+            const { detailScale, specularPower, lineStrength } = mesh.surfaces.at(-1)!.skin!
+            return [detailScale, specularPower, lineStrength]
+          })
+          const bound = await createMakerRenderer(
+            d,
+            format,
+            live.meshes,
+            undefined,
+            undefined,
+            environment,
+          )
+          const changes: boolean[] = []
+          async function capture() {
+            changes.push(live.apply(bound))
+            const pixel = (slot: number) =>
+              read(slot, undefined, front, false, undefined, {
+                renderer: bound,
+                meshes: live.meshes,
+              })
+            return [await pixel(0), await pixel(1)]
+          }
+          const initial = await capture()
+          workspace.begin('face.cheekGlossPower')
+          workspace.move(0.75)
+          const preview = await capture()
+          workspace.cancel()
+          const restored = await capture()
+          workspace.commitFields([{ field: 'body.drawAddLine', value: 1 }])
+          const lined = await capture()
+          workspace.undo()
+          const undone = await capture()
+          workspace.redo()
+          const redone = await capture()
+          changes.push(live.apply(bound))
+          bound.destroy()
           const failures: string[] = []
           const incomplete = { ...part() }
           delete incomplete.basis
@@ -375,6 +455,15 @@ for (const level of ['core', 'compatibility'] as const) {
           }
           return {
             frames,
+            bindingFailures,
+            responses,
+            changes,
+            initial,
+            preview,
+            restored,
+            lined,
+            undone,
+            redone,
             failures,
             responseFailures,
             validation: (await d.popErrorScope())?.message,
@@ -382,11 +471,28 @@ for (const level of ['core', 'compatibility'] as const) {
         } finally {
           d.destroy()
         }
-      }, level)
+      }, request)
       if (test.info().project.name === 'webgpu') expect(result).toBeTruthy()
       test.skip(!result, 'No WebGPU adapter on this host')
       if (!result) return
       expect(result.validation).toBeUndefined()
+      expect(result.bindingFailures).toEqual([
+        expect.stringContaining('Incomplete Maker skin lighting targets'),
+        expect.stringContaining('Unresolved Maker skin lighting target'),
+        expect.stringContaining('Unresolved Maker skin lighting target'),
+      ])
+      expect(result.responses).toEqual([
+        [0.875, 0.125, 0],
+        [0.25, Math.fround(0.31), 1],
+      ])
+      expect(result.changes).toEqual([false, true, true, true, true, true, false])
+      expect(result.preview[0]).toEqual(result.initial[0])
+      expect(result.preview[1]![1]).toBeGreaterThan(result.initial[1]![1]!)
+      expect(result.restored).toEqual(result.initial)
+      expect(result.lined[0]![0]).toBeLessThan(result.initial[0]![0]!)
+      expect(result.lined[1]).toEqual(result.initial[1])
+      expect(result.undone).toEqual(result.initial)
+      expect(result.redone).toEqual(result.lined)
       expect(result.failures[0]).toContain('skin inputs')
       expect(result.failures[1]).toContain('skin maps')
       expect(result.failures[2]).toContain('skin material')
