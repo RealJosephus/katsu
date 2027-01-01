@@ -141,6 +141,26 @@ it('retains row candidates, external dependencies and identity restrictions with
   ).toThrow('Source version')
 })
 
+it('distinguishes missing packages, categories and slots at the end of the migration trail', async () => {
+  const lib = new WardrobeIndex([
+    await pack(),
+    await rules('<info migrationType="MigrateAll" guidOld="former" guidNew="sample.fabric"/>'),
+  ])
+  expect(lib.resolve({ ...key, guid: 'absent' })).toMatchObject({
+    status: 'missing',
+    reason: 'package',
+  })
+  expect(lib.resolve({ ...key, category: 431 })).toMatchObject({
+    status: 'missing',
+    reason: 'category',
+  })
+  expect(lib.resolve({ ...key, guid: 'former', slot: 82 })).toMatchObject({
+    status: 'missing',
+    reason: 'slot',
+    migrations: [{ target: { guid: key.guid } }],
+  })
+})
+
 it('uses exact original identities before explicit migrations, preserves the trail and detects conflicts and cycles', async () => {
   const a = await pack()
   const toCurrent =
@@ -156,6 +176,17 @@ it('uses exact original identities before explicit migrations, preserves the tra
   expect(match.migrations.map((m) => m.target)).toEqual([old, key])
   expect(lib.resolve({ ...key, guid: 'obsolete' }).status).toBe('missing')
   const exact = new WardrobeIndex([fallback, a, await pack(clothRow.replace('37,', '1,'), 'old')])
+  for (const selector of [
+    { token: a.manifest.package.token },
+    { path: 'other.bundle' },
+    { name: 'lost' },
+  ])
+    expect(exact.resolve(old, selector)).toMatchObject({
+      status: 'conflict',
+      reason: 'identity',
+      migrations: [],
+      candidates: [{ source: { guid: 'old' } }],
+    })
   expect(exact.resolve(old)).toMatchObject({
     status: 'registered',
     migrations: [],
@@ -164,6 +195,7 @@ it('uses exact original identities before explicit migrations, preserves the tra
   const alternate = toCurrent.replace('mt_pattern', '430').replace('idNew="37"', 'idNew="94"')
   const conflict = new WardrobeIndex([a, await rules(toCurrent + alternate)]).resolve(old)
   expect(conflict.status).toBe('conflict')
+  expect(conflict.reason).toBe('migration')
   expect(conflict.alternatives).toHaveLength(2)
   const cycle = alias + '<info migrationType="MigrateAll" guidOld="old" guidNew="former"/>'
   expect(new WardrobeIndex([await rules(cycle)]).resolve(old).message).toMatch(/cycle/)

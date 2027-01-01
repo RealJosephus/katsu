@@ -21,6 +21,16 @@ export interface WardrobeResolution {
   readonly candidates: readonly WardrobeRegistration[]
   readonly migrations: readonly WardrobeMigration[]
   readonly alternatives?: readonly WardrobeMigration[]
+  readonly reason?:
+    | 'package'
+    | 'category'
+    | 'slot'
+    | 'identity'
+    | 'unlabelled'
+    | 'cycle'
+    | 'migration'
+    | 'duplicate'
+    | 'member'
   readonly message?: string
 }
 
@@ -32,6 +42,7 @@ export class WardrobeIndex {
   readonly #index = new AssetIndex()
   readonly #rows = new WeakMap<AssetEntry, WardrobeRegistration>()
   readonly #incomplete = new Map<string, WardrobeRegistration[]>()
+  readonly #categories = new Map<string, Set<number>>()
   readonly #migrations: ReturnType<typeof wardrobeMigrations>
 
   constructor(packages: readonly WardrobePackage[]) {
@@ -43,9 +54,12 @@ export class WardrobeIndex {
       if (issues.length) throw new Error('Unreadable wardrobe table: ' + issues[0]!.path)
       const entries: AssetEntry[] = []
       const registrations: WardrobeRegistration[] = []
+      const categories = this.#categories.get(guid) ?? new Set<number>()
+      this.#categories.set(guid, categories)
       for (const table of lists) {
         assertOrigin(source, table.record)
         const { category } = table
+        categories.add(category)
         for (const row of table.rows) {
           const { main, thumbnail, slot } = row
           for (const target of [main, thumbnail])
@@ -90,9 +104,31 @@ export class WardrobeIndex {
       ).map(({ entry }) => this.#rows.get(entry)!)
       const incomplete = this.#incomplete.get(id) ?? []
       candidates.push(...incomplete)
+      // A stale path or source selection cannot turn an existing registration
+      // into a missing slot and activate a migration to another package.
+      if (!candidates.length && (selectors.path || selectors.token || selectors.name)) {
+        const original = this.#index.resolve({
+          kind: 'sideloader',
+          guid: key.guid,
+          category: key.category,
+          slot: key.slot,
+        })
+        if (original.status !== 'missing') {
+          const located =
+            original.status === 'resolved' ? [original.candidate] : original.candidates
+          return {
+            status: 'conflict',
+            reason: 'identity',
+            migrations,
+            candidates: located.map(({ entry }) => this.#rows.get(entry)!),
+            message: 'Wardrobe registration does not match the selected source or object',
+          }
+        }
+      }
       if (result.status === 'conflict' || (!key.guid.trim() && result.status !== 'resolved'))
         return {
           status: 'conflict',
+          reason: key.guid.trim() ? 'identity' : 'unlabelled',
           migrations,
           candidates,
           message: result.status === 'conflict' ? result.message : 'Unpinned wardrobe package',
@@ -100,6 +136,7 @@ export class WardrobeIndex {
       if (candidates.length > 1)
         return {
           status: 'ambiguous',
+          reason: 'duplicate',
           migrations,
           candidates,
           message: 'Multiple wardrobe registrations',
@@ -110,31 +147,43 @@ export class WardrobeIndex {
           ? { status: 'registered', candidates, migrations }
           : {
               status: 'unavailable',
+              reason: 'member',
               candidates,
               migrations,
               message: main.issue ?? 'Missing wardrobe member',
             }
       }
       if (visited.has(id))
-        return { status: 'conflict', migrations, candidates, message: 'Wardrobe migration cycle' }
+        return {
+          status: 'conflict',
+          reason: 'cycle',
+          migrations,
+          candidates,
+          message: 'Wardrobe migration cycle',
+        }
       visited.add(id)
       const alternatives = this.#migrations(key)
       if (alternatives.length > 1)
         return {
           status: 'conflict',
+          reason: 'migration',
           migrations,
           candidates,
           alternatives,
           message: 'Conflicting wardrobe migrations',
         }
       const step = alternatives[0]
-      if (!step)
+      if (!step) {
+        const categories = this.#categories.get(key.guid)
+        const reason = !categories ? 'package' : !categories.has(key.category) ? 'category' : 'slot'
         return {
           status: 'missing',
+          reason,
           migrations,
           candidates,
-          message: 'Missing wardrobe registration',
+          message: 'Missing wardrobe ' + reason + ' for ' + id,
         }
+      }
       migrations.push(step)
       key = step.target
     }
