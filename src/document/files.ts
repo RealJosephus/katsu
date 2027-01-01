@@ -72,7 +72,7 @@ async function parse(
       const names = new Set<string>()
       let blocked = 0
       const members = directory.entries.map(
-        ({ name, method, size, packedSize, checksum, issue, directory, localOffset }) => {
+        ({ name, method, size, packedSize, checksum, issue, directory, localOffset, record }) => {
           names.add(name)
           if (issue) blocked++
           return {
@@ -83,6 +83,7 @@ async function parse(
             checksum,
             directory,
             localOffset,
+            record,
             ...(issue && { issue }),
           }
         },

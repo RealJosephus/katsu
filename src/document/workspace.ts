@@ -18,7 +18,15 @@ export type Format =
   'vmd' | 'pmx' | 'card' | 'vrma' | 'vrm' | 'outfit' | 'studio' | 'timeline' | 'zip' | 'unity'
 export type ArchiveMember = Pick<
   ZipEntry,
-  'name' | 'method' | 'size' | 'packedSize' | 'checksum' | 'issue' | 'directory' | 'localOffset'
+  | 'name'
+  | 'method'
+  | 'size'
+  | 'packedSize'
+  | 'checksum'
+  | 'issue'
+  | 'directory'
+  | 'localOffset'
+  | 'record'
 >
 export type Value = number | string
 export interface Field {

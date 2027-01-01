@@ -25,6 +25,14 @@ export interface WardrobeTarget {
 
 const sheet = /^abdata\/list\/characustom.*\.csv$/i
 
+export function wardrobeImagePath(path: string, asset: string) {
+  return path.replace(/\.unity3d/gi, '') + '/' + asset + '.png'
+}
+
+export function wardrobeTexture(category: number, usage: 'main' | 'thumbnail') {
+  return usage === 'thumbnail' || category === 430 || category === 431
+}
+
 /** Index registration data only. Main and thumbnail bundles can have
  * different availability, and neither is opened to read the table. */
 export async function readWardrobePackage(source: ByteSource, signal?: AbortSignal) {
@@ -90,7 +98,7 @@ export async function readWardrobePackage(source: ByteSource, signal?: AbortSign
       // bundle also exists. Model and accessory prefabs never take this path.
       let kind: WardrobeMember['kind'] = 'bundle'
       if (texture) {
-        const image = path.replace(/\.unity3d/gi, '') + '/' + asset + '.png'
+        const image = wardrobeImagePath(path, asset)
         if (byPath.has(image)) {
           path = libraryPath(image)
           kind = 'image'
@@ -115,10 +123,9 @@ export async function readWardrobePackage(source: ByteSource, signal?: AbortSign
     const entries = list.rows.map((row) => ({
       ...row,
       name: row.fields[keys.get('Name') ?? -1] ?? '',
-      main:
-        category === 430 || category === 431
-          ? target(row.fields, 'MainTexAB', 'MainTex', true)
-          : target(row.fields, 'MainAB', 'MainData', false),
+      main: wardrobeTexture(category, 'main')
+        ? target(row.fields, 'MainTexAB', 'MainTex', true)
+        : target(row.fields, 'MainAB', 'MainData', false),
       thumbnail: target(row.fields, 'ThumbAB', 'ThumbTex', true),
     }))
     lists.push({ ...table, ...list, rows: entries })

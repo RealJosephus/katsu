@@ -1,0 +1,192 @@
+import { expect, it } from 'vitest'
+import { WardrobeSources } from '../../src/assets/wardrobeSources'
+import { readWardrobePackage } from '../../src/assets/wardrobePackage'
+import { readZipDirectory } from '../../src/assets/zip'
+import { memorySource } from '../../src/io/source'
+import { archive } from './archive'
+import { wardrobeSheet } from '../fixtures/wardrobePackage'
+
+const path = 'abdata/shared/cloth.unity3d'
+const png = 'abdata/shared/cloth/Blue.png'
+const base = { path, source: { token: 'base', version: '1', size: 9000 } }
+const { signal } = new AbortController()
+const key = 'exports/blue.prefab'
+const pathId = 2n ** 60n + 13n
+function directory(classId: number | null = 1) {
+  return { ordinal: 2, entries: [{ classId, key, pathId, fileId: 0 }] }
+}
+async function pack(guid: string, entries: Parameters<typeof archive>[0] = []) {
+  const data = memorySource(
+    archive([
+      {
+        name: 'manifest.xml',
+        bytes: Buffer.from('<manifest schema-ver="1"><guid>' + guid + '</guid></manifest>'),
+      },
+      ...entries,
+    ]).bytes,
+  )
+  const { lists, manifest } = await readWardrobePackage(data)
+  return { lists, source: manifest.package, members: (await readZipDirectory(data)).entries }
+}
+async function owner(entries: Parameters<typeof archive>[0] = []) {
+  const sheet = Buffer.from(
+    '105\n1\n\nID,Name,MainAB,MainData,ThumbAB,ThumbTex\n5,Gown,shared\\cloth.unity3d,Blue,shared/cloth.unity3d,Blue\n6,Missing,0,0,0,0',
+  )
+  const a = await pack('owner', [{ name: wardrobeSheet, bytes: sheet }, ...entries])
+  const table = a.lists[0]!
+  return { a, r: { source: a.source, table, row: table.rows[0]! } }
+}
+
+it('filters by exact library path and type, retaining source identity even for identical export keys and IDs', async () => {
+  const { a, r } = await owner()
+  const b = await pack('provider', [{ name: path.replaceAll('/', '\\') }])
+  const other = await pack('other', [
+    { name: 'abdata/else/cloth.unity3d' },
+    { name: path.toUpperCase() },
+  ])
+  const read: string[] = []
+  const lib = new WardrobeSources([a, other, b], [base], async (p) => {
+    read.push(p.source.token)
+    return directory()
+  })
+  const lookup = await lib.resolve(r, 'main', signal)
+  expect(read).toEqual([b.source.token, base.source.token])
+  expect(lookup).toMatchObject({
+    status: 'ambiguous',
+    path,
+    candidates: [
+      {
+        kind: 'bundle',
+        ordinal: 2,
+        key,
+        pathId,
+        classId: 1,
+        provider: { source: b.source, member: { ordinal: 0, record: b.members[0]!.record } },
+      },
+      { kind: 'bundle', key, pathId, provider: base },
+    ],
+  })
+  for (const { provider } of lookup.candidates) {
+    const selected = await lib.resolve(r, 'main', signal, provider.source)
+    expect(selected).toMatchObject({ status: 'resolved', candidates: [{ provider }] })
+  }
+  expect(await lib.resolve(r, 'thumbnail', signal)).toMatchObject({
+    status: 'missing',
+    reason: 'object',
+  })
+  expect(read).toHaveLength(2)
+  expect(await lib.resolve(r, 'main', signal, other.source)).toMatchObject({
+    status: 'unavailable',
+    reason: 'selection',
+  })
+  await expect(lib.resolve(r, 'main', signal, { ...b.source, version: 'changed' })).rejects.toThrow(
+    'version',
+  )
+  await expect(
+    lib.resolve({ ...r, source: { ...r.source, size: 0 } }, 'main', signal),
+  ).rejects.toThrow('version')
+  await expect(
+    lib.resolve({ ...r, table: { ...r.table, path: 'other' } }, 'main', signal),
+  ).rejects.toThrow('registration')
+  await expect(lib.resolve(r, 'main', AbortSignal.abort())).rejects.toMatchObject({
+    name: 'AbortError',
+  })
+})
+
+it('uses image redirects only for texture fields and never hides duplicate files or a broken local registration', async () => {
+  const { a, r } = await owner()
+  const b = await pack('images', [{ name: png }])
+  const lib = new WardrobeSources([a, b], [base], async () => directory())
+  expect(await lib.resolve(r, 'main', signal)).toMatchObject({
+    status: 'resolved',
+    candidates: [{ kind: 'bundle', provider: base }],
+  })
+  expect(await lib.resolve(r, 'thumbnail', signal)).toMatchObject({
+    status: 'resolved',
+    path: png,
+    candidates: [{ kind: 'image', provider: { source: b.source } }],
+  })
+  expect(await lib.resolve({ ...r, row: r.table.rows[1]! }, 'main', signal)).toMatchObject({
+    status: 'unavailable',
+    reason: 'registration',
+  })
+  const two = new WardrobeSources(
+    [a, b, await pack('duplicate', [{ name: png }])],
+    [base],
+    async () => directory(),
+  )
+  expect((await two.resolve(r, 'thumbnail', signal)).status).toBe('ambiguous')
+  const duplicate = await owner([{ name: path }, { name: path }])
+  expect(
+    await new WardrobeSources([duplicate.a], [base], async () => directory()).resolve(
+      duplicate.r,
+      'main',
+      signal,
+    ),
+  ).toMatchObject({ status: 'unavailable', reason: 'registration' })
+  const same = await owner([{ name: path }])
+  const local = new WardrobeSources([same.a], [base], async (p) => directory(p.member ? 28 : 1))
+  expect(await local.resolve(same.r, 'main', signal)).toMatchObject({
+    status: 'missing',
+    reason: 'object',
+  })
+  expect(await local.resolve(same.r, 'thumbnail', signal)).toMatchObject({
+    status: 'resolved',
+    candidates: [{ provider: { source: same.a.source } }],
+  })
+  expect(
+    await new WardrobeSources([a], [], async () => directory()).resolve(r, 'main', signal),
+  ).toMatchObject({ status: 'missing', reason: 'path' })
+})
+
+it('retains failed providers beside valid candidates and retries failed and cancelled inspections', async () => {
+  const { a, r } = await owner()
+  const b = await pack('external', [{ name: path }])
+  let count = 0
+  const cancel = new AbortController()
+  const lib = new WardrobeSources([a, b], [base], async (p) => {
+    if (!p.member) return directory()
+    count++
+    if (count === 1) cancel.abort()
+    if (count === 2) throw new Error('Bad archive')
+    return directory(28)
+  })
+  await expect(lib.resolve(r, 'main', cancel.signal)).rejects.toMatchObject({ name: 'AbortError' })
+  expect(await lib.resolve(r, 'main', signal)).toMatchObject({
+    status: 'unavailable',
+    reason: 'unreadable',
+    candidates: [{ provider: base }],
+    failures: [{ provider: { source: b.source }, message: 'Bad archive' }],
+  })
+  expect(await lib.resolve(r, 'main', signal)).toMatchObject({
+    status: 'resolved',
+    candidates: [{ provider: base }],
+  })
+  expect(count).toBe(3)
+  const failed = new WardrobeSources([a, b], [base], async (p) => directory(p.member ? null : 1))
+  expect(await failed.resolve(r, 'main', signal)).toMatchObject({
+    status: 'unavailable',
+    failures: [{ message: expect.stringMatching(/Unresolved/) }],
+  })
+})
+
+it('disallows implicit unlabelled sources, unsupported entries, aliases and unselected owners', async () => {
+  const { a, r } = await owner()
+  const b = await pack('', [{ name: path }])
+  const c = await pack('restricted', [{ name: path, flags: 1 }])
+  const inspect = async () => directory()
+  const lib = new WardrobeSources([a, b, c], [base], inspect)
+  expect(await lib.resolve(r, 'main', signal)).toMatchObject({
+    status: 'unavailable',
+    failures: [
+      { message: expect.stringMatching(/Unpinned/) },
+      { message: expect.stringMatching(/Encrypted/) },
+    ],
+  })
+  await expect(
+    new WardrobeSources([b], [base], inspect).resolve(r, 'main', signal),
+  ).rejects.toThrow('owner')
+  expect(() => new WardrobeSources([b, b], [], inspect)).toThrow('Duplicate')
+  for (const path of ['abdata/../shared', 'file.bundle', 'D:/abdata/file.bundle'])
+    expect(() => new WardrobeSources([a], [{ ...base, path }], inspect)).toThrow()
+})
