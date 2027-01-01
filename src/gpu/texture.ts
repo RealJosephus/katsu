@@ -1,6 +1,11 @@
 import { makerMipLayout, type MakerTexture } from '../assets/makerTextures'
 
-export function makerSampler(device: GPUDevice, repeat: boolean, maxAnisotropy = 1) {
+export function makerSampler(
+  device: GPUDevice,
+  repeat: boolean,
+  maxAnisotropy = 1,
+  trilinear = false,
+) {
   if (!Number.isInteger(maxAnisotropy) || maxAnisotropy < 1 || maxAnisotropy > 16)
     throw new RangeError('Invalid Maker sampler anisotropy')
   const mode = repeat ? 'repeat' : 'clamp-to-edge'
@@ -9,12 +14,12 @@ export function makerSampler(device: GPUDevice, repeat: boolean, maxAnisotropy =
     addressModeV: mode,
     magFilter: 'linear',
     minFilter: 'linear',
-    mipmapFilter: maxAnisotropy > 1 ? 'linear' : 'nearest',
+    mipmapFilter: trilinear || maxAnisotropy > 1 ? 'linear' : 'nearest',
     maxAnisotropy,
   })
 }
 
-/** Preserve source mip levels and bilinear sampling in Unity row order. */
+/** Preserve source mip levels, filtering and Unity row order. */
 export function uploadMakerTexture(device: GPUDevice, image: MakerTexture, maxAnisotropy = 1) {
   const { width, height, pixels, format, srgb, repeat, mipCount = 1 } = image
   const layout = makerMipLayout(width, height, mipCount, format)
@@ -31,7 +36,7 @@ export function uploadMakerTexture(device: GPUDevice, image: MakerTexture, maxAn
     throw new RangeError('Invalid Maker texture extent')
   const linear = format === 'rgba8' ? 'rgba8unorm' : (`${format}-rgba-unorm` as const)
   const target: GPUTextureFormat = srgb ? `${linear}-srgb` : linear
-  const sampler = makerSampler(device, repeat, maxAnisotropy)
+  const sampler = makerSampler(device, repeat, maxAnisotropy, image.trilinear)
   const size: GPUExtent3D = [width, height]
   const texture = device.createTexture({
     size,

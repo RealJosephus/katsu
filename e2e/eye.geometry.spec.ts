@@ -58,7 +58,8 @@ for (const level of ['core', 'compatibility'] as const) {
             @compute @workgroup_size(1)
             fn sampleRows(@builtin(global_invocation_id) index:vec3u){
               let v=0.25+0.5*f32(index.x);
-              colors[index.x]=textureSampleLevel(t,s,vec2f(0.5,v),0.0);
+              let level=select(0.0,0.25+f32(index.x),textureNumLevels(t)>1u);
+              colors[index.x]=textureSampleLevel(t,s,vec2f(0.5,v),level);
             }`,
               }),
             },
@@ -77,6 +78,8 @@ for (const level of ['core', 'compatibility'] as const) {
             repeat: boolean,
             srgb: boolean,
             mipCount = 1,
+            trilinear = false,
+            reference?: GPUSampler,
           ) {
             const upload = mipCount === 1 ? uploadEyeTexture : uploadMakerTexture
             const image = upload(device, {
@@ -84,6 +87,7 @@ for (const level of ['core', 'compatibility'] as const) {
               width: 4,
               height: mipCount === 1 ? 8 : 4,
               mipCount,
+              trilinear,
               format,
               repeat,
               srgb,
@@ -92,7 +96,7 @@ for (const level of ['core', 'compatibility'] as const) {
               const enc = device.createCommandEncoder()
               const inputs = [
                 { binding: 0, resource: image.view },
-                { binding: 1, resource: image.sampler },
+                { binding: 1, resource: reference ?? image.sampler },
               ]
               const render = enc.beginRenderPass({
                 colorAttachments: [{ view: first.createView(), loadOp: 'clear', storeOp: 'store' }],
@@ -151,7 +155,16 @@ for (const level of ['core', 'compatibility'] as const) {
               i < 16 ? [255, 0, 0, 255] : i < 20 ? [0, 255, 0, 255] : [0, 0, 255, 255],
               4 * i,
             )
-          await sample('rgba8', levels, false, false, 3)
+          const nearest = await sample('rgba8', levels, false, false, 3)
+          const filtered = await sample('rgba8', levels, false, false, 3, true)
+          // Interpolation of normalized bytes can differ by one float ULP
+          // between devices. Require exact agreement with a native sampler.
+          const native = device.createSampler({
+            minFilter: 'linear',
+            magFilter: 'linear',
+            mipmapFilter: 'linear',
+          })
+          const reference = await sample('rgba8', levels, false, false, 3, false, native)
           if (bc) {
             const mips = new Uint8Array(48)
             for (const [i, color] of [0xf800, 0x07e0, 0x001f].entries()) {
@@ -167,7 +180,7 @@ for (const level of ['core', 'compatibility'] as const) {
           }
           const error = await device.popErrorScope()
           if (error) throw new Error(error.message)
-          return { clamped, repeated, dxt, bc7, bc, rows }
+          return { clamped, repeated, dxt, bc7, bc, rows, nearest, filtered, reference }
         } finally {
           device.destroy()
         }
@@ -180,8 +193,13 @@ for (const level of ['core', 'compatibility'] as const) {
       const mips = [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255]
       const mask = [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 0, 0]
       expect(result.rows.slice(2 + (result.bc ? 2 : 0))).toEqual(
-        result.bc ? [mips, mips, mask] : [mips],
+        result.bc ? [mips, mips, mips, mips, mask] : [mips, mips, mips],
       )
+      expect(result.nearest).toEqual([1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1])
+      expect(result.filtered).toEqual(result.reference)
+      expect(result.filtered.map((v) => Math.round(v * 255))).toEqual([
+        191, 64, 0, 255, 0, 191, 64, 255, 0, 0, 255, 255,
+      ])
       expect(result.clamped).toEqual([expect.closeTo(0.21586, 2), 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 0])
       expect(result.repeated).toEqual([
         expect.closeTo(128 / 255, 3),

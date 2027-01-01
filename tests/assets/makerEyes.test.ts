@@ -37,7 +37,7 @@ type Fault =
 
 function archive(
   fault?: Fault,
-  image?: { type: number; count: number; pixels: Buffer; srgb?: boolean },
+  image?: { type: number; count: number; pixels: Buffer; srgb?: boolean; filter?: number },
 ) {
   const { prefix } = sceneRecords()
   const { field, string, build } = treeBuilder()
@@ -85,7 +85,7 @@ function archive(
         fault === 'dimension' ? 3 : 2,
         fault === 'space' ? 2 : Number(!!image?.srgb),
         fault === 'wrap' ? 2 : 1,
-        fault === 'filter' ? 0 : 1,
+        fault === 'filter' ? 0 : (image?.filter ?? 1),
         fault === 'aniso' ? 2 : fault === 'anisoOff' ? 0 : fault === 'anisoHigh' ? 17 : 1,
         fault === 'bias' ? 0x3f800000 : 0,
         fault === 'length' ? 32 : pixels.length,
@@ -220,6 +220,26 @@ it('preserves embedded RGBA32 levels and unassociated color with or without a BC
   }
   const single = archive(undefined, { type: 4, count: 1, pixels: pixels.subarray(0, 64) })
   await expect(readMakerEyes(single, [row], block, undefined)).rejects.toThrow(/Unsupported/)
+})
+
+it('retains the archive mip filter through block expansion and keeps the eye contract narrow', async () => {
+  const names = new Set(['Tint'])
+  for (const filter of [1, 2]) {
+    const source = archive(undefined, { type: 12, count: 3, pixels: Buffer.alloc(48), filter })
+    for (const expand of [
+      undefined,
+      async (...args: Parameters<typeof texture>) => texture(...args),
+    ]) {
+      const image = (await readMakerTextures(source, names, block, expand)).get('Tint')!
+      expect(image.trilinear).toBe(filter === 2)
+    }
+  }
+  const eye = archive(undefined, { type: 12, count: 1, pixels: Buffer.alloc(16), filter: 2 })
+  await expect(readMakerEyes(eye, [row], block, undefined)).rejects.toThrow(/Unsupported/)
+  for (const filter of [0, 3]) {
+    const source = archive(undefined, { type: 12, count: 3, pixels: Buffer.alloc(48), filter })
+    await expect(readMakerTextures(source, names, block, undefined)).rejects.toThrow(/Unsupported/)
+  }
 })
 
 it('keeps linear RGB24 ramp samples in source order without a display transfer', async () => {

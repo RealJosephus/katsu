@@ -14,6 +14,8 @@ export interface MakerTexture {
   /** Levels are contiguous, largest first, with V=0 at the first row. */
   readonly pixels: Uint8Array<ArrayBuffer>
   readonly mipCount?: number
+  /** Blend adjacent mip levels even without anisotropic filtering. */
+  readonly trilinear?: boolean
   /** Source setting. Zero prevents forced anisotropic filtering. */
   readonly anisotropy?: number
 }
@@ -69,6 +71,7 @@ function readImage(fields: ObjectFields, name: string, singleBC: boolean) {
   const format = formats[fields.int('m_TextureFormat')],
     space = fields.int('m_ColorSpace')
   const mipCount = fields.int('m_MipCount')
+  const filter = fields.int('m_TextureSettings.m_FilterMode')
   const anisotropy = fields.int('m_TextureSettings.m_Aniso')
   const wrap = fields.int('m_TextureSettings.m_WrapMode')
   const streams = fields.links.streams,
@@ -78,7 +81,7 @@ function readImage(fields: ObjectFields, name: string, singleBC: boolean) {
     (singleBC && (mipCount !== 1 || (format !== 'bc3' && format !== 'bc7'))) ||
     fields.int('m_ImageCount') !== 1 ||
     fields.int('m_TextureDimension') !== 2 ||
-    fields.int('m_TextureSettings.m_FilterMode') !== 1 ||
+    (filter !== 1 && (singleBC || filter !== 2)) ||
     anisotropy < 0 ||
     anisotropy > 16 ||
     (mipCount > 1 && (fields.float('m_TextureSettings.m_MipBias') !== 0 || anisotropy !== 1)) ||
@@ -95,7 +98,15 @@ function readImage(fields: ObjectFields, name: string, singleBC: boolean) {
   const pixels = fields.bytes('image data')
   if (pixels.byteLength !== fields.int('m_CompleteImageSize') || pixels.byteLength !== layout.bytes)
     throw new Error('Invalid Maker image length: ' + name)
-  const info = { width, height, srgb: space === 1, repeat: wrap === 0, mipCount, anisotropy }
+  const info = {
+    width,
+    height,
+    srgb: space === 1,
+    repeat: wrap === 0,
+    mipCount,
+    anisotropy,
+    trilinear: filter === 2,
+  }
   return { info, format, layout, pixels } as const
 }
 
