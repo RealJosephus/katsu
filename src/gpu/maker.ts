@@ -1,10 +1,5 @@
 import { bindIris, createIrisPipeline, type MakerIris } from './makerIris'
-import {
-  createHairBindings,
-  createHairPipelines,
-  hairShadowBinding,
-  type HairBinding,
-} from './makerHair'
+import { createHairBindings, createHairPipelines, type HairBinding } from './makerHair'
 import { makerRimColor, type MakerHair, type MakerEnvironment } from '../scene/makerHair'
 import { createMakerLayers, eyeStencil, makerDepthFormat, passFor } from './makerLayers'
 import { createShadowPass, type MakerShadowAtlas } from './makerShadows'
@@ -20,6 +15,9 @@ import { highlightWeights, type HighlightSelection } from '../scene/sliderHighli
 import type { FaceDelta } from '../scene/makerFace'
 import { createSkinPipeline, skinVertexLayout, type SkinSource, type SkinPart } from './skin'
 import { checkVector } from './skinInput'
+import { createScreenShadows } from './makerLit'
+import cameraSource from './makerView.wgsl?raw'
+import surfaceSource from './makerSurface.wgsl?raw'
 import source from './maker.wgsl?raw'
 
 type Color = readonly [number, number, number, number]
@@ -144,7 +142,10 @@ export async function createMakerRenderer(
 ) {
   signal?.throwIfAborted()
   if (!meshes.length) throw new Error('Empty Maker model')
-  const module = device.createShaderModule({ code: source, label: 'Maker base color' })
+  const module = device.createShaderModule({
+    code: cameraSource + surfaceSource + source,
+    label: 'Maker base color',
+  })
   const layers = new Set<MakerLayer>()
   const lighting = environment && createEyeLighting(environment)
   let hasHair = false
@@ -370,8 +371,10 @@ export async function createMakerRenderer(
       ],
     })
     const noShadow = shadowGroup([0, 0, 0, 0], neutral, sampler)
-    const hairPipelines = hasHair ? await createHairPipelines(device, pipelines.camera) : undefined
-    const hairShadow = hairPipelines && hairShadowBinding(device, hairPipelines.shadow, neutral)
+    const screenShadows = hasHair ? createScreenShadows(device, neutral) : undefined
+    const hairPipelines = screenShadows
+      ? await createHairPipelines(device, pipelines.camera, screenShadows.layout)
+      : undefined
     const caster =
       hairPipelines || hasSkin
         ? own(
@@ -669,7 +672,7 @@ export async function createMakerRenderer(
         throw new Error('Inconsistent Maker directional light')
       const frame = lighting?.frame(light ?? null)
       const cameraPosition = scene?.position ?? eyes?.position
-      const attenuation = hairShadow?.(target, scene?.screenShadow)
+      const attenuation = screenShadows?.bind(target, scene?.screenShadow)
       const eye = eyes?.selection
       if (foreground && eye && foreground.pattern !== eye.pattern.id)
         throw new Error('Stale Maker foreground state')

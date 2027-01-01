@@ -4,37 +4,6 @@ override frontHair: bool = false;
 override eyeLayer: bool = false;
 override noseLine: bool = false;
 
-struct Surface {
-    tint: vec4f,
-    second: vec4f,
-    third: vec4f,
-    scaleOffset: vec4f,
-    usePalette: u32,
-    specialEye: u32,
-    archiveRows: u32,
-    skin: u32,
-    shade: vec4f,
-    maskST: vec4f,
-    channels: vec2f,
-}
-
-struct View {
-    clip: mat4x4f,
-    direction: vec4f,
-    gain: vec4f,
-    rampST: vec4f,
-}
-
-@group(0) @binding(0) var<uniform> view: View;
-@group(0) @binding(2) var rampSampler: sampler;
-@group(0) @binding(3) var ramp: texture_2d<f32>;
-@group(1) @binding(0) var<uniform> surface: Surface;
-@group(1) @binding(1) var filtering: sampler;
-@group(1) @binding(2) var albedo: texture_2d<f32>;
-@group(1) @binding(3) var coverage: texture_2d<f32>;
-@group(1) @binding(4) var palette: texture_2d<f32>;
-@group(1) @binding(5) var maskSampler: sampler;
-
 @group(2) @binding(0) var<uniform> shadowTint: vec4f;
 @group(2) @binding(1) var shadowSampler: sampler;
 @group(2) @binding(2) var shadowMap: texture_2d<f32>;
@@ -50,15 +19,6 @@ struct Vertex {
 fn project(@location(0) position: vec3f, @location(1) normal: vec3f, @location(2) uv: vec2f,
            @location(3) shadowUV: vec2f) -> Vertex {
     return Vertex(view.clip * vec4f(position, 1.0), uv, shadowUV, normal);
-}
-
-// Skin coverage is independent of the composited base texture's alpha.
-// The two controls apply separately before taking the minimum.
-fn skinCoverage(uv: vec2f) -> f32 {
-    let st = surface.maskST;
-    let mask = textureSample(coverage, maskSampler, uv * st.xy + st.zw).rg;
-    let keep = max(mask, 1.0 - surface.channels);
-    return min(keep.x, keep.y);
 }
 
 @fragment

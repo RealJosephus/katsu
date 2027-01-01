@@ -5,25 +5,22 @@ import type { Point } from '../scene/camera'
 import type { MakerSurface } from './maker'
 import { eyeBlend, makerDepth } from './makerLayers'
 import { checkVector } from './skinInput'
-import { skinVertexLayout } from './skin'
+import { litVertexBuffers } from './makerLit'
+import view from './makerView.wgsl?raw'
 import { makerSampler, uploadMakerTexture } from './texture'
 import shader from './makerHair.wgsl?raw'
 
 const buffers: GPUVertexBufferLayout[] = [
-  skinVertexLayout,
-  { arrayStride: 8, attributes: [{ shaderLocation: 2, offset: 0, format: 'float32x2' }] },
-  {
-    arrayStride: 32,
-    attributes: [
-      { shaderLocation: 3, offset: 0, format: 'float32x4' },
-      { shaderLocation: 4, offset: 16, format: 'float32x3' },
-    ],
-  },
+  ...litVertexBuffers,
   { arrayStride: 8, attributes: [{ shaderLocation: 5, offset: 0, format: 'float32x2' }] },
 ]
 
-export async function createHairPipelines(device: GPUDevice, camera: GPUBindGroupLayout) {
-  const module = device.createShaderModule({ code: shader, label: 'Maker hair' })
+export async function createHairPipelines(
+  device: GPUDevice,
+  camera: GPUBindGroupLayout,
+  shadow: GPUBindGroupLayout,
+) {
+  const module = device.createShaderModule({ code: view + shader, label: 'Maker hair' })
   const both = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT
   const entries: GPUBindGroupLayoutEntry[] = [{ binding: 0, visibility: both, buffer: {} }]
   for (let i = 0; i < 7; i++) {
@@ -34,9 +31,6 @@ export async function createHairPipelines(device: GPUDevice, camera: GPUBindGrou
     )
   }
   const material = device.createBindGroupLayout({ entries })
-  const shadow = device.createBindGroupLayout({
-    entries: [{ binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: {} }],
-  })
   const layout = device.createPipelineLayout({ bindGroupLayouts: [camera, material, shadow] })
   function pipeline(front: boolean, outline: boolean) {
     return device.createRenderPipelineAsync({
@@ -59,39 +53,7 @@ export async function createHairPipelines(device: GPUDevice, camera: GPUBindGrou
     pipeline(true, true),
     pipeline(true, false),
   ])
-  return { module, material, shadow, backLine, backFill, frontLine, frontFill }
-}
-
-/** The screen mask is generated in HDR target row order. Never keep
- * sampling a previous frame's mask when a light or caster is disabled. */
-export function hairShadowBinding(
-  device: GPUDevice,
-  layout: GPUBindGroupLayout,
-  white: GPUTextureView,
-) {
-  const group = (resource: GPUTextureView) =>
-    device.createBindGroup({ layout, entries: [{ binding: 0, resource }] })
-  const unshadowed = group(white)
-  const loaded = new WeakMap<GPUTexture, GPUBindGroup>()
-  return (target: GPUTexture, mask?: GPUTexture) => {
-    if (!mask) return unshadowed
-    if (
-      mask.format !== 'r8unorm' ||
-      mask.width !== target.width ||
-      mask.height !== target.height ||
-      mask.dimension !== '2d' ||
-      mask.depthOrArrayLayers !== 1 ||
-      mask.sampleCount !== 1 ||
-      !(mask.usage & GPUTextureUsage.TEXTURE_BINDING)
-    )
-      throw new Error('Invalid Maker screen shadow mask')
-    let active = loaded.get(mask)
-    if (!active) {
-      active = group(mask.createView())
-      loaded.set(mask, active)
-    }
-    return active
-  }
+  return { module, material, backLine, backFill, frontLine, frontFill }
 }
 
 export function createHairBindings(
