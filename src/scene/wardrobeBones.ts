@@ -1,6 +1,7 @@
 import type { MakerNode } from './makerPose'
 import type { PrefabPart, PrefabScene } from './unity'
 import { implantWardrobeBones, type BoneImplant } from './wardrobeImplants'
+import { createWardrobeBounds, type WardrobeBounds } from './wardrobeBounds'
 
 type Skin = Extract<PrefabPart, { kind: 'skinned' }>
 type Target = Pick<MakerNode, 'name' | 'parent'>
@@ -120,7 +121,22 @@ export function assignWardrobeWeights(
         implants.indices.get(source) ??
         (removed.has(source) ? null : source)
     }
-    return { part, bones, missing, rootBone, skin: () => makerSkin(part, bones) }
+    let compiled: WardrobeBounds | undefined
+    function bounds() {
+      if (!rig.savedBounds) return null
+      return (compiled ??= createWardrobeBounds(
+        part.mesh,
+        bones,
+        rootBone ?? rig.transformId,
+        rig.savedBounds.updateWhenOffscreen,
+      ))
+    }
+    function skin() {
+      const input = makerSkin(part, bones)
+      const region = bounds()
+      return { ...input, ...(region && { culling: region }) }
+    }
+    return { part, bones, missing, rootBone, bounds, skin }
   }
   for (const part of scene.parts) {
     if (part.kind !== 'skinned') continue

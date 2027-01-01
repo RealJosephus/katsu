@@ -17,6 +17,7 @@ export {
 } from './maker/wardrobe'
 export { WardrobeIndex } from '../../assets/wardrobeIndex'
 export { createMakerBoneList, type MakerBoneList } from '../../scene/wardrobeBones'
+export { wardrobeLocalBounds, wardrobeWorldBounds } from '../../scene/wardrobeBounds'
 export { makerGazeRates } from '../../scene/makerGaze'
 export { createMakerLight } from '../../scene/makerLight'
 export { makerAnisotropy } from '../../scene/makerEyeLight'
