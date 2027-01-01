@@ -1,4 +1,6 @@
 import { bindIris, createIrisPipeline, type MakerIris } from './makerIris'
+import { createIrisPainter } from './makerIrisBase'
+import type { MakerIrisSource } from '../scene/makerIrisBase'
 import { createHairBindings, createHairPipelines, type HairBinding } from './makerHair'
 import { createItemBindings, createItemPipelines, type ItemBinding } from './makerItem'
 import { rotatingLine, type MakerItemMaterial } from '../scene/makerItem'
@@ -139,6 +141,7 @@ export interface MakerMesh extends SkinSource {
 }
 
 interface Part {
+  iris?: (source: MakerIrisSource) => void
   sclera?: (source: MakerScleraSource) => void
   coverage?: Map<number, GPUBuffer>
   skinBases?: Map<number, (source: MakerSkinSource) => void>
@@ -601,6 +604,7 @@ export async function createMakerRenderer(
     const screenShadows = settings || litEmblem ? createScreenShadows(device, neutral) : undefined
     const [
       skinPainter,
+      irisPainter,
       scleraPainter,
       garmentPainter,
       hairPipelines,
@@ -610,6 +614,7 @@ export async function createMakerRenderer(
       garmentPipelines,
     ] = await Promise.all([
       paintSkin ? createSkinPainter(device) : undefined,
+      meshes.some((m) => m.iris?.base) ? createIrisPainter(device) : undefined,
       paintSclera ? createScleraPainter(device) : undefined,
       paintGarment ? createGarmentPainter(device) : undefined,
       hasHair && screenShadows
@@ -667,6 +672,16 @@ export async function createMakerRenderer(
         ? createHairBindings(device, hairPipelines, hairSettings, neutral, buffer, own)
         : undefined
     const marks = new Map<string, GPUTextureView>()
+    const highlights = new Map<MakerTexture, GPUTextureView>()
+    function highlight(image: MakerTexture) {
+      if (image.repeat) throw new Error('Unsupported Maker highlight wrap mode')
+      let view = highlights.get(image)
+      if (!view) {
+        view = own(uploadMakerTexture(device, image)).view
+        highlights.set(image, view)
+      }
+      return view
+    }
     const specials = new Map<string, GPUBindGroup>()
     const motion =
       eyeTextures &&
@@ -770,7 +785,7 @@ export async function createMakerRenderer(
           throw new Error('Invalid Maker face layer')
         if (
           maxAnisotropy !== undefined &&
-          (!albedo ||
+          ((!albedo && !mesh.iris?.base) ||
             mask ||
             palette ||
             (!clothingCoverage && layer !== 'nose' && passFor(layer) !== 'eye'))
@@ -797,6 +812,9 @@ export async function createMakerRenderer(
         }
         const shade = shadowColor && lighting?.tint(shadowColor)
         if (mesh.iris && irisPipeline) {
+          const base = mesh.iris.base
+          const painted = base && irisPainter && own(irisPainter(base.source, base.quality))
+          if (painted) part.iris = painted.update
           const group = await bindIris(
             device,
             irisPipeline,
@@ -805,6 +823,8 @@ export async function createMakerRenderer(
             texture,
             marks,
             own,
+            highlight,
+            painted?.texture.createView(),
             shade,
           )
           commands.push({
@@ -1296,6 +1316,13 @@ export async function createMakerRenderer(
       checkVector(values, 2, 'coverage channels')
       queue.writeBuffer(target, (surfaceFloats - 4) * Float32Array.BYTES_PER_ELEMENT, values)
     }
+    function updateIris(slot: number, source: MakerIrisSource) {
+      signal?.throwIfAborted()
+      if (disposed) throw new Error('Inactive Maker renderer')
+      const update = parts[slot]?.iris
+      if (!update) throw new Error('Missing Maker iris')
+      update(source)
+    }
     function updateSclera(slot: number, source: MakerScleraSource) {
       signal?.throwIfAborted()
       if (disposed) throw new Error('Inactive Maker renderer')
@@ -1320,6 +1347,7 @@ export async function createMakerRenderer(
       updateSkinDetail,
       updateGarment,
       updateCoverage,
+      updateIris,
       updateSclera,
       updateEyelineShadow,
       hasAnimatedItems,

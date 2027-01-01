@@ -1,5 +1,41 @@
 import { expect, it } from 'vitest'
-import { advancePupilShake, initialShake, makerPupils } from '../../src/scene/makerPupils'
+import {
+  advancePupilShake,
+  initialShake,
+  makerPupils,
+  makerIrisRotations,
+} from '../../src/scene/makerPupils'
+import { makerIrisSource } from '../../src/scene/makerIrisBase'
+
+it('uses mirrored, clamped rotations and clamps only the two gradient placement controls', () => {
+  expect(makerIrisRotations(0.5)).toEqual([0, 0])
+  expect(makerIrisRotations(-1)).toEqual(makerIrisRotations(0))
+  expect(makerIrisRotations(2)).toEqual(makerIrisRotations(1))
+  expect(() => makerIrisRotations(Infinity)).toThrow('tilt')
+  const main = {
+    width: 1,
+    height: 1,
+    format: 'rgba8',
+    pixels: Uint8Array.of(0, 0, 0, 255),
+    srgb: false,
+    repeat: true,
+  } as const
+  const images = { main, gradient: { ...main, srgb: true, repeat: false } }
+  const eye = {
+    id: 1,
+    gradMaskId: 0,
+    baseColor: [1, 0.5, 0, 0.25],
+    subColor: [0, 1, 0, 0.75],
+    gradOffsetY: 1.75,
+    gradScale: -0.125,
+    gradBlend: 1.25,
+  } as const
+  const src = makerIrisSource(images, eye)
+  expect(src).toMatchObject({ offset: 0.5, scale: -1, blend: 1.25, secondary: eye.subColor })
+  expect(src.primary[1]).toBeCloseTo(0.214041, 6)
+  expect(src.primary[3]).toBe(0.25)
+  expect(() => makerIrisSource(images, { ...eye, gradScale: NaN })).toThrow('gradient')
+})
 
 const standard = {
   'face.hlUpY': 0.25,

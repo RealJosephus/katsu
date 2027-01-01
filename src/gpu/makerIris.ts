@@ -1,6 +1,8 @@
 import type { Point } from '../scene/camera'
-import type { EyeLightFrame } from '../scene/makerEyeLight'
+import type { EyeLightFrame, MakerLineSettings } from '../scene/makerEyeLight'
 import type { PupilTransforms } from '../scene/makerPupils'
+import type { MakerIrisSource } from '../scene/makerIrisBase'
+import type { MakerTexture } from '../assets/makerTextures'
 import { skinVertexLayout } from './skin'
 import { eyeBlend, makerDepth } from './makerLayers'
 import { checkVector } from './skinInput'
@@ -10,12 +12,16 @@ import source from './makerIris.wgsl?raw'
 
 type Vector = readonly [number, number, number, number]
 interface IrisHighlight {
-  readonly map: Uint8Array
+  readonly map: Uint8Array | MakerTexture
   /** RGB in linear space. Alpha controls highlight strength. */
   readonly color: Vector
   readonly scaleOffset: Vector
 }
 export interface MakerIris {
+  readonly base?: {
+    readonly source: MakerIrisSource
+    readonly quality: MakerLineSettings['quality']
+  }
   readonly tangents: Float32Array
   readonly rotation: number
   readonly expressionST: Vector
@@ -50,8 +56,8 @@ export async function createIrisPipeline(device: GPUDevice, foreground = false) 
   })
 }
 
-/** These iris renderers are rigidly attached to a single bone. Use the same
- * pose as the skin pass to transform their signed tangent frames. */
+/** Some heads list the whole face palette on each rigid iris. Use its one
+ * weighted slot for the tangent frame, just as the skin pass does. */
 export async function bindIris(
   device: GPUDevice,
   pipeline: GPURenderPipeline,
@@ -60,22 +66,33 @@ export async function bindIris(
   texture: (bytes: Uint8Array, linear: boolean) => Promise<GPUTextureView>,
   marks: ReadonlyMap<string, GPUTextureView>,
   own: <T extends { destroy(): void }>(resource: T) => T,
+  highlight: (image: MakerTexture) => GPUTextureView,
+  painted: GPUTextureView | undefined,
   shade?: Point,
 ) {
   const surface = mesh.surfaces[0]
   if (
-    !surface?.albedo ||
-    (!(surface.albedo instanceof Uint8Array) && surface.albedo.repeat) ||
+    !surface ||
+    !!surface.albedo === !!painted ||
+    (surface.albedo && !(surface.albedo instanceof Uint8Array) && surface.albedo.repeat) ||
     surface.mask ||
     surface.palette ||
-    mesh.surfaces.length !== 1 ||
-    mesh.bones.length !== 1 ||
-    mesh.bones[0] === -1
+    mesh.surfaces.length !== 1
   )
     throw new Error('Unsupported Maker iris assembly')
   const count = mesh.positions.length / 3
   checkVector(iris.tangents, count * 4, 'iris tangents')
+  const joint = mesh.joints[mesh.weights.indexOf(1)]
+  if (joint === undefined) throw new Error('Missing Maker iris joint')
   for (let i = 0; i < iris.tangents.length; i += 4) {
+    let rigid = false
+    for (let j = i; j < i + 4; j++) {
+      if (mesh.weights[j] === 0) continue
+      if (rigid || mesh.weights[j] !== 1 || mesh.joints[j] !== joint)
+        throw new Error('Non-rigid Maker iris')
+      rigid = true
+    }
+    if (!rigid) throw new Error('Missing Maker iris weight')
     const t = iris.tangents
     if (Math.abs(t[i + 3]!) !== 1 || !Math.hypot(t[i]!, t[i + 1]!, t[i + 2]!))
       throw new Error('Invalid iris tangent frame')
@@ -85,7 +102,8 @@ export async function bindIris(
   if ([expressionStrength, highlightStrength].some((v) => !Number.isFinite(v) || v < 0 || v > 1))
     throw new RangeError('Invalid Maker iris strength')
   const data = new Float32Array(92)
-  data.set(mesh.inverseBind, 32)
+  const offset = joint * 16
+  data.set(mesh.inverseBind.subarray(offset, offset + 16), 32)
   data.set(
     [
       Math.cos(angle),
@@ -102,7 +120,10 @@ export async function bindIris(
     52,
   )
   if (shade) data.set(shade, 80)
-  data[83] = Number(!(surface.albedo instanceof Uint8Array))
+  data[83] =
+    Number(!(surface.albedo instanceof Uint8Array)) +
+    2 * Number(!(iris.upper.map instanceof Uint8Array)) +
+    4 * Number(!(iris.lower.map instanceof Uint8Array))
   checkVector(data, 92, 'iris parameters')
   const uniform = own(
     device.createBuffer({
@@ -121,11 +142,14 @@ export async function bindIris(
   tangents.unmap()
   const sampler = makerSampler(device, false, surface.maxAnisotropy)
   const base =
-    surface.albedo instanceof Uint8Array
+    painted ??
+    (surface.albedo instanceof Uint8Array
       ? await texture(surface.albedo, false)
-      : own(uploadEyeTexture(device, surface.albedo)).view
-  const upper = await texture(iris.upper.map, true)
-  const lower = await texture(iris.lower.map, true)
+      : own(uploadEyeTexture(device, surface.albedo!)).view)
+  const layer = (map: IrisHighlight['map']) =>
+    map instanceof Uint8Array ? texture(map, true) : highlight(map)
+  const upper = await layer(iris.upper.map)
+  const lower = await layer(iris.lower.map)
   const groups = new Map<string | undefined, GPUBindGroup>()
   function bind(mark: GPUTextureView) {
     return device.createBindGroup({
@@ -157,9 +181,14 @@ export async function bindIris(
     if (name !== undefined && !position)
       throw new Error('Missing Maker camera position for iris expression')
     data.set(clip)
-    data.set(world, 16)
+    data.set(world.subarray(offset, offset + 16), 16)
     if (position) data.set(position, 48)
     data[51] = Number(name !== undefined)
+    if (pupil?.rotation !== undefined && !Number.isFinite(pupil.rotation))
+      throw new RangeError('Invalid Maker pupil rotation')
+    const turn = pupil?.rotation === undefined ? angle : -2 * Math.PI * pupil.rotation
+    data[52] = Math.cos(turn)
+    data[53] = Math.sin(turn)
     if (frame) {
       data.set(frame.direction, 84)
       data[87] = 1

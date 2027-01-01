@@ -7,6 +7,7 @@ import { mountMakerHead } from '../../src/scene/makerHeadMount'
 import type { HeadMaterial } from '../../src/scene/makerHeadMaterials'
 import { bindMakerFaceLines } from '../../src/scene/makerFaceLines'
 import { bindMakerSclera } from '../../src/scene/makerSclera'
+import { bindMakerIrises } from '../../src/scene/makerHeadIrises'
 import { bindMakerSpecialEyes } from '../../src/scene/makerSpecialEyes'
 import { bindMakerHeadMouth } from '../../src/scene/makerHeadMouth'
 import { headProperties } from '../../src/scene/makerHeadSurface'
@@ -72,14 +73,20 @@ async function fixture() {
       return { name, property }
     }
     const item = program === 'main_item'
+    const iris = program === 'toon_eye_lod0'
     const special = program === 'toon_textureanimation'
     const images: HeadMaterial['images'][number][] = []
     const textures = (
       item
         ? ['_MainTex', '_DetailMask', '_ColorMask', '_NormalMap', '_LineMask', '_AnotherRamp']
-        : ['_MainTex']
+        : iris
+          ? ['_MainTex', '_expression', '_overtex1', '_overtex2']
+          : ['_MainTex']
     ).map((name, i) => {
-      const empty = special || (item && ((i === 0 && tongue) || (i === 3 && !tongue) || i > 3))
+      const empty =
+        special ||
+        (iris && i === 1) ||
+        (item && ((i === 0 && tongue) || (i === 3 && !tongue) || i > 3))
       const value = material.textures[empty ? 1 : 0]!.value
       images.push(empty ? null : { ...saved, texture: { ...image, srgb: i === 0 } })
       const scaleOffset = special ? ([1, 1, 0, 0] as const) : ([1, 0.5, 0.125, 0] as const)
@@ -111,6 +118,8 @@ async function fixture() {
       value: i ? i / 16 : 0.5,
     }))
     if (special) floats.push({ ...key('_yurayura', 2), value: 0 })
+    if (iris)
+      floats.push({ ...key('_exppower', 2), value: 0 }, { ...key('_isHighLight', 2), value: 1 })
     return {
       material: { ...material, queue, textures, colors, floats },
       shader: { ...shader, name: 'Shader Forge/' + program, properties },
@@ -146,8 +155,66 @@ async function fixture() {
   add(10n, 'cf_O_gag_eye_02', 0, slot('toon_textureanimation', 2902))
   add(11n, 'cf_O_gag_eye_00', 0, slot('toon_textureanimation', 2902))
   add(12n, 'cf_O_gag_eye_01', 0, slot('toon_textureanimation', 2902))
+  add(13n, 'cf_Ohitomi_L02', 0, slot('toon_eye_lod0', 2902))
+  add(14n, 'cf_Ohitomi_R02', 0, slot('toon_eye_lod0', 2902))
   return { mounted, lineMaps, tooth }
 }
+
+it('keeps independent iris paints and shares only the selected highlights', async () => {
+  const { mounted, lineMaps } = await fixture()
+  const pupil = {
+    id: 2,
+    baseColor: features.eyebrowColor,
+    subColor: features.eyelineColor,
+    gradMaskId: 1,
+    gradBlend: 0.75,
+    gradScale: 0.25,
+    gradOffsetY: 0.75,
+  }
+  const image = { ...lineMaps.eyebrow, mipCount: 1, anisotropy: 1 }
+  const source = {
+    features: {
+      headId: 200,
+      pupil: [pupil, { ...pupil, id: 4, gradScale: 2, gradOffsetY: -1, gradBlend: 1.5 }],
+      hlUpColor: features.eyebrowColor,
+      hlDownColor: features.eyelineColor,
+    },
+    iris: {
+      left: { main: lineMaps.upper, gradient: image },
+      right: { main: lineMaps.lower, gradient: image },
+      upper: image,
+      lower: { ...image },
+    },
+  } as const
+  const st = [1, 1, 0, 0] as const
+  const eyes = [
+    { base: st, upper: st, lower: st },
+    { base: [2, 1, 0, 0], upper: st, lower: st },
+  ] as const
+  const pair = bindMakerIrises(mounted, source, 1, eyes, 'enabled')
+  expect([...pair.keys()]).toEqual([13n, 14n])
+  const left = pair.get(13n)!,
+    right = pair.get(14n)!
+  expect(left.bones).toBe(mounted.renderers.get(13n)!.geometry.bones)
+  expect(right.iris!.tangents).toBe(right.basis!.tangents)
+  expect(left.iris!.base!.source).toMatchObject({ offset: 0.25, scale: -0.5, blend: 0.75 })
+  expect(right.iris!.base!.source).toMatchObject({ offset: -0.5, scale: 1, blend: 1.5 })
+  expect(left.iris!.base!.source.main).toBe(lineMaps.upper)
+  expect(right.iris!.base!.source.main).toBe(lineMaps.lower)
+  expect(left.iris!.upper.map).toBe(right.iris!.upper.map)
+  expect(left.iris!.lower.map).toBe(source.iris.lower)
+  expect(right.iris!.upper.color[0]).toBeCloseTo(0.214041, 6)
+  expect(left.iris!.rotation).toBe(Math.fround(-0.02))
+  expect(right.iris!.rotation).toBe(Math.fround(0.02))
+  expect(right.surfaces[0]).toMatchObject({ layer: 'iris', queue: 2902, scaleOffset: eyes[1].base })
+  expect(() => bindMakerIrises({ ...mounted, id: 0 }, source, 0, eyes, 'enabled')).toThrow(
+    'selection',
+  )
+  const lower = { ...image, repeat: true }
+  expect(() =>
+    bindMakerIrises(mounted, { ...source, iris: { ...source.iris, lower } }, 0, eyes, 'enabled'),
+  ).toThrow('highlight')
+})
 
 it('keeps special eyes in pattern order with the original inactive objects and skin palettes', async () => {
   const { mounted } = await fixture()

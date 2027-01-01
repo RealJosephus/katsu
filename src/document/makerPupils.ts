@@ -2,6 +2,7 @@ import { pupilKeys, type PupilKey } from '../formats/kk/labels'
 import {
   advancePupilShake,
   initialShake,
+  makerIrisRotations,
   makerPupils,
   type PupilShake,
   type PupilTransforms,
@@ -14,7 +15,10 @@ import type { Asset, Workspace } from './workspace'
  * Slots are ordered by anatomical side. */
 export function bindPupilControls(asset: Asset, slots: readonly number[], animated = false) {
   const available = makerFields(asset)
+  const tilt = available.get('f33')
   if (
+    !tilt ||
+    typeof tilt.value !== 'number' ||
     asset.eyesShaking === undefined ||
     (asset.eyesShaking && !animated) ||
     !available.has('status.eyesPtn') ||
@@ -36,6 +40,7 @@ export function bindPupilControls(asset: Asset, slots: readonly number[], animat
   let last:
     | {
         values: number[]
+        tilt: number
         rates: EyeRates
         left: PupilShake['scale']
         right: PupilShake['scale']
@@ -60,8 +65,10 @@ export function bindPupilControls(asset: Asset, slots: readonly number[], animat
         right = advancePupilShake(right, true, seconds)
       }
       const values = fields.map((field) => makerValue(workspace, field))
+      const currentTilt = makerValue(workspace, tilt)
       if (
         last &&
+        last.tilt === currentTilt &&
         last.left === a &&
         last.right === b &&
         last.rates.left === rates.left &&
@@ -73,8 +80,11 @@ export function bindPupilControls(asset: Asset, slots: readonly number[], animat
       const input = {} as Record<PupilKey, number>
       for (const [i, key] of pupilKeys.entries()) input[key] = values[i]!
       const eyes = makerPupils(input, rates, shaking ? [a, b] : undefined)
-      const transforms = new Map(eyes.map((eye, i) => [slots[i]!, eye]))
-      last = { values, rates: { ...rates }, left: a, right: b, transforms }
+      const rotations = makerIrisRotations(currentTilt)
+      const transforms = new Map(
+        eyes.map((eye, i) => [slots[i]!, { ...eye, rotation: rotations[i]! }]),
+      )
+      last = { values, tilt: currentTilt, rates: { ...rates }, left: a, right: b, transforms }
       return transforms
     },
   }

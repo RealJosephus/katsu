@@ -6,6 +6,7 @@ export interface PupilTransforms {
   readonly base: Transform
   readonly upper: Transform
   readonly lower: Transform
+  readonly rotation?: number
 }
 
 const f = Math.fround
@@ -47,6 +48,13 @@ export function advancePupilShake(
 function lerp(from: number, to: number, amount: number) {
   // Keep the intermediate product until Lerp returns the interpolated float.
   return f(f(from) + (f(to) - f(from)) * Math.min(1, Math.max(0, f(amount))))
+}
+
+/** Face shape 33 rotates the two iris textures in opposite directions.
+ * The highlight and expression layers retain their original orientation. */
+export function makerIrisRotations(tilt: number) {
+  if (!Number.isFinite(f(tilt))) throw new RangeError('Invalid Maker eye tilt')
+  return [lerp(0.02, -0.02, tilt), lerp(-0.02, 0.02, tilt)] as const
 }
 
 /** EyeLookMaterialControll consumes the last completed look update. Extended

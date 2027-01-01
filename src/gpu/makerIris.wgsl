@@ -40,19 +40,20 @@ fn project(@location(0) position: vec3f, @location(1) normal: vec3f,
     return Vertex(iris.clip * vec4f(position, 1.0), uv, position, t, b, normal);
 }
 
-fn map(uv: vec2f, st: vec4f) -> vec2f {
+fn map(uv: vec2f, st: vec4f, archive: bool) -> vec2f {
     let p = uv * st.xy + st.zw;
-    return vec2f(p.x, 1.0 - p.y);
+    return select(vec2f(p.x, 1.0 - p.y), p, archive);
 }
 
 @fragment
 fn baseColor(input: Vertex) -> @location(0) vec4f {
     let r = iris.rotation.xy;
     let uv = mat2x2f(r.x, r.y, -r.y, r.x) * (input.uv - 0.5) + 0.5;
-    let mainUV = select(map(uv, iris.mainST), uv * iris.mainST.xy + iris.mainST.zw, iris.shade.w != 0.0);
-    let color = textureSample(base, filtering, mainUV);
-    let a = textureSample(upper, filtering, map(input.uv, iris.upperST)).a;
-    let b = textureSample(lower, filtering, map(input.uv, iris.lowerST)).a;
+    // Archive and painted layers start at V=0. PNG rows start at the top.
+    let rows = u32(iris.shade.w);
+    let color = textureSample(base, filtering, map(uv, iris.mainST, (rows & 1u) != 0u));
+    let a = textureSample(upper, filtering, map(input.uv, iris.upperST, (rows & 2u) != 0u)).a;
+    let b = textureSample(lower, filtering, map(input.uv, iris.lowerST, (rows & 4u) != 0u)).a;
     var light = max(a * iris.upperColor, b * iris.lowerColor);
     light.a *= iris.rotation.w;
     var mark = vec4f(0.0);

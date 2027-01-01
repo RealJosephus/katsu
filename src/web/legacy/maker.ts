@@ -30,6 +30,8 @@ export { createMakerBoneList, type MakerBoneList } from '../../scene/wardrobeBon
 export { mountMakerHead } from '../../scene/makerHeadMount'
 export { bindMakerFaceLines } from '../../scene/makerFaceLines'
 export { bindMakerSclera, makerScleraSource } from '../../scene/makerSclera'
+export { bindMakerIrises } from '../../scene/makerHeadIrises'
+export { makerIrisSource } from '../../scene/makerIrisBase'
 export { bindMakerSpecialEyes } from '../../scene/makerSpecialEyes'
 export { bindMakerHeadMouth } from '../../scene/makerHeadMouth'
 export { accessoryReferences } from '../../formats/kk/wardrobeParent'
