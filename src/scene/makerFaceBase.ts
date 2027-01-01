@@ -9,7 +9,7 @@ type Face = ReturnType<typeof readFaceAppearance>
 type Tint = MakerFaceBase['primary']
 type Layer = MakerTexture | null
 
-interface FaceLayers {
+export interface FaceLayers {
   readonly makeup: Face['markings'] &
     Pick<
       Face['baseMakeup'],

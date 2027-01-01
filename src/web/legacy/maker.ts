@@ -36,6 +36,7 @@ export { createMakerBoneList, type MakerBoneList } from '../../scene/wardrobeBon
 export { mountMakerHead } from '../../scene/makerHeadMount'
 export { bindMakerFaceLines } from '../../scene/makerFaceLines'
 export { makerFaceSource } from '../../scene/makerFaceBase'
+export { bindMakerHeadSkin } from '../../scene/makerHeadSkin'
 export { bindMakerSclera, makerScleraSource } from '../../scene/makerSclera'
 export { bindMakerIrises } from '../../scene/makerHeadIrises'
 export { makerIrisSource } from '../../scene/makerIrisBase'

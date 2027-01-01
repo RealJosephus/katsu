@@ -12,6 +12,7 @@ import { bindMakerSclera } from '../../src/scene/makerSclera'
 import { bindMakerIrises } from '../../src/scene/makerHeadIrises'
 import { bindMakerSpecialEyes } from '../../src/scene/makerSpecialEyes'
 import { bindMakerHeadMouth } from '../../src/scene/makerHeadMouth'
+import { bindMakerHeadSkin, type HeadSkinInputs } from '../../src/scene/makerHeadSkin'
 import { headProperties } from '../../src/scene/makerHeadSurface'
 import { headMasks, headPose, headSurfaceFixture, selection } from '../assets/headFixture'
 
@@ -159,8 +160,185 @@ async function fixture() {
   add(12n, 'cf_O_gag_eye_01', 0, slot('toon_textureanimation', 2902))
   add(13n, 'cf_Ohitomi_L02', 0, slot('toon_eye_lod0', 2902))
   add(14n, 'cf_Ohitomi_R02', 0, slot('toon_eye_lod0', 2902))
-  return { mounted, lineMaps, tooth, base }
+  return { mounted, lineMaps, tooth, base, add }
 }
+
+async function skinFixture() {
+  const { base, mounted, add, lineMaps } = await fixture()
+  const { shader, material } = base
+  const properties: typeof shader.properties = []
+  function key(name: string, type: number, defaultTexture = '') {
+    const property =
+      properties.push({
+        ...shader.properties[0]!,
+        name,
+        type,
+        dimension: 2,
+        defaultTexture,
+      }) - 1
+    return { name, property }
+  }
+  const maps = [
+    '_MainTex',
+    '_DetailMask',
+    '_NormalMask',
+    '_NormalMap',
+    '_NormalMapDetail',
+    '_LineMask',
+    '_AlphaMask',
+    '_Texture2',
+    '_Texture3',
+    '_liquidmask',
+    '_overtex1',
+    '_overtex2',
+    '_overtex3',
+  ]
+  const images: HeadMaterial['images'][number][] = []
+  const textures = maps.map((name, i) => {
+    const empty = [0, 3, 4, 5, 6, 10, 12].includes(i)
+    const fallback = i === 0 || i === 6 ? 'white' : i === 3 || i === 4 ? 'bump' : 'black'
+    const value = material.textures[empty ? 1 : 0]!.value
+    images.push(
+      empty
+        ? null
+        : {
+            ...base.images[0]!,
+            texture: { ...lineMaps.eyebrow, srgb: i === 7 || i === 11 },
+          },
+    )
+    return {
+      ...key(name, 4, fallback),
+      value: { ...value, scaleOffset: [1, 1, 0, i / 16] as const },
+    }
+  })
+  const floats = [
+    '_Cutoff',
+    '_nipsize',
+    '_nip',
+    '_tex1mask',
+    '_nip_specular',
+    '_linetexon',
+    '_ShadowExtend',
+    '_SpeclarHeight',
+    '_notusetexspecular',
+    '_rimpower',
+    '_rimV',
+    '_liquidftop',
+    '_liquidfbot',
+    '_liquidbtop',
+    '_liquidbbot',
+    '_alpha_a',
+    '_alpha_b',
+  ].map((name, i) => ({ ...key(name, 2), value: i ? i / 16 : 0.5 }))
+  const colors = ['_overcolor2', '_SpecularColor', '_LiquidTiling'].map((name, i) => ({
+    ...key(name, i === 2 ? 1 : 0),
+    value: features.eyebrowColor,
+  }))
+  add(15n, 'cf_O_face', 1, {
+    shader: { ...shader, name: 'Shader Forge/main_skin', properties },
+    material: { ...material, queue: 2360, colors, textures, floats },
+    images,
+  })
+  const r = mounted.renderers.get(15n)!
+  const mesh = r.part.mesh
+  const uv = Array.from({ length: 4 }, (_, i) => new Float32Array(mesh.vertexCount * 2).fill(i / 8))
+  mounted.renderers.set(15n, { ...r, part: { ...r.part, mesh: { ...mesh, uv } } })
+  const st = [1, 1, 0, 0] as const
+  const layer = { scaleOffset: st, adjustment: st }
+  const linear = { ...lineMaps.shadow, srgb: false }
+  const inputs: HeadSkinInputs = {
+    template: {
+      paintMask: { image: linear, scaleOffset: st },
+      main: st,
+      mask: st,
+      paints: [st, st],
+      cheek: layer,
+      lipLine: layer,
+      mole: st,
+    },
+    base: { id: 200, main: lineMaps.eyebrow, mask: linear },
+    colors: { skinMainColor: skin, skinSubColor: skin },
+    state: { blushEnabled: true, blushRate: 0.75, faceLiquid: 2, tears: 0 },
+    lighting: { detailScale: 0.75, specularPower: 0.5 },
+    detail: { normal: linear, line: linear },
+    selection: {
+      makeup: {
+        headId: 200,
+        cheekId: 0,
+        cheekColor: skin,
+        lipLineId: 1,
+        lipLineColor: skin,
+        moleId: 0,
+        moleColor: skin,
+        moleLayout: st,
+        paintId: [0, 0],
+        paintColor: [skin, skin],
+        paintLayout: [st, st],
+        lipId: 2,
+        lipColor: skin,
+        lipGlossPower: 0.25,
+        eyeshadowId: 3,
+        eyeshadowColor: skin,
+      },
+      textures: {
+        cheek: null,
+        lipLine: lineMaps.shadow,
+        mole: null,
+        paints: [null, null],
+        lip: lineMaps.upper,
+        eyeshadow: lineMaps.lower,
+      },
+    },
+  }
+  const bind = (changes: Partial<HeadSkinInputs> = {}) =>
+    bindMakerHeadSkin(mounted, { ...inputs, ...changes }).get(15n)!.surfaces[0]!
+  return { bind, inputs, uv }
+}
+
+it('keeps face paint, lipstick and the three lighting coordinates on their own slots', async () => {
+  const { bind, inputs, uv } = await skinFixture()
+  const s = bind()
+  expect(s.queue).toBe(2360)
+  expect(s.skinCoverage).toEqual({ castShadows: true, channels: [15 / 16, 1] })
+  const h = s.skin!
+  expect(h.receiveShadows).toBe(true)
+  expect(h.uv2).toBe(uv[1])
+  expect(h.uv3).toBe(uv[2])
+  expect(h.uv4).toBe(uv[3])
+  expect(h.base?.kind === 'face' && h.base.lip?.image).toBe(inputs.selection.textures.lipLine)
+  expect(h.overlays[0]?.image).toBe(inputs.selection.textures.lip)
+  expect(h.overlays[1]?.color[0]).toBeCloseTo(0.214041, 6)
+  expect(h.overlays[1]?.color[3]).toBe(Math.fround(0.15))
+  expect(h.overlays[2]?.image).toBe(inputs.selection.textures.eyeshadow)
+  expect(h.overlays.map((m) => m?.scaleOffset[3])).toEqual([10 / 16, 11 / 16, 12 / 16])
+  expect(h).toMatchObject({
+    detailScale: 0.75,
+    specularPower: 0.5,
+    nailPower: 0.25,
+    eyeMakeup: true,
+  })
+  expect(h.detailNormal?.scaleOffset[3]).toBe(4 / 16)
+  expect(h.line?.scaleOffset[3]).toBe(5 / 16)
+  expect(h.liquid?.amounts).toEqual([11 / 16, 12 / 16, 13 / 16, 14 / 16, 2])
+  const cleared = bind({ state: { ...inputs.state, blushEnabled: false }, detail: null }).skin!
+  expect(cleared.overlays[1]?.color[3]).toBe(0)
+  expect(cleared.detailNormal).toBeUndefined()
+  expect(cleared.line).toBeUndefined()
+})
+
+it('rejects mismatched face images, detail color spaces and incomplete geometry', async () => {
+  const { bind, inputs, uv } = await skinFixture()
+  const selection = inputs.selection
+  expect(() => bind({ base: { ...inputs.base, id: 0 } })).toThrow('skin head')
+  expect(() =>
+    bind({ selection: { ...selection, textures: { ...selection.textures, lip: null } } }),
+  ).toThrow('face overlay')
+  expect(() => bind({ detail: { normal: inputs.base.main, line: inputs.detail!.line } })).toThrow(
+    'detail maps',
+  )
+  uv.pop()
+  expect(() => bind()).toThrow('face geometry')
+})
 
 it('uses the compositor mask, transforms and placement with the selected head and active paints', async () => {
   const { base, lineMaps } = await fixture()

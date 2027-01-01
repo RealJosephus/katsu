@@ -112,6 +112,7 @@ export function headPart(
     throw new Error('Unsupported Maker head part: ' + name)
   return {
     id: rig.rendererId,
+    mesh,
     geometry,
     materials,
     indices: Uint32Array.from(mesh.indices),
