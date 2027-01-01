@@ -1,4 +1,5 @@
 import { matchesMakerAssembly, type MakerLiveBindings } from '../document/makerAssembly'
+import { readMakerPreset } from '../document/makerPreset'
 import { readForegroundSettings } from '../formats/kk/foreground'
 import { readAccessorySettings } from '../formats/kk/wardrobeDetail'
 import { readMakerReferences, readWardrobe } from '../formats/kk/wardrobe'
@@ -77,6 +78,7 @@ export type Request =
       live?: MakerLiveBindings
     }
   | { kind: 'makerCurves'; source: Snapshot; base: Snapshot; head: Snapshot }
+  | { kind: 'makerPreset'; source: Snapshot; sex: 0 | 1 }
   | { kind: 'makerEyes'; source: Snapshot; eyes: readonly EyePattern[]; compressed: boolean }
   | { kind: 'makerTextures'; source: Snapshot; names: readonly string[]; compressed: boolean }
   | { kind: 'makerFace'; source: Snapshot }
@@ -159,6 +161,14 @@ export async function execute(request: Request) {
   }
   const { source } = request
   switch (request.kind) {
+    case 'makerPreset': {
+      const preset = await readMakerPreset(
+        blobSource(source.blob, source.token, source.version),
+        request.sex,
+        decodeUnityBlock,
+      )
+      return { kind: request.kind, preset }
+    }
     case 'makerAccessorySettings': {
       const settings = await readAccessorySettings(
         blobSource(source.blob, source.token, source.version),

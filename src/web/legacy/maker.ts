@@ -3,6 +3,7 @@ import type { MakerTexture } from '../../assets/makerTextures'
 import type { GarmentPattern } from '../../formats/kk/garmentPatterns'
 import type { PackageInput } from '../../assets/catalog'
 import type { Asset } from '../../document/workspace'
+import { makerPresets } from '../../document/maker'
 import type { MakerLiveBindings } from '../../document/makerAssembly'
 import { snapshot } from '../../io/patch'
 import { run } from '../client'
@@ -47,6 +48,14 @@ export type { MakerMessages } from '../i18n/maker'
 export type { ForegroundSettings } from '../../formats/kk/foreground'
 export type { AccessorySettings } from '../../formats/kk/wardrobeDetail'
 export type { WardrobeOptions } from '../../assets/wardrobeSources'
+
+export async function loadMakerPreset(archive: File, sex: 0 | 1, signal: AbortSignal) {
+  if (archive.name !== makerPresets[sex].archive)
+    throw new Error('Select the matching Maker preset archive')
+  const { preset } = await run({ kind: 'makerPreset', source: snapshot(archive), sex }, signal)
+  signal.throwIfAborted()
+  return preset
+}
 
 export async function loadMakerAccessorySettings(config: File, signal: AbortSignal) {
   if (config.name !== 'system.xml') throw new Error('Select the Maker system.xml configuration')

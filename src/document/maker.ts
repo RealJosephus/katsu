@@ -7,6 +7,11 @@ import type { MakerExpression } from '../scene/makerFace'
 const f = Math.fround
 const stock: SliderLimits = { minimum: 0, maximum: 1 }
 
+export const makerPresets = [
+  { archive: 'presets_m_00.unity3d', script: 'ill_Default_Male' },
+  { archive: 'presets_f_00.unity3d', script: 'ill_Default_Female' },
+] as const
+
 export const bodyScalars = ['body.bustSoftness', 'body.bustWeight', 'body.areolaSize'] as const
 export type MakerShape =
   | PupilKey
