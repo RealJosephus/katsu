@@ -12,7 +12,7 @@ export interface EyeSelection {
 
 const baseNames = ['cf_O_eyeline', 'cf_O_eyeline_low', 'cf_Ohitomi_L', 'cf_Ohitomi_R']
 const irisNames = ['cf_Ohitomi_L02', 'cf_Ohitomi_R02']
-const specialNames = ['cf_O_gag_eye_00', 'cf_O_gag_eye_01', 'cf_O_gag_eye_02']
+export const specialEyeNames = ['cf_O_gag_eye_00', 'cf_O_gag_eye_01', 'cf_O_gag_eye_02'] as const
 
 /** Resolve by renderer identity within the assembled head. The eye list uses
  * menu IDs, morph IDs and special renderer indices in different domains. */
@@ -28,7 +28,7 @@ export function bindMakerEyes(
   }
   const base = baseNames.map(slot),
     iris = irisNames.map(slot),
-    special = specialNames.map(slot)
+    special = specialEyeNames.map(slot)
   const choices = new Map<number, EyeSelection>()
   for (const pattern of patterns) {
     const { id, showBase, showIris, special: effect } = pattern

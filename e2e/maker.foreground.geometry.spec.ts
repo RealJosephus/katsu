@@ -91,6 +91,7 @@ for (const level of ['core', 'compatibility'] as const) {
                 mask: await png('#fe0000', '#ff0000', '#800000', '#ff0000'),
               }),
               panel(0.5, { ...base, layer: 'eyeline', indices: Uint32Array.of(0, 2, 1) }),
+              panel(0.1, { ...base, layer: 'special' }),
             ],
             undefined,
             new Map([
@@ -132,7 +133,9 @@ for (const level of ['core', 'compatibility'] as const) {
             },
           }
           async function draw(eyes: number, brows: number, ...visible: number[]) {
-            const hidden = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8].filter((i) => !visible.includes(i)))
+            const hidden = new Set(
+              [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].filter((i) => !visible.includes(i)),
+            )
             const special = visible.includes(6)
             const state = makerForeground(undefined, special ? mark : pattern, eyes, brows, null)
             renderer.draw(
@@ -178,6 +181,9 @@ for (const level of ['core', 'compatibility'] as const) {
             await draw(1, 1, 2, 5),
             await draw(2, 2, 0, 8),
             await draw(1, 1, 7),
+            // An unselected special renderer cannot reveal its default white texture.
+            await draw(2, 1, 9),
+            await draw(2, 1, 6, 9),
             await draw(2, 1, 0, 2),
           ]
           renderer.destroy()
@@ -211,6 +217,8 @@ for (const level of ['core', 'compatibility'] as const) {
         [red, red, [187, 188, 0, 191], green],
         [red, red, red, none],
         [none, [188, 0, 0, 64], none, [188, 0, 0, 64]],
+        [none, none, none, none],
+        [green, green, green, green],
         [red, red, edge, green],
       ])
     },

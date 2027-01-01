@@ -7,6 +7,7 @@ import { mountMakerHead } from '../../src/scene/makerHeadMount'
 import type { HeadMaterial } from '../../src/scene/makerHeadMaterials'
 import { bindMakerFaceLines } from '../../src/scene/makerFaceLines'
 import { bindMakerSclera } from '../../src/scene/makerSclera'
+import { bindMakerSpecialEyes } from '../../src/scene/makerSpecialEyes'
 import { bindMakerHeadMouth } from '../../src/scene/makerHeadMouth'
 import { headProperties } from '../../src/scene/makerHeadSurface'
 import { headMasks, headPose, headSurfaceFixture, selection } from '../assets/headFixture'
@@ -71,16 +72,18 @@ async function fixture() {
       return { name, property }
     }
     const item = program === 'main_item'
+    const special = program === 'toon_textureanimation'
     const images: HeadMaterial['images'][number][] = []
     const textures = (
       item
         ? ['_MainTex', '_DetailMask', '_ColorMask', '_NormalMap', '_LineMask', '_AnotherRamp']
         : ['_MainTex']
     ).map((name, i) => {
-      const empty = item && ((i === 0 && tongue) || (i === 3 && !tongue) || i > 3)
+      const empty = special || (item && ((i === 0 && tongue) || (i === 3 && !tongue) || i > 3))
       const value = material.textures[empty ? 1 : 0]!.value
       images.push(empty ? null : { ...saved, texture: { ...image, srgb: i === 0 } })
-      return { ...key(name, 4), value: { ...value, scaleOffset: [1, 0.5, 0.125, 0] as const } }
+      const scaleOffset = special ? ([1, 1, 0, 0] as const) : ([1, 0.5, 0.125, 0] as const)
+      return { ...key(name, 4), value: { ...value, scaleOffset } }
     })
     const colors = (
       item ? ['_Color', '_Color2', '_Color3', '_ShadowColor', '_Clock'] : ['_Color', '_shadowcolor']
@@ -107,6 +110,7 @@ async function fixture() {
       ...key(name, 3),
       value: i ? i / 16 : 0.5,
     }))
+    if (special) floats.push({ ...key('_yurayura', 2), value: 0 })
     return {
       material: { ...material, queue, textures, colors, floats },
       shader: { ...shader, name: 'Shader Forge/' + program, properties },
@@ -115,14 +119,15 @@ async function fixture() {
   }
   mounted.renderers.clear()
   function add(rendererId: bigint, name: string, casting: number, ...entries: HeadMaterial[]) {
-    const rig = { ...source.part.rig, rendererId, shadows: { casting, receive: true } }
+    const active = !name.startsWith('cf_O_gag_eye_')
+    const rig = { ...source.part.rig, rendererId, shadows: { casting, receive: active } }
     const { mesh } = source.part
     const submeshes = [{ ...mesh.submeshes[0]!, firstIndex: 0, indexCount: mesh.indices.length }]
     mounted.renderers.set(rendererId, {
       ...source,
       materials: entries,
       part: { ...source.part, rig, mesh: { ...mesh, submeshes } },
-      node: { ...source.node, name, layer: 10, activeInHierarchy: true },
+      node: { ...source.node, name, layer: 10, activeSelf: active, activeInHierarchy: active },
       geometry: { ...source.geometry, name },
     })
   }
@@ -138,8 +143,33 @@ async function fixture() {
   const white = eye(2901)
   add(8n, 'cf_Ohitomi_L', 0, white)
   add(9n, 'cf_Ohitomi_R', 1, white)
+  add(10n, 'cf_O_gag_eye_02', 0, slot('toon_textureanimation', 2902))
+  add(11n, 'cf_O_gag_eye_00', 0, slot('toon_textureanimation', 2902))
+  add(12n, 'cf_O_gag_eye_01', 0, slot('toon_textureanimation', 2902))
   return { mounted, lineMaps, tooth }
 }
+
+it('keeps special eyes in pattern order with the original inactive objects and skin palettes', async () => {
+  const { mounted } = await fixture()
+  const eyes = bindMakerSpecialEyes(mounted)
+  expect([...eyes.keys()]).toEqual([11n, 12n, 10n])
+  for (const [id, mesh] of eyes) {
+    const entry = mounted.renderers.get(id)!
+    expect(mesh.positions).toBe(entry.geometry.positions)
+    expect(mesh.bones).toBe(entry.geometry.bones)
+    expect(mesh.surfaces).toMatchObject([
+      { layer: 'special', queue: 2902, scaleOffset: [1, 1, 0, 0] },
+    ])
+    expect(mesh.surfaces[0]!.albedo).toBeUndefined()
+  }
+  const entry = mounted.renderers.get(11n)!
+  mounted.renderers.set(11n, { ...entry, node: { ...entry.node, activeSelf: true } })
+  expect(() => bindMakerSpecialEyes(mounted)).toThrow('head part')
+  const { part } = entry
+  const rig = { ...part.rig, shadows: { casting: 1, receive: false } }
+  mounted.renderers.set(11n, { ...entry, part: { ...part, rig } })
+  expect(() => bindMakerSpecialEyes(mounted)).toThrow('special eye material')
+})
 
 it('binds one two-color sclera source to two independently projected eye meshes', async () => {
   const { mounted, lineMaps } = await fixture()

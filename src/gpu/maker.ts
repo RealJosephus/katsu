@@ -1166,6 +1166,8 @@ export async function createMakerRenderer(
       let active: GPURenderPipeline | undefined
       for (const { part, group, indices, count, layer } of order) {
         if (isHidden(part.slot)) continue
+        // A dormant eye object has no material until the pattern selects it.
+        if (layer === 'special' && (!special || eye?.specialSlot !== part.slot)) continue
         const stream = streams.get(part)!
         pass.setVertexBuffer(0, stream.buffer)
         pass.setVertexBuffer(1, part.uv)

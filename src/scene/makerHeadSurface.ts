@@ -81,7 +81,12 @@ export function headProperties({ material, shader, images }: HeadMaterial, progr
 /** Resolve by Transform within this mounted prefab. The body can carry
  * another tongue renderer of the same name. Both upper line slots draw
  * the complete triangle range of one submesh. */
-export function headPart(head: MountedHead, name: string, slots: number) {
+export function headPart(
+  head: MountedHead,
+  name: string,
+  slots: number,
+  initial: 'active' | 'inactive' = 'active',
+) {
   const matches = [...head.renderers.values()].filter((r) => r.node.name === name)
   const match = matches[0]
   if (!match || matches.length !== 1)
@@ -91,7 +96,7 @@ export function headPart(head: MountedHead, name: string, slots: number) {
   const section = mesh.submeshes[0]
   if (
     !part.enabled ||
-    !node.activeInHierarchy ||
+    (initial === 'active' ? !node.activeInHierarchy : node.activeSelf || node.activeInHierarchy) ||
     node.layer !== 10 ||
     geometry.name !== name ||
     !materials ||
