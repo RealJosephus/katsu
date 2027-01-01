@@ -62,20 +62,7 @@ type Fault =
   | 'anisoHigh'
   | 'bias'
 
-export function textureArchive(
-  fault?: Fault,
-  image?: {
-    type: number
-    count: number
-    pixels: Buffer
-    srgb?: boolean
-    filter?: number
-    width?: number
-  },
-  name = 'Tint',
-  entries?: readonly (readonly [string, bigint])[],
-) {
-  const { prefix } = sceneRecords()
+export function textureType(aligned: boolean) {
   const { field, string, build } = treeBuilder()
   field(0, 'Texture2D', 'Base')
   string(1, 'm_Name')
@@ -95,14 +82,31 @@ export function textureArchive(
   field(2, 'int', 'm_FilterMode', 4)
   field(2, 'int', 'm_Aniso', 4)
   field(2, 'float', 'm_MipBias', 4)
-  field(1, 'TypelessData', 'image data', -1, !!entries)
+  field(1, 'TypelessData', 'image data', -1, aligned)
   field(2, 'int', 'size', 4)
   field(2, 'UInt8', 'data', 1)
   field(1, 'StreamingInfo', 'm_StreamData')
   field(2, 'unsigned int', 'offset', 4)
   field(2, 'unsigned int', 'size', 4)
   string(2, 'path')
-  const type = Buffer.concat([words(28), Buffer.of(0, 255, 255), Buffer.alloc(16), build()])
+  return Buffer.concat([words(28), Buffer.of(0, 255, 255), Buffer.alloc(16), build()])
+}
+
+export function textureArchive(
+  fault?: Fault,
+  image?: {
+    type: number
+    count: number
+    pixels: Buffer
+    srgb?: boolean
+    filter?: number
+    width?: number
+  },
+  name = 'Tint',
+  entries?: readonly (readonly [string, bigint])[],
+) {
+  const { prefix } = sceneRecords()
+  const type = textureType(!!entries)
   const objects = [
     name + '_low',
     fault === 'missing' ? 'Else' : name,

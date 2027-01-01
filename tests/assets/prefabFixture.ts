@@ -1,6 +1,6 @@
 import { words } from './archive'
 import { treeBuilder } from './linkedBundle'
-import { installMaterial, paintId } from './materialFixture'
+import { installMaterial } from './materialFixture'
 import { meshFixture } from './meshFixture'
 import { child, parent, renderer } from './rigFixture'
 import { assembleScene, floats, label, pointer, sceneRecords } from './sceneFixture'
@@ -72,8 +72,6 @@ export function prefabFixture(fault?: Fault) {
     return objects.find((o) => o.id === id)!
   }
   installMaterial(scene, fault === 'shader' ? { shader: 43n } : {})
-  // Keep the input above the small file threshold without inflating the selected material.
-  get(paintId).data = label('T'.repeat(65536))
   floats(2, -3, 1).copy(get(parent).data, 12)
   floats(-1, 4, 0).copy(get(child).data, 12)
   get(1n).data = Buffer.concat([

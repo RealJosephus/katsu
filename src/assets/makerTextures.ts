@@ -1,4 +1,4 @@
-import { assertOrigin, maxWindow, type ByteSource } from '../io/source'
+import { assertOrigin, maxWindow, subspan, type ByteSource } from '../io/source'
 import type { TextureDecoder, TextureFormat } from './blocks'
 import { openSerializedBundle, resolveBundleObject, type BundleObjectRef } from './bundleObject'
 import { readObjectFields, type ObjectFields } from './objectFields'
@@ -25,7 +25,9 @@ export interface MakerTextureMap {
   readonly scaleOffset: readonly [number, number, number, number]
 }
 
-type Expand = (...args: Parameters<TextureDecoder>) => Promise<Uint8Array<ArrayBuffer>>
+export type ExpandMakerTexture = (
+  ...args: Parameters<TextureDecoder>
+) => Promise<Uint8Array<ArrayBuffer>>
 
 type StorageFormat = MakerTexture['format'] | 'rgb24' | 'argb32'
 const formats: Readonly<Partial<Record<number, StorageFormat>>> = {
@@ -37,8 +39,8 @@ const formats: Readonly<Partial<Record<number, StorageFormat>>> = {
   25: 'bc7',
 }
 
-/** Even a single texel at the tail of a BC chain occupies an entire block. */
-export function makerMipLayout(
+/** Compute spans only. Even a single texel in a BC tail occupies an entire block. */
+export function makerMipPlan(
   width: number,
   height: number,
   count: number,
@@ -68,11 +70,23 @@ export function makerMipLayout(
     width = Math.max(1, Math.floor(width / 2))
     height = Math.max(1, Math.floor(height / 2))
   }
-  if (texels * 4 > maxWindow || bytes > maxWindow) throw new RangeError('Oversized Maker mip chain')
   return { levels, bytes, texels }
 }
 
-function readImage(fields: ObjectFields, name: string, usage: 'maker' | 'eyes' | 'wardrobe') {
+/** A contiguous image transfer must fit in one window in either representation. */
+export function makerMipLayout(...args: Parameters<typeof makerMipPlan>) {
+  const layout = makerMipPlan(...args)
+  if (layout.texels * 4 > maxWindow || layout.bytes > maxWindow)
+    throw new RangeError('Oversized Maker mip chain')
+  return layout
+}
+
+function readImage(
+  fields: ObjectFields,
+  name: string,
+  usage: 'maker' | 'eyes' | 'wardrobe',
+  windowed = false,
+) {
   const singleBC = usage === 'eyes'
   const width = fields.int('m_Width'),
     height = fields.int('m_Height')
@@ -105,7 +119,7 @@ function readImage(fields: ObjectFields, name: string, usage: 'maker' | 'eyes' |
     stream.path !== ''
   )
     throw new Error('Unsupported Maker texture: ' + name)
-  const layout = makerMipLayout(width, height, mipCount, format)
+  const layout = (windowed ? makerMipPlan : makerMipLayout)(width, height, mipCount, format)
   const range = fields.binary
   if (!range || range.length !== fields.int('m_CompleteImageSize'))
     throw new Error('Invalid Maker image length: ' + name)
@@ -129,7 +143,10 @@ function readImage(fields: ObjectFields, name: string, usage: 'maker' | 'eyes' |
     anisotropy,
     trilinear: filter === 2,
   }
-  return { info, format, layout, range, storedCount } as const
+  // Only the base image must be block-aligned. Later mip windows can
+  // legitimately start on a partial block, including a 2x2 or 1x1 level.
+  const blockAligned = width % 4 === 0 && height % 4 === 0
+  return { info, format, layout, range, storedCount, blockAligned } as const
 }
 
 // Some exporters byte-swapped an entire TGA, including its footer, in pixel
@@ -151,7 +168,7 @@ function checkImageSuffix(bytes: Uint8Array, stride: number) {
 async function unpack(
   image: ReturnType<typeof readImage>,
   pixels: Uint8Array<ArrayBuffer>,
-  expand?: Expand,
+  expand?: ExpandMakerTexture,
   signal?: AbortSignal,
 ): Promise<MakerTexture> {
   const { info, format, layout } = image
@@ -183,7 +200,7 @@ async function unpack(
     return { ...info, format: 'rgba8', pixels: rgba }
   }
   if (!expand) {
-    if (info.width % 4 || info.height % 4) throw new Error('Unaligned compressed Maker texture')
+    if (!image.blockAligned) throw new Error('Unaligned compressed Maker texture')
     return { ...info, format, pixels }
   }
   const all = info.mipCount > 1 ? new Uint8Array(layout.texels * 4) : undefined
@@ -202,7 +219,7 @@ async function pixelsFor(
   stream: ByteSource,
   name: string,
   image: ReturnType<typeof readImage>,
-  expand: Expand | undefined,
+  expand: ExpandMakerTexture | undefined,
   signal?: AbortSignal,
 ) {
   assertOrigin(stream, image.range)
@@ -213,13 +230,66 @@ async function pixelsFor(
   return unpack(image, pixels, expand, signal)
 }
 
+/** Material textures need not be exported, and may share their internal
+ * names. The caller has already checked the material's typed pointer. */
+export async function readMakerMipWindow(
+  stream: ByteSource,
+  fields: ObjectFields,
+  firstLevel: number,
+  compressed: boolean,
+  expand: ExpandMakerTexture,
+  signal?: AbortSignal,
+) {
+  signal?.throwIfAborted()
+  const name = fields.links.name ?? ''
+  const image = readImage(fields, name, 'wardrobe', true)
+  const { levels } = image.layout
+  if (!Number.isInteger(firstLevel) || firstLevel < 0 || firstLevel >= levels.length)
+    throw new RangeError('Invalid first Maker mip level')
+  const first = levels[firstLevel]!
+  let end = firstLevel
+  for (; end < levels.length; end++) {
+    const level = levels[end]!
+    const bytes = level.offset + level.length - first.offset
+    const expanded = 4 * (level.texel + level.width * level.height - first.texel)
+    if (Math.max(bytes, expanded) > maxWindow) break
+  }
+  if (end === firstLevel) throw new RangeError('Oversized Maker mip level')
+  const { width, height } = first
+  const mipCount = end - firstLevel
+  const layout = makerMipLayout(width, height, mipCount, image.format)
+  // A recognized single-level suffix must still reach unpack for validation.
+  const length = end === levels.length ? image.range.length - first.offset : layout.bytes
+  const range = subspan(image.range, first.offset, length)
+  const info = { ...image.info, width, height, mipCount }
+  const texture = await pixelsFor(
+    stream,
+    name,
+    { ...image, info, layout, range },
+    compressed && image.blockAligned ? undefined : expand,
+    signal,
+  )
+  signal?.throwIfAborted()
+  return {
+    pathId: fields.links.pathId,
+    objectName: fields.links.name,
+    storedMipCount: image.storedCount,
+    width: image.info.width,
+    height: image.info.height,
+    mipCount: image.info.mipCount,
+    firstLevel,
+    nextLevel: end < levels.length ? end : null,
+    texture,
+  }
+}
+
 /** Match by AssetBundle export. Report the serialized mip count separately
  * from the usable levels, and never synthesize an absent compressed tail. */
 export async function readWardrobeTexture(
   source: ByteSource,
   name: string,
   decode: UnityDecoder,
-  expand: Expand,
+  expand: ExpandMakerTexture,
   compressed: boolean,
   signal?: AbortSignal,
   selection?: BundleObjectRef,
@@ -230,12 +300,11 @@ export async function readWardrobeTexture(
     const binding = await resolveBundleObject(stream, file, name, 28, signal, selection)
     const fields = await readObjectFields(stream, file, binding.pathId, signal, 'image data')
     const image = readImage(fields, name, 'wardrobe')
-    const aligned = image.info.width % 4 === 0 && image.info.height % 4 === 0
     const texture = await pixelsFor(
       stream,
       name,
       image,
-      compressed && aligned ? undefined : expand,
+      compressed && image.blockAligned ? undefined : expand,
       signal,
     )
     signal?.throwIfAborted()
@@ -251,7 +320,7 @@ export async function readMakerTextures(
   source: ByteSource,
   names: ReadonlySet<string>,
   decode: UnityDecoder,
-  expand: Expand | undefined,
+  expand: ExpandMakerTexture | undefined,
   signal?: AbortSignal,
   singleBC = false,
 ): Promise<ReadonlyMap<string, MakerTexture>> {

@@ -1,8 +1,10 @@
 import { words } from './archive'
 import { treeBuilder } from './linkedBundle'
 import { floats, label, pointer, sceneRecords } from './sceneFixture'
+import { textureType } from './textureFixture'
 
 type Options = {
+  image?: { width: number; height: number; count: number; format: number; pixels: Buffer }
   shader?: bigint
   texture?: bigint
   queue?: number
@@ -171,12 +173,30 @@ export function installMaterial(scene: ReturnType<typeof sceneRecords>, options:
     label('Example/Fabric'),
     label('Example/Basic'),
   ])
+  const image = options.image ?? {
+    width: 4,
+    height: 4,
+    count: 1,
+    format: 10,
+    pixels: Buffer.of(0, 248, 0, 0, 0, 0, 0, 0),
+  }
+  const { width, height, count, format, pixels } = image
+  const picture = Buffer.concat([
+    label('Cloth'),
+    words(width, height, pixels.length, format, count, 1, 2, 1, 0, 1, 1, 0, pixels.length),
+    pixels,
+    Buffer.alloc((4 - (pixels.length % 4)) % 4),
+    words(0, 0),
+    label(''),
+  ])
+  const pictureType = classes.push(textureType(true)) - 1
   objects.push(
     { id: 48n, index: classes.push(shaderType(fault)) - 1, data },
     {
       id: paintId,
-      index: classes.push(typeTree(28, 'Texture2D').finish()) - 1,
-      data: label('Cloth'),
+      index: pictureType,
+      data: picture,
     },
+    { id: 49n, index: pictureType, data: Buffer.concat([label('Cloth'), Buffer.alloc(65536)]) },
   )
 }
