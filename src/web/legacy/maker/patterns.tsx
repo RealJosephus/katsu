@@ -20,15 +20,16 @@ function Caption({ text, size }: { text: string; size: number }) {
 
 function Choices({
   selected,
-  messages,
+  title,
+  choices,
   pick,
 }: {
   selected: number
-  messages: MakerMessages['patterns'][Pattern]
+  title: string
+  choices: readonly string[]
   pick: (value: number) => void
 }) {
   const [memory] = useState(() => new Map<string, number>())
-  const { choices, title } = messages
   const length = choices.length * 28
   const tall = length > 512
   const height = (length - 4) / choices.length
@@ -71,7 +72,7 @@ export function PatternDropdown({
 }: {
   workspace: Workspace
   field: Field
-  menu: readonly { readonly id: number }[]
+  menu: readonly { readonly id: number; readonly label: string }[]
   kind: Pattern
   messages: MakerMessages['patterns'][Pattern]
 }) {
@@ -84,8 +85,15 @@ export function PatternDropdown({
   const stored = makerValue(workspace, field)
   const value = menu.findIndex((option) => option.id === stored)
   const { title } = messages
-  const choices = menu.map((option) => messages.choices[option.id]!)
-  if (value < 0 || choices.length !== field.choices?.length || choices.some((text) => !text))
+  // Keep the label and display position of each source row. Only the ID
+  // belongs to the card, and its order can differ from the displayed list.
+  const choices = menu.map((option) => option.label)
+  if (
+    value < 0 ||
+    choices.length !== field.choices?.length ||
+    new Set(menu.map(({ id }) => id)).size !== menu.length ||
+    menu.some(({ id, label }) => !Number.isInteger(id) || id < 0 || id >= menu.length || !label)
+  )
     throw new Error('Missing Maker pattern labels')
   const open = phase === 'open'
   useLayoutEffect(() => {
@@ -167,7 +175,7 @@ export function PatternDropdown({
           }}
           style={{ height: Math.min(512, choices.length * 28) }}
         >
-          <Choices selected={value} messages={{ ...messages, choices }} pick={select} />
+          <Choices selected={value} title={title} choices={choices} pick={select} />
         </div>
       )}
     </div>

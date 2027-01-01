@@ -1,5 +1,3 @@
-import { browPatterns, eyePatterns, mouthPatterns } from '../../formats/kk/patterns'
-import { lookLabels } from '../../formats/kk/tracking'
 import { pupilLabels } from '../../formats/kk/labels'
 import type { MakerCategory, MakerControl, MakerPage } from '../legacy/maker/pages'
 
@@ -20,7 +18,6 @@ export interface MakerMessages {
     'browPattern' | 'eyePattern' | 'mouthPattern' | 'eyesLook' | 'neckLook',
     {
       readonly title: string
-      readonly choices: readonly string[]
       readonly previous: string
       readonly next: string
     }
@@ -66,31 +63,26 @@ export const englishMaker: MakerMessages = {
   patterns: {
     browPattern: {
       title: 'Eyebrow pattern',
-      choices: browPatterns,
       previous: 'Previous eyebrow pattern',
       next: 'Next eyebrow pattern',
     },
     eyePattern: {
       title: 'Eye pattern',
-      choices: eyePatterns,
       previous: 'Previous eye pattern',
       next: 'Next eye pattern',
     },
     mouthPattern: {
       title: 'Mouth pattern',
-      choices: mouthPatterns,
       previous: 'Previous mouth pattern',
       next: 'Next mouth pattern',
     },
     eyesLook: {
       title: 'Gaze',
-      choices: lookLabels.eyes,
       previous: 'Previous gaze',
       next: 'Next gaze',
     },
     neckLook: {
       title: 'Head direction',
-      choices: lookLabels.neck,
       previous: 'Previous head direction',
       next: 'Next head direction',
     },
