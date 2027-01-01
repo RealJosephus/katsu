@@ -79,7 +79,7 @@ export type MakerClothingCoverage =
   | { readonly kind: 'emblem'; readonly castShadows: boolean; readonly receiveShadows: boolean }
 
 // Shared by the camera and depth-only passes in makerSurface.wgsl.
-const coverageMode = { skin: 1, garment: 2, emblem: 3 } as const
+const coverageMode = { skin: 1, garment: 2, emblem: 3, eye: 4 } as const
 
 /** Resolved material inputs for the base color pass. PNGs have a top-left
  * origin. Palette maps and two-channel clothing coverage are linear data. */
@@ -99,6 +99,9 @@ export interface MakerSurface {
   readonly tint: Color
   /** Linear shadow color of a lit eye material, independent of face makeup. */
   readonly shadowColor?: Point
+  /** The eye-white program has its own single-sided alpha caster.
+   * Its renderer switch differs between head prefabs. */
+  readonly castEyeShadows?: boolean
   readonly scaleOffset: Color
   /** PNG in display row order or an archive texture starting at V=0.
    * An unassigned nose slot uses transparent black. */
@@ -238,6 +241,7 @@ export async function createMakerRenderer(
     }
     for (const {
       layer,
+      castEyeShadows,
       shadowColor,
       hair,
       item,
@@ -249,6 +253,22 @@ export async function createMakerRenderer(
       mask,
       palette,
     } of mesh.surfaces) {
+      if (castEyeShadows !== undefined) {
+        if (
+          typeof castEyeShadows !== 'boolean' ||
+          (layer !== 'brow' &&
+            layer !== 'eyeline' &&
+            layer !== 'eyelineShadow' &&
+            layer !== 'sclera') ||
+          !albedo ||
+          albedo instanceof Uint8Array ||
+          mask ||
+          palette ||
+          hair
+        )
+          throw new Error('Invalid Maker eye shadow caster')
+        if (castEyeShadows) hasCutouts = true
+      }
       if (item) {
         if (
           !mesh.basis ||
@@ -801,7 +821,9 @@ export async function createMakerRenderer(
           ? coverageMode[clothingCoverage.kind]
           : skinCoverage
             ? coverageMode.skin
-            : 0
+            : surface.castEyeShadows
+              ? coverageMode.eye
+              : 0
         let color: GPUTextureView
         let filtering = sampler
         if (surface.skin?.base && skinPainter && skinSettings) {
@@ -879,7 +901,7 @@ export async function createMakerRenderer(
         commands.push({
           part,
           group: binding,
-          ...(cutout?.castShadows && {
+          ...((cutout?.castShadows || surface.castEyeShadows) && {
             caster: shadowBinding(caster?.surfaceDepth, group),
           }),
           indices: buffer(indices, GPUBufferUsage.INDEX),

@@ -46,6 +46,17 @@ for (const level of ['core', 'compatibility'] as const) {
             tint: [1, 0, 0, 0.5],
             albedo: image(0, 0, 255, 255, 255, 255, 0, 255, 255, 0, 255, 128, 0, 0, 0, 0),
           } as const
+          const caster = {
+            ...base,
+            layer: 'brow',
+            castEyeShadows: true,
+            tint: [0, 0, 0, 0],
+            albedo: {
+              ...image(0, 0, 0, 0, 0, 0, 0, 127, 0, 0, 0, 128, 0, 0, 0, 255),
+              width: 4,
+              height: 1,
+            },
+          } as const
           const parts = [
             pane(
               0.5,
@@ -68,6 +79,15 @@ for (const level of ['core', 'compatibility'] as const) {
             pane(0.4, { ...base, queue: 2750, tint: [0, 0, 1, 1] }),
             pane(0.5, { ...nose, indices: Uint32Array.of(0, 2, 1) }),
             pane(0.5, { ...base, layer: 'nose' }),
+            pane(0.5, caster),
+            pane(0.5, { ...caster, layer: 'sclera', scaleOffset: [-1, 1, 1, 0] }),
+            pane(0.5, { ...caster, indices: Uint32Array.of(0, 2, 1) }),
+            pane(0.5, { ...caster, castEyeShadows: false }),
+            pane(
+              0.5,
+              { ...caster, layer: 'eyeline' },
+              { ...caster, layer: 'eyelineShadow', scaleOffset: [-1, 1, 1, 0] },
+            ),
           ]
           const renderer = await createMakerRenderer(device, 'rgba8unorm', parts)
           const target = device.createTexture({
@@ -80,6 +100,38 @@ for (const level of ['core', 'compatibility'] as const) {
             usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
           })
           const world = [Float64Array.from(identity)]
+          const depth = device.createTexture({
+            size: [4, 1],
+            format: 'depth32float',
+            usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+          })
+          async function shadows(visible: number) {
+            const hidden = new Set(parts.keys())
+            hidden.delete(visible)
+            renderer.drawShadows(
+              {
+                depth,
+                loadOp: 'clear',
+                views: [{ clip: identity, rect: [0, 0, 4, 1], bias: 0, nearClamp: 0 }],
+              },
+              world,
+              undefined,
+              hidden,
+            )
+            const enc = device.createCommandEncoder()
+            enc.copyTextureToBuffer(
+              { texture: depth, aspect: 'depth-only' },
+              { buffer: staging },
+              [4, 1],
+            )
+            device.queue.submit([enc.finish()])
+            await staging.mapAsync(GPUMapMode.READ)
+            const row = [...new Float32Array(staging.getMappedRange(), 0, 4)].map((z) => z < 1)
+            staging.unmap()
+            return row
+          }
+          const coverage = []
+          for (const slot of [7, 8, 9, 10, 11, -1]) coverage.push(await shadows(slot))
           async function draw(eyes: boolean, ...visible: number[]) {
             const hidden = new Set(parts.keys())
             for (const i of visible) hidden.delete(i)
@@ -143,7 +195,7 @@ for (const level of ['core', 'compatibility'] as const) {
           const encoded = [...new Uint16Array(staging.getMappedRange(), 0, 8)]
           staging.unmap()
           halfRenderer.destroy()
-          return { frames, encoded, error: (await device.popErrorScope())?.message }
+          return { frames, encoded, coverage, error: (await device.popErrorScope())?.message }
         } finally {
           device.destroy()
         }
@@ -152,6 +204,14 @@ for (const level of ['core', 'compatibility'] as const) {
       test.skip(!result, 'No WebGPU adapter on this host')
       if (!result) return
       expect(result.error).toBeUndefined()
+      expect(result.coverage).toEqual([
+        [false, false, true, true],
+        [true, true, false, false],
+        Array(4).fill(false),
+        Array(4).fill(false),
+        Array(4).fill(true),
+        Array(4).fill(false),
+      ])
       expect(result.encoded).toEqual([
         0x3d1c, 0x3c69, 0x3cc7, 0x3c00, 0x3b0c, 0x384c, 0x39e2, 0x3c00,
       ])
