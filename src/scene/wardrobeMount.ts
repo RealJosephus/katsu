@@ -4,6 +4,7 @@ import { accessoryParent } from '../formats/kk/wardrobeParent'
 import { makerEuler, type MakerNode } from './makerPose'
 import type { PrefabScene } from './unity'
 import type { assignWardrobeWeights } from './wardrobeBones'
+import { localWardrobeGeometry } from './wardrobeGeometry'
 import { extendWardrobePose } from './wardrobeImplants'
 
 type Accessory = Wardrobe['outfits'][number]['accessory']['parts'][number]
@@ -121,5 +122,18 @@ export function mountWardrobe(
     for (const [id, i] of indices) source.set(id, world[i]!)
     return { world, source }
   }
-  return { root, parent, accessory, moves, nodes, indices, pose }
+  const parts = new Map(
+    (assignment?.retained ?? scene.parts).map((part) => [part.rig.rendererId, part]),
+  )
+  const inputs = new Map<bigint, ReturnType<typeof localWardrobeGeometry>>()
+  function skin(renderer: bigint) {
+    const part = parts.get(renderer)
+    if (!part) throw new Error('Missing mounted wardrobe renderer ' + renderer)
+    const current = inputs.get(renderer)
+    if (current) return current
+    const input = assignment?.assigned.get(renderer)?.skin() ?? localWardrobeGeometry(part, indices)
+    inputs.set(renderer, input)
+    return input
+  }
+  return { root, parent, accessory, moves, nodes, indices, pose, skin }
 }

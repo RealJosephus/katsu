@@ -2,6 +2,7 @@ import type { MakerNode } from './makerPose'
 import type { PrefabPart, PrefabScene } from './unity'
 import { implantWardrobeBones, type BoneImplant } from './wardrobeImplants'
 import { createWardrobeBounds, type WardrobeBounds } from './wardrobeBounds'
+import { wardrobeGeometry } from './wardrobeGeometry'
 
 type Skin = Extract<PrefabPart, { kind: 'skinned' }>
 type Target = Pick<MakerNode, 'name' | 'parent'>
@@ -52,29 +53,6 @@ export function createMakerBoneList(
   }
   if (members && count !== members.size) throw new Error('Disconnected Maker bone list')
   return { kind, nodes: names, rootBone, nodeCount: nodes.length }
-}
-
-function makerSkin(part: Skin, bones: readonly number[]) {
-  const { mesh, rig } = part
-  const missing = part.slots.find((slot) => bones[slot] === -1)
-  if (missing !== undefined)
-    throw new Error(
-      'Missing weighted Maker bone at renderer ' + rig.rendererId + ', slot ' + missing,
-    )
-  const uv = mesh.uv[0]
-  if (!uv) throw new Error('Missing wardrobe UVs at renderer ' + rig.rendererId)
-  const { positions, normals, weights, joints, inverseBind, tangents } = mesh
-  return {
-    name: rig.nodes.get(rig.transformId)!.name,
-    bones,
-    positions,
-    normals,
-    weights,
-    joints,
-    inverseBind,
-    uv,
-    basis: { tangents, normals: 'linear' as const },
-  }
 }
 
 /** Keep source PathIDs separate from Maker indices. Never compact missing
@@ -132,7 +110,7 @@ export function assignWardrobeWeights(
       ))
     }
     function skin() {
-      const input = makerSkin(part, bones)
+      const input = wardrobeGeometry(part, bones)
       const region = bounds()
       return { ...input, ...(region && { culling: region }) }
     }

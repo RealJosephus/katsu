@@ -2,12 +2,15 @@ import { readFile } from 'node:fs/promises'
 import { expect, it } from 'vitest'
 import { createDecoders } from '../../src/assets/blocks'
 import { accessoryParent, accessoryReferences } from '../../src/formats/kk/wardrobeParent'
+import { indexSkin } from '../../src/gpu/skinInput'
 import { memorySource } from '../../src/io/source'
 import { assignWardrobeWeights, createMakerBoneList } from '../../src/scene/wardrobeBones'
+import { wardrobeLocalBounds, wardrobeWorldBounds } from '../../src/scene/wardrobeBounds'
+import { localWardrobeGeometry } from '../../src/scene/wardrobeGeometry'
 import { mountWardrobe } from '../../src/scene/wardrobeMount'
 import { readWardrobePrefab } from '../../src/scene/wardrobePrefab'
 import { prefabFixture } from './prefabFixture'
-import { child, parent } from './rigFixture'
+import { child, parent, renderer } from './rigFixture'
 
 const { block } = await createDecoders(await readFile('src/assets/generated/blocks.wasm'))
 const coat = { ordinal: 0, key: 'items/coat.prefab', pathId: 1n }
@@ -145,6 +148,7 @@ it('mounts a subpart under its own top and keeps separately implanted branches i
   expect(top.indices.get(child)).toBe(bound.implants.indices.get(child))
   expect(top.nodes).toHaveLength(2)
   const posed = top.pose(base)
+  expect(top.skin(renderer).bones).toEqual(bound.assigned.get(renderer)!.bones)
   expect(posed.source.get(child)).toEqual(bound.implants.extend(base)[host.firstNode])
   for (const category of [200, 202, 210, 212]) {
     const sub = mountWardrobe(scene, category, [], [], {
@@ -158,4 +162,68 @@ it('mounts a subpart under its own top and keeps separately implanted branches i
   }
   expect(() => mountWardrobe(scene, 200, [], [], host)).toThrow('top')
   expect(() => mountWardrobe(scene, 111, [], [], { ...host, bodyTop: 4 })).toThrow('index')
+})
+
+it('binds local skins and rigid meshes by instance with independent palettes and bounds', () => {
+  const first = mountWardrobe(scene, 121, columns, ['a_n_neck', '0'], config(''))
+  const second = mountWardrobe(scene, 121, columns, ['a_n_neck', '0'], {
+    ...config(''),
+    firstNode: 6,
+  })
+  const skinned = first.skin(renderer)
+  expect(first.skin(renderer)).toBe(skinned)
+  expect(skinned.bones).toEqual([5, 4])
+  expect(skinned.basis?.normals).toBe('linear')
+  expect(skinned.culling).toBeUndefined()
+  expect(second.skin(renderer).bones).toEqual([7, 6])
+  const rigid = first.skin(23n)
+  expect(rigid.bones).toEqual([5])
+  expect(rigid.basis?.normals).toBe('inverse-transpose')
+  expect(indexSkin(rigid).slots).toEqual([0])
+  expect(rigid.weights).toEqual(Float32Array.from(rigid.weights, (_, i) => Number(i % 4 === 0)))
+  expect(rigid.inverseBind).toEqual(Float32Array.from(identity))
+  const part = scene.parts.find((p) => p.rig.rendererId === 23n)!
+  expect(rigid.culling).toEqual({
+    root: 5,
+    assigned: part.mesh.bounds,
+    updateWhenOffscreen: false,
+    joints: null,
+  })
+  expect(wardrobeLocalBounds(rigid.culling!, base, [0, 0, 0, 1])).toBe(part.mesh.bounds)
+  expect(() => first.skin(123456n)).toThrow('renderer')
+  expect(() => localWardrobeGeometry(part, new Map())).toThrow('Transform')
+})
+
+it('uses the saved accessory box only for a fixed local skin', () => {
+  const part = scene.parts.find((p) => p.rig.rendererId === renderer)!
+  if (part.kind !== 'skinned') throw new Error('Expected skin')
+  const indices = new Map([
+    [child, 0],
+    [parent, 1],
+  ])
+  const box = { center: [2, 3, 4], extent: [1, 1, 1] } as const
+  const savedBounds = { box, reason: null, dirty: false, updateWhenOffscreen: false }
+  const rig = { ...part.rig, rootBone: child, savedBounds }
+  const fixed = localWardrobeGeometry({ ...part, rig }, indices)
+  const pose = [identity.with(12, 10), identity]
+  expect(wardrobeWorldBounds(fixed.culling!, pose)).toEqual({
+    center: [12, 3, 4],
+    extent: box.extent,
+  })
+  const live = localWardrobeGeometry(
+    { ...part, rig: { ...rig, savedBounds: { ...savedBounds, updateWhenOffscreen: true } } },
+    indices,
+  )
+  expect(live.culling?.joints?.length).toBeGreaterThan(0)
+  expect(live.culling?.assigned).toBeUndefined()
+  expect(() => localWardrobeGeometry(part, new Map([[parent, 1]]))).toThrow('Missing weighted')
+  const invalid = {
+    ...savedBounds,
+    box: null,
+    reason: 'nan' as const,
+    bits: Array(6).fill(0x7fc00000),
+  }
+  expect(() =>
+    localWardrobeGeometry({ ...part, rig: { ...rig, savedBounds: invalid } }, indices),
+  ).toThrow('bounds')
 })

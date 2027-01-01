@@ -111,12 +111,13 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
         const body = createMakerBoneList([{ name: 'Main', parent: -1 }], 'body', 0, 0)
         const assigned = model.assign({ body })
         const mounted = model.mount({ body, firstNode: 1, bodyTop: 0 })
+        const { roots, nodes } = model.scene.hierarchy
+        const branch = nodes.get(roots[0]!)!.children[0]!
         if (
-          mounted.indices.get(
-            model.scene.hierarchy.nodes.get(model.scene.hierarchy.roots[0]!)!.children[0]!,
-          ) !== 1 ||
+          mounted.indices.get(branch) !== 1 ||
           mounted.root !== 2 ||
-          mounted.nodes[1]?.parent !== 0
+          mounted.nodes[1]?.parent !== 0 ||
+          mounted.skin(901n).bones.join(',') !== '1,0'
         )
           throw new Error('Changed implanted wardrobe mount')
         if (
@@ -247,10 +248,14 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
         accessory: { parentKey: 'a_n_mouth', addMove: [row, row] },
       })
       const pose = mounted.pose([identity, identity.with(12, 5)])
+      const rigid = mounted.skin(23n)
       if (
         mounted.parent !== 1 ||
         !mounted.accessory?.partsOfHead ||
         mounted.assignment.kind !== linked.kind ||
+        mounted.skin(901n).bones.join(',') !== (slot === 1 ? '3,2' : '0,1') ||
+        rigid.culling?.root !== 3 ||
+        rigid.basis?.normals !== 'inverse-transpose' ||
         pose.source.get(model.scene.hierarchy.roots[0]!) !== pose.world[mounted.root] ||
         pose.world.length !== 4
       )

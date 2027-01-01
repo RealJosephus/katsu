@@ -8,7 +8,9 @@ export interface WardrobeBounds {
   /** Maker joint index or a Transform in a separately mounted source hierarchy. */
   readonly root: number | bigint
   readonly updateWhenOffscreen: boolean
-  /** Null means the renderer uses the bounds assigned by ChaControl. */
+  /** Rigid meshes and unmodified accessory skins retain their own boxes. */
+  readonly assigned?: MeshBounds
+  /** Null selects a fixed box instead of a per-bone enclosure. */
   readonly joints: readonly { bone: number; box: MeshBounds }[] | null
 }
 
@@ -142,7 +144,10 @@ export function wardrobeWorldBounds(
   options: BoundsOptions = {},
 ): MeshBounds {
   if (!bounds.joints)
-    return project(check(options.assigned ?? standard), rootMatrix(bounds.root, pose, options))
+    return project(
+      check(options.assigned ?? bounds.assigned ?? standard),
+      rootMatrix(bounds.root, pose, options),
+    )
   const { low, high } = interval()
   for (const { bone, box } of bounds.joints) {
     const { center, extent } = bone === -1 ? box : project(box, matrix(pose[bone]))
@@ -162,7 +167,7 @@ export function wardrobeLocalBounds(
   rootRotation: Quaternion,
   options: BoundsOptions = {},
 ): MeshBounds {
-  const assigned = options.assigned ?? standard
+  const assigned = options.assigned ?? bounds.assigned ?? standard
   if (!bounds.updateWhenOffscreen) return check(assigned)
   const root = rootMatrix(bounds.root, pose, options)
   const [x, y, z, w] = rootRotation
