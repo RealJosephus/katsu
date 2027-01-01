@@ -204,5 +204,30 @@ export function createMakerWardrobeSources(
       throw new Error('Wardrobe texture binding changed')
     return { ...decoded, binding }
   }
-  return { resolve: sources.resolve.bind(sources), open, texture }
+
+  async function prefab(
+    registration: WardrobeRegistration,
+    signal: AbortSignal,
+    selection?: WardrobeSelection,
+  ) {
+    signal.throwIfAborted()
+    if (wardrobeTexture(registration.table.category, 'main'))
+      throw new Error('Expected a wardrobe prefab')
+    const resource = await open(registration, 'main', signal, selection)
+    if (resource.kind !== 'bundle' || resource.binding.classId !== 1)
+      throw new Error('Expected a wardrobe GameObject')
+    const { ordinal, key, pathId } = resource.binding
+    const { scene } = await run(
+      {
+        kind: 'makerWardrobePrefab',
+        source: resource.bundle.source,
+        name: resource.target.asset,
+        selection: { ordinal, key, pathId },
+      },
+      signal,
+    )
+    signal.throwIfAborted()
+    return { ...resource, scene }
+  }
+  return { resolve: sources.resolve.bind(sources), open, texture, prefab }
 }

@@ -1,0 +1,73 @@
+import { test, expect } from '@playwright/test'
+import { openRuntime } from './browser'
+import { archive } from '../tests/assets/archive'
+import { prefabFixture } from '../tests/assets/prefabFixture'
+import { wardrobeSheet } from '../tests/fixtures/wardrobePackage'
+
+test('opens just the chosen wardrobe prefab and transfers both renderer types from its own bundle', async ({
+  page,
+}) => {
+  await openRuntime(page)
+  const input = archive([
+    {
+      name: 'manifest.xml',
+      bytes: Buffer.from('<manifest schema-ver="1"><guid>closet</guid></manifest>'),
+    },
+    {
+      name: wardrobeSheet,
+      bytes: Buffer.from(
+        '105\n1\n\nID,Name,MainAB,MainData\n5,Coat,items/wardrobe.bundle,Coat\n6,Empty,items/wardrobe.bundle,Empty',
+      ),
+    },
+    { name: 'abdata/items/wardrobe.bundle', bytes: Buffer.from(prefabFixture()), method: 8 },
+  ]).bytes
+  const result = await page.evaluate(async (data) => {
+    const module = '/web/legacy/maker.js'
+    const {
+      WardrobeIndex,
+      createMakerWardrobeSources,
+      loadMakerWardrobePackage,
+    }: typeof import('../src/web/legacy/maker') = await import(module)
+    const { openFiles, Workspace } = window.runtime
+    const { signal } = new AbortController()
+    const { loaded, errors } = await openFiles(
+      new Workspace(),
+      [new File([Uint8Array.from(data)], 'Closet.zipmod')],
+      signal,
+    )
+    if (errors.length) throw errors[0]!.cause
+    const pkg = loaded[0]!
+    const index = new WardrobeIndex([await loadMakerWardrobePackage(pkg, signal)])
+    const source = createMakerWardrobeSources([pkg], [])
+    const open = async (slot: number) => {
+      const r = index.resolve({ guid: 'closet', category: 105, slot }).candidates[0]!
+      const { scene, binding } = await source.prefab(r, signal)
+      return {
+        key: binding.key,
+        names: [...scene.hierarchy.nodes.values()].map((n) => n.name),
+        parts: scene.parts.map((p) => [
+          p.kind,
+          p.enabled,
+          p.mesh.positions.length,
+          [...p.mesh.indices],
+          p.rig.rendererWorld.length,
+          p.kind === 'skinned' ? p.rig.world.length : p.rig.materials.length,
+        ]),
+      }
+    }
+    return [await open(5), await open(6)]
+  }, Array.from(input))
+  expect(result).toEqual([
+    {
+      key: 'items/coat.prefab',
+      names: ['Main', 'Trim'],
+      parts: [
+        ['skinned', true, 15, [0, 1, 2, 2, 4, 3], 16, 32],
+        // The second mesh is mirrored and reverses the winding of both triangles.
+        ['skinned', true, 15, [1, 0, 2, 2, 3, 4], 16, 32],
+        ['rigid', false, 15, [0, 1, 2, 2, 4, 3], 16, 2],
+      ],
+    },
+    { key: 'items/empty.prefab', names: ['Empty'], parts: [] },
+  ])
+})

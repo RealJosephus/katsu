@@ -4,6 +4,7 @@ import { readMakerReferences, readWardrobe } from '../formats/kk/wardrobe'
 import { readWardrobePackage, type WardrobeMember } from '../assets/wardrobePackage'
 import { readWardrobeImage } from '../assets/wardrobeImage'
 import { readBundleExports, type BundleObjectRef } from '../assets/bundleObject'
+import { readWardrobePrefab } from '../scene/wardrobePrefab'
 import { readMakerCurves } from '../assets/makerCurves'
 import type { EyePattern } from '../formats/kk/eyePatterns'
 import { readMakerEyes } from '../assets/makerEyes'
@@ -83,6 +84,7 @@ export type Request =
   | { kind: 'makerReferences'; source: Snapshot; format: 'card' | 'outfit' }
   | { kind: 'makerWardrobePackage'; source: Snapshot }
   | { kind: 'bundleExports'; source: Snapshot }
+  | { kind: 'makerWardrobePrefab'; source: Snapshot; name: string; selection: BundleObjectRef }
   | { kind: 'makerWardrobeImage'; source: Snapshot; member: WardrobeMember }
   | {
       kind: 'makerWardrobeTexture'
@@ -193,6 +195,15 @@ export async function execute(request: Request) {
         decodeUnityBlock,
       )
       return { kind: request.kind, directory }
+    }
+    case 'makerWardrobePrefab': {
+      const scene = await readWardrobePrefab(
+        blobSource(source.blob, source.token, source.version),
+        request.name,
+        request.selection,
+        decodeUnityBlock,
+      )
+      return { kind: request.kind, scene }
     }
     case 'makerWardrobeTexture': {
       const object = await readWardrobeTexture(

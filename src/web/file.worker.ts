@@ -36,7 +36,7 @@ worker.onmessage = async ({ data }) => {
       worker.postMessage(response, linearTransfers(response.scene))
       return
     }
-    if (response.kind === 'geometry') {
+    if (response.kind === 'geometry' || response.kind === 'makerWardrobePrefab') {
       worker.postMessage(response, sceneTransfers(response.scene))
       return
     }
