@@ -189,6 +189,51 @@ it('keeps reference scopes separate and applies options, sleeves and skirt write
   expect(next.update(status(3), clothes).subparts[2]?.root.activeInHierarchy).toBe(false)
 })
 
+it('binds jacket masks by supplier and first renderer with receiver-specific UVs', () => {
+  const top = layer(105, [], { Kind: '2' })
+  const inner = layer(210, ['o_inner_b'])
+  const coat = layer(211)
+  const bra = layer(107, ['o_bra_a'], { MabUV: '1' })
+  const { masks } = wardrobeVisibility(slots(top, null, bra), [inner, coat, null])
+  expect(masks.bodyMask.supplier).toBe(inner)
+  expect(masks.braMask.supplier).toBe(inner)
+  expect(masks.braMask.receiver).toBe(bra)
+  expect(masks.braMask.scaleOffset).toEqual([1, 2, 0, -1])
+  const first = source.parts.find((p) => p.rig.transformId === child)
+  expect(first).toBeDefined()
+  expect(masks.braMask.renderers).toEqual([first, null])
+  expect(masks.innerMask.supplier).toBe(coat)
+  expect(masks.innerMask.receiver).toBe(inner)
+  expect(masks.innerMask.renderers).toEqual([null, first])
+  expect(masks.innerMask.scaleOffset).toEqual([1, 1, 0, 0])
+  const image = {
+    srgb: true,
+    width: 1,
+    height: 1,
+    format: 'rgba8' as const,
+    pixels: Uint8Array.of(1, 2, 3, 4),
+    repeat: true,
+    anisotropy: 2,
+  }
+  const map = masks.braMask.map(image, 'forced')
+  expect(map.image).toBe(image)
+  expect(map).toMatchObject({ scaleOffset: [1, 2, 0, -1], colorSpace: 'srgb', maxAnisotropy: 8 })
+})
+
+it('selects only the sailor shirt or ordinary top for body and bra masks', () => {
+  const sailor = layer(105, [], { Kind: '1' })
+  const shirt = layer(200)
+  const { masks } = wardrobeVisibility(slots(sailor), [shirt, layer(201), layer(202)])
+  expect(masks.braMask.supplier).toBe(shirt)
+  expect(masks.bodyMask.supplier).toBe(shirt)
+  expect(masks.innerMask.supplier).toBeNull()
+  const top = layer(105)
+  const ordinary = wardrobeVisibility(slots(top))
+  expect(ordinary.masks.braMask.supplier).toBe(top)
+  expect(ordinary.masks.bodyMask.supplier).toBe(top)
+  expect(ordinary.masks.braMask.renderers).toEqual([null, null])
+})
+
 it('gates head attachments, visible hair blockers and body visibility independently', () => {
   const model = wardrobeVisibility(slots(), undefined, [
     accessory('a_n_mouth', '2'),

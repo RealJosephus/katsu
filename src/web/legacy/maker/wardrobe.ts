@@ -1,7 +1,8 @@
 import type { WardrobeRegistration } from '../../../assets/wardrobeIndex'
 import { wardrobeWeightTarget } from '../../../formats/kk/wardrobeDetail'
 import { garmentRegistration } from '../../../formats/kk/wardrobeGarment'
-import { wardrobeLayer } from '../../../scene/wardrobeLayer'
+import { wardrobeLayer, type WardrobeLayer } from '../../../scene/wardrobeLayer'
+import type { WardrobeMaskBinding } from '../../../scene/wardrobeMasks'
 import type { MakerBoneList } from '../../../scene/wardrobeBones'
 import { mountWardrobe, type WardrobeMount } from '../../../scene/wardrobeMount'
 import { materialTextureRef } from '../../../assets/materialTexture'
@@ -10,9 +11,11 @@ import {
   wardrobeTexture,
   type WardrobeMember,
   type WardrobeTarget,
+  type WardrobeUsage,
 } from '../../../assets/wardrobePackage'
 import {
   WardrobeSources,
+  type WardrobeLookup,
   type WardrobeOptions,
   type WardrobeProvider,
   type WardrobeSelection,
@@ -93,6 +96,7 @@ async function decodeTexture(
   compressed: boolean,
   signal: AbortSignal,
   selection?: BundleObjectRef,
+  sampling?: 'kkMask',
 ) {
   const { object } = await run(
     {
@@ -100,6 +104,7 @@ async function decodeTexture(
       source: bundle.source,
       name: target.asset,
       compressed,
+      ...(sampling && { sampling }),
       ...(selection && { selection }),
     },
     signal,
@@ -135,6 +140,7 @@ export function createMakerWardrobeSources(
   options: WardrobeOptions = {},
 ) {
   const assets = new Map<string, Asset>()
+  const registrations = new WeakMap<WardrobeLayer, WardrobeRegistration>()
   const archives = packages.map((asset) => {
     if (asset.format !== 'zip' || !asset.members || !asset.manifest)
       throw new Error('Select a wardrobe package with a manifest')
@@ -170,19 +176,23 @@ export function createMakerWardrobeSources(
 
   async function open(
     registration: WardrobeRegistration,
-    usage: Usage,
+    usage: WardrobeUsage,
     signal: AbortSignal,
     selection?: WardrobeSelection,
   ) {
     const result = await sources.resolve(registration, usage, signal, selection)
+    return openResolved(result, signal)
+  }
+
+  async function openResolved(result: WardrobeLookup, signal: AbortSignal) {
     signal.throwIfAborted()
-    if (result.status !== 'resolved')
+    if (result.status !== 'resolved' || !result.target)
       throw new Error(
         result.failures[0]?.message ?? 'Wardrobe resource ' + result.status + ': ' + result.path,
       )
     const binding = result.candidates[0]!
     const { provider } = binding
-    const target = registration.row[usage]
+    const target = result.target
     if (binding.kind === 'image') {
       const { source } = selected(provider)
       const { image } = await run(
@@ -206,22 +216,53 @@ export function createMakerWardrobeSources(
 
   async function texture(
     registration: WardrobeRegistration,
-    usage: Usage,
+    usage: WardrobeUsage,
     compressed: boolean,
     signal: AbortSignal,
     selection?: WardrobeSelection,
   ) {
     if (!wardrobeTexture(registration.table.category, usage))
       throw new Error('Expected a wardrobe texture')
-    const resource = await open(registration, usage, signal, selection)
+    const result = await sources.resolve(registration, usage, signal, selection)
+    return readTexture(result, usage, compressed, signal)
+  }
+
+  /** A missing supplier or a zero mask clears the material. An unresolved
+   * nonzero request must be handled before replacing the previous outfit. */
+  async function mask(
+    binding: WardrobeMaskBinding,
+    compressed: boolean,
+    signal: AbortSignal,
+    selection?: WardrobeSelection,
+  ) {
+    signal.throwIfAborted()
+    if (!binding.supplier) return null
+    const registration = registrations.get(binding.supplier)
+    if (!registration) throw new Error('Wardrobe mask belongs to a different source set')
+    const result = await sources.resolve(registration, binding.usage, signal, selection)
+    signal.throwIfAborted()
+    if (result.status === 'suppressed') return null
+    return readTexture(result, binding.usage, compressed, signal)
+  }
+
+  async function readTexture(
+    result: WardrobeLookup,
+    usage: WardrobeUsage,
+    compressed: boolean,
+    signal: AbortSignal,
+  ) {
+    const resource = await openResolved(result, signal)
     if (resource.kind === 'image') return resource
     const { binding, target, bundle } = resource
     const { ordinal, key, pathId } = binding
-    const decoded = await decodeTexture(bundle, target, compressed, signal, {
-      ordinal,
-      key,
-      pathId,
-    })
+    const decoded = await decodeTexture(
+      bundle,
+      target,
+      compressed,
+      signal,
+      { ordinal, key, pathId },
+      usage === 'main' || usage === 'thumbnail' ? undefined : 'kkMask',
+    )
     if (decoded.object.key !== binding.key || decoded.object.pathId !== binding.pathId)
       throw new Error('Wardrobe texture binding changed')
     return { ...decoded, binding }
@@ -310,9 +351,10 @@ export function createMakerWardrobeSources(
         garment,
         controller?.kind === 'clothes' ? controller.fields : undefined,
       )
+      registrations.set(layer, registration)
       return { ...instance, assignment, layer }
     }
     return { ...resource, scene, materialTexture, bind, weights, assign, mount }
   }
-  return { resolve: sources.resolve.bind(sources), open, texture, prefab }
+  return { resolve: sources.resolve.bind(sources), open, texture, mask, prefab }
 }

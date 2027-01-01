@@ -65,6 +65,9 @@ interface MakerChannelCoverage {
   readonly channels: readonly [number, number]
   readonly mask?: {
     readonly image: MakerTexture
+    /** Existing linear masks default to linear sampling. Archive masks
+     * must explicitly bind the color space of their texture. */
+    readonly colorSpace?: 'linear' | 'srgb'
     readonly scaleOffset: Color
     readonly maxAnisotropy: number
   }
@@ -315,7 +318,10 @@ export async function createMakerRenderer(
           if (
             (clothingCoverage && clothingCoverage.kind !== 'garment') ||
             inputs?.channels?.length !== 2 ||
-            (map && (!map.image || map.image.srgb || map.scaleOffset.length !== 4))
+            (map &&
+              (!map.image ||
+                (map.colorSpace ?? 'linear') !== (map.image.srgb ? 'srgb' : 'linear') ||
+                map.scaleOffset.length !== 4))
           )
             throw new Error(
               skinCoverage ? 'Invalid Maker skin coverage' : 'Invalid Maker garment coverage',

@@ -37,6 +37,80 @@ async function owner(entries: Parameters<typeof archive>[0] = []) {
   return { a, r: { source: a.source, table, row: table.rows[0]! } }
 }
 
+async function maskOwner(entries: Parameters<typeof archive>[0] = []) {
+  const bytes = Buffer.from(
+    '105\n1\n\nID,Sex,OverBodyMaskAB,OverBodyMask,OverBodyMask,OverBraMaskAB,OverBraMask\n' +
+      '7,3,shared/cloth.unity3d,Old,Blue,0,0\n' +
+      '8,1,../unsafe,Blue,Blue,shared/cloth.unity3d,../bad',
+  )
+  const a = await pack('masks', [{ name: wardrobeSheet, bytes }, ...entries])
+  const table = a.lists[0]!
+  const row = (i: number) => ({ source: a.source, table, row: table.rows[i]! })
+  return { a, first: row(0), invalid: row(1) }
+}
+
+it('resolves independent masks by profile and refuses mismatched object selections', async () => {
+  const { a, first, invalid } = await maskOwner()
+  const records = directory(28)
+  records.entries.push({ ...records.entries[0]!, key: 'Blue_low', pathId: 33n })
+  let reads = 0
+  const inspect = async () => {
+    reads++
+    return records
+  }
+  const low = new WardrobeSources([a], [base], inspect, { detail: 'low' })
+  expect((await low.resolve(first, 'braMask', signal)).status).toBe('suppressed')
+  expect((await low.resolve(invalid, 'bodyMask', signal)).status).toBe('unavailable')
+  expect((await low.resolve(invalid, 'braMask', signal)).status).toBe('unavailable')
+  await expect(low.resolve(first, 'innerMask', signal)).rejects.toThrow('supplier')
+  const fallback = new WardrobeSources([a], [base], inspect, { sex: 0 })
+  expect((await fallback.resolve(first, 'bodyMask', signal)).status).toBe('suppressed')
+  expect(reads).toBe(0)
+  const found = await low.resolve(first, 'bodyMask', signal)
+  expect(found).toMatchObject({
+    status: 'resolved',
+    path,
+    assetName: 'Blue_low',
+    target: { asset: 'Blue_low' },
+    candidates: [{ classId: 28, pathId: 33n }],
+  })
+  const high = new WardrobeSources([a], [base], inspect, {
+    detail: 'low',
+    profile: { host: 'Koikatu', plugins: new Map(), issues: [], forceHighPoly: true },
+  })
+  expect(await high.resolve(first, 'bodyMask', signal, found.candidates[0])).toMatchObject({
+    status: 'unavailable',
+    reason: 'selection',
+  })
+  expect(await high.resolve(first, 'bodyMask', signal)).toMatchObject({
+    status: 'resolved',
+    assetName: 'Blue',
+    candidates: [{ classId: 28, pathId }],
+  })
+  expect(first.row.fields[4]).toBe('Blue')
+})
+
+it('pins package mask overrides and reports duplicate local images before opening a bundle', async () => {
+  const image = { name: png, bytes: Buffer.of(1) }
+  const bundle = { name: path, bytes: Buffer.of(2) }
+  const { a, first } = await maskOwner([bundle, image])
+  const inspect = async () => {
+    throw new Error('Unexpected bundle read')
+  }
+  const source = new WardrobeSources([a], [base], inspect)
+  expect(await source.resolve(first, 'bodyMask', signal)).toMatchObject({
+    status: 'resolved',
+    path: png,
+    candidates: [{ kind: 'image', provider: { source: a.source } }],
+  })
+  const duplicates = await maskOwner([image, bundle, image])
+  const library = new WardrobeSources([duplicates.a], [base], inspect)
+  expect(await library.resolve(duplicates.first, 'bodyMask', signal)).toMatchObject({
+    status: 'unavailable',
+    reason: 'registration',
+  })
+})
+
 it('resolves model detail before pinning an export and never substitutes the high model', async () => {
   const { a, r } = await owner()
   const low = { key: 'exports/blue_low.prefab', pathId: 7n, classId: 1, fileId: 0 }

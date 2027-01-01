@@ -50,6 +50,7 @@ for (const level of ['core', 'compatibility'] as const) {
             flip = false,
             castShadows = true,
             masked = true,
+            srgb = false,
           ): MakerMesh {
             return {
               name: 'skin',
@@ -72,7 +73,16 @@ for (const level of ['core', 'compatibility'] as const) {
                     castShadows,
                     ...(masked && {
                       mask: {
-                        image,
+                        image: srgb
+                          ? {
+                              ...image,
+                              srgb: true,
+                              pixels: Uint8Array.from(
+                                [128, 187, 188, 255].flatMap((v) => [v, v, v, 255]),
+                              ),
+                            }
+                          : image,
+                        colorSpace: srgb ? ('srgb' as const) : ('linear' as const),
                         scaleOffset: flip ? ([-1, 1, 1, 0] as const) : unit,
                         maxAnisotropy: 1,
                       },
@@ -94,6 +104,7 @@ for (const level of ['core', 'compatibility'] as const) {
             mesh([1, 1], true),
             mesh([1, 1], false, false),
             mesh([1, 1], false, true, false),
+            mesh([1, 1], false, true, true, true),
           ]
           const renderer = await createMakerRenderer(d, 'rgba8unorm', meshes)
           const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC
@@ -196,6 +207,7 @@ for (const level of ['core', 'compatibility'] as const) {
         [0, 0, 1, 0],
         both,
         all,
+        green,
         green,
         all,
         red,

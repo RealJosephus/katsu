@@ -3,6 +3,7 @@ import { embeddedTable, readZipDirectory } from './zip'
 import { readZipEntry } from './zipContent'
 import { libraryPath } from '../formats/kk/pluginList'
 import { readWardrobeList } from '../formats/kk/wardrobeList'
+import type { WardrobeMask } from '../formats/kk/wardrobeGarment'
 import type { ByteSource, Span } from '../io/source'
 
 export interface WardrobeMember {
@@ -29,8 +30,10 @@ export function wardrobeImagePath(path: string, asset: string) {
   return path.replace(/\.unity3d/gi, '') + '/' + asset + '.png'
 }
 
-export function wardrobeTexture(category: number, usage: 'main' | 'thumbnail') {
-  return usage === 'thumbnail' || category === 430 || category === 431
+export type WardrobeUsage = 'main' | 'thumbnail' | WardrobeMask
+
+export function wardrobeTexture(category: number, usage: WardrobeUsage) {
+  return usage !== 'main' || category === 430 || category === 431
 }
 
 /** Index registration data only. Main and thumbnail bundles can have

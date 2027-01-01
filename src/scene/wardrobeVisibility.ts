@@ -1,5 +1,6 @@
 import type { GarmentOptions } from './garmentOptions'
 import type { WardrobeActivity, WardrobeLayer } from './wardrobeLayer'
+import { wardrobeMasks } from './wardrobeMasks'
 import { checkClothingStates, wardrobeStates } from './wardrobeState'
 
 type Layer = WardrobeLayer | null
@@ -198,6 +199,7 @@ export function wardrobeVisibility(
   return {
     links,
     states,
+    masks: wardrobeMasks(garments, subparts),
     evaluate: (status: WardrobeStatus, clothes: GarmentOptions) => evaluate(status, clothes),
   }
 }

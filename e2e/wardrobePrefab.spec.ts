@@ -3,6 +3,7 @@ import { openRuntime } from './browser'
 import { archive } from '../tests/assets/archive'
 import { controllerFixture, controllerId } from '../tests/assets/wardrobeControllerFixture'
 import { child, parent } from '../tests/assets/rigFixture'
+import { textureArchive } from '../tests/assets/textureFixture'
 import { wardrobeSheet } from '../tests/fixtures/wardrobePackage'
 
 test('opens just the chosen wardrobe prefab and transfers both renderer types from its own bundle', async ({
@@ -17,7 +18,7 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
     {
       name: wardrobeSheet,
       bytes: Buffer.from(
-        '105\n1\n\nID,Name,MainAB,MainData\n5,Coat,items/wardrobe.bundle,Coat\n6,Empty,items/wardrobe.bundle,Empty',
+        '105\n1\n\nID,Name,MainAB,MainData,OverBodyMaskAB,OverBodyMask\n5,Coat,items/wardrobe.bundle,Coat,items/cover.bundle,Mask\n6,Empty,items/wardrobe.bundle,Empty,0,0',
       ),
     },
     {
@@ -36,6 +37,22 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
         ),
       ),
       method: 8,
+    },
+    {
+      name: 'abdata/items/cover.bundle',
+      bytes: Buffer.from(
+        textureArchive(
+          undefined,
+          {
+            type: 10,
+            count: 1,
+            srgb: true,
+            pixels: Buffer.of(0, 0, 255, 255, 228, 228, 228, 228),
+          },
+          'Mask',
+          [['Mask', 3n]],
+        ),
+      ),
     },
   ]).bytes
   const result = await page.evaluate(async (data) => {
@@ -124,6 +141,25 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
           null,
         ])
         const status = { clothesState: Array<number>(9).fill(0), shoesType: 0, showAccessory: [] }
+        const { bodyMask, braMask, innerMask } = visibility.masks
+        if (
+          (await models.mask(braMask, false, signal)) ||
+          (await models.mask(innerMask, false, signal))
+        )
+          throw new Error('Expected absent mask')
+        const loaded = await models.mask(bodyMask, false, signal)
+        if (loaded?.kind !== 'texture') throw new Error('Missing body mask')
+        const map = bodyMask.map(loaded.object.texture, 'disabled')
+        if (map.colorSpace !== 'srgb' || map.maxAnisotropy !== 1 || map.image.pixels[9] !== 128)
+          throw new Error('Changed coverage mask decoding')
+        let foreign = ''
+        try {
+          await source.mask(bodyMask, false, signal)
+        } catch (error) {
+          foreign = String(error)
+        }
+        if (!foreign.includes('different source set'))
+          throw new Error('Unexpected cross-snapshot binding')
         const controls = {
           parts: [{ sleevesType: 1 }],
           hideBraOpt: [false, false],

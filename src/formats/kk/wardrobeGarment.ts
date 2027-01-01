@@ -1,4 +1,32 @@
-import { wardrobeInteger } from './wardrobeDetail'
+import { wardrobeDefault, wardrobeInteger } from './wardrobeDetail'
+
+export type WardrobeMask = 'bodyMask' | 'braMask' | 'innerMask'
+
+/** LoadAlphaMaskTexture uses the supplying garment's list, independently
+ * of the receiver's UV settings and the main prefab bundle. */
+export function garmentMask(
+  category: number,
+  columns: readonly string[],
+  fields: readonly string[],
+  usage: WardrobeMask,
+  detail: 'high' | 'low' = 'high',
+  forceHighPoly = false,
+  sex?: 0 | 1,
+) {
+  const inner = usage === 'innerMask'
+  if (inner ? category !== 211 : category !== 105 && category !== 200 && category !== 210)
+    throw new Error('Invalid wardrobe mask supplier')
+  const key = inner ? 'OverInnerMask' : usage === 'bodyMask' ? 'OverBodyMask' : 'OverBraMask'
+  const cell = (key: string) => fields[columns.lastIndexOf(key)] ?? '0'
+  const bundle = cell(key + 'AB')
+  const name = cell(key)
+  if (bundle === '0' || name === '0' || wardrobeDefault(category, columns, fields, sex)) return null
+  const requested = detail === 'low' ? name + '_low' : name
+  return {
+    bundle,
+    asset: forceHighPoly && requested.endsWith('_low') ? requested.slice(0, -4) : requested,
+  }
+}
 
 // ChangeClothesBot uses these original game IDs only when the list
 // predates HideShorts. A package's saved slot is not its runtime ID.

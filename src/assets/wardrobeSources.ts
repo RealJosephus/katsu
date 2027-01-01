@@ -1,4 +1,5 @@
 import { libraryPath } from '../formats/kk/pluginList'
+import { garmentMask, type WardrobeMask } from '../formats/kk/wardrobeGarment'
 import {
   wardrobeDefault,
   wardrobeModelName,
@@ -9,7 +10,13 @@ import { matchBundleExports, type BundleExports, type BundleObjectRef } from './
 import type { AssetPackage } from './records'
 import type { KKProfile } from './kkProfile'
 import type { WardrobeRegistration } from './wardrobeIndex'
-import { wardrobeImagePath, wardrobeTexture, type WardrobeMember } from './wardrobePackage'
+import {
+  wardrobeImagePath,
+  wardrobeTexture,
+  type WardrobeMember,
+  type WardrobeTarget,
+  type WardrobeUsage,
+} from './wardrobePackage'
 import type { ZipEntry } from './zip'
 
 export interface WardrobeArchive {
@@ -68,6 +75,7 @@ function sameProvider(provider: WardrobeProvider, selected: WardrobeProvider) {
 }
 
 export interface WardrobeLookup {
+  readonly target: WardrobeTarget | null
   readonly status: 'missing' | 'ambiguous' | 'resolved' | 'unavailable' | 'suppressed'
   readonly assetName: string
   readonly defaultSlot?: 0
@@ -172,9 +180,50 @@ export class WardrobeSources {
     return directory
   }
 
+  // Mask names depend on the active detail profile. Bind a same-package
+  // image or bundle at lookup time, preserving duplicate and broken members.
+  #maskTarget(
+    { source, table, row }: WardrobeRegistration,
+    usage: WardrobeMask,
+  ): WardrobeTarget | null {
+    const { detail, profile, sex } = this.#options
+    const request = garmentMask(
+      table.category,
+      table.columns,
+      row.fields,
+      usage,
+      detail,
+      profile?.forceHighPoly,
+      sex,
+    )
+    if (!request) return null
+    const { bundle, asset } = request
+    if (!asset.trim() || asset === '-' || !bundle.trim() || bundle === '-')
+      return { ...request, ordinals: [], issue: 'Incomplete wardrobe mask' }
+    let path: string, image: string
+    try {
+      path = 'abdata/' + libraryPath(bundle)
+      image = libraryPath(wardrobeImagePath(path, asset))
+    } catch {
+      return { ...request, ordinals: [], issue: 'Invalid wardrobe mask path' }
+    }
+    const own = (path: string) =>
+      (this.#paths.get(path) ?? []).filter((p) => p.source.token === source.token)
+    let local = own(image)
+    if (local.length) path = image
+    else local = own(path)
+    const ordinals = local.map((p) => p.member!.ordinal)
+    const target = { ...request, path, ordinals }
+    if (!local.length) return target
+    if (local.length > 1) return { ...target, issue: 'Ambiguous wardrobe mask' }
+    const provider = local[0]!
+    if (provider.issue) return { ...target, issue: provider.issue }
+    return { ...target, member: provider.member! }
+  }
+
   async resolve(
     registration: WardrobeRegistration,
-    usage: 'main' | 'thumbnail',
+    usage: WardrobeUsage,
     signal: AbortSignal,
     selection?: WardrobeSelection,
   ): Promise<WardrobeLookup> {
@@ -195,9 +244,12 @@ export class WardrobeSources {
       sheet.record.length !== table.record.length
     )
       throw new Error('Mismatched wardrobe registration')
-    const target = row[usage]
+    const target =
+      usage === 'main' || usage === 'thumbnail' ? row[usage] : this.#maskTarget(registration, usage)
     const candidates: WardrobeBinding[] = []
     const failures: { provider: WardrobeProvider; message: string }[] = []
+    if (!target)
+      return { target, status: 'suppressed', assetName: '', path: '', candidates, failures }
     const texture = wardrobeTexture(table.category, usage)
     const { detail, accessories, profile, sex } = this.#options
     const fallback = texture
@@ -215,6 +267,7 @@ export class WardrobeSources {
           profile?.forceHighPoly,
         )
     const result = {
+      target,
       candidates,
       failures,
       assetName: assetName ?? target.asset,

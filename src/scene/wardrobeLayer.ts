@@ -46,6 +46,21 @@ export function wardrobeLayer(
   }
   const parts = scene.parts.filter((p) => indices.has(p.rig.transformId))
   const lines = scene.lines?.filter((p) => indices.has(p.rig.transformId)) ?? []
+  function renderer(name: string) {
+    const owner = names.get(name)
+    if (owner === undefined) return null
+    // GetComponent<Renderer> takes the first component on this object,
+    // including disabled renderers. It does not search the descendants.
+    const renderers = [...parts, ...lines].filter((r) => r.rig.gameObjectId === owner)
+    if (!renderers.length) return null
+    const node = hierarchy.get(renderers[0]!.rig.transformId)!
+    for (const component of node.components) {
+      if (!component) continue
+      const selected = renderers.find((r) => r.rig.rendererId === component.pathId)
+      if (selected) return selected
+    }
+    return null
+  }
   function evaluate(
     active: boolean,
     layers: Readonly<Record<string, boolean>>,
@@ -86,5 +101,5 @@ export function wardrobeLayer(
       lines: lines.filter(visible),
     }
   }
-  return { garment, accessory, names: names as ReadonlyMap<string, bigint>, evaluate }
+  return { garment, accessory, names: names as ReadonlyMap<string, bigint>, renderer, evaluate }
 }

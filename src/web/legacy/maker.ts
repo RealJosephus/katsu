@@ -25,6 +25,8 @@ export {
   type WardrobeFrame,
 } from '../../scene/wardrobeVisibility'
 export type { WardrobeLayer, WardrobeActivity } from '../../scene/wardrobeLayer'
+export type { WardrobeMaskBinding } from '../../scene/wardrobeMasks'
+export type { WardrobeMask } from '../../formats/kk/wardrobeGarment'
 export {
   accessoryStates,
   wardrobeStates,

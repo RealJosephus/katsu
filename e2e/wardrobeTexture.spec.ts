@@ -17,12 +17,17 @@ test('resolves an exported wardrobe image when its object has a different intern
       bytes: Buffer.from('<manifest schema-ver="1"><guid>symbols</guid></manifest>'),
     },
     { name: wardrobeSheet, bytes: patternSheet('5,Patch,cloth/base.bundle,Tint,0,0', 431) },
+    {
+      name: 'abdata/list/characustom/jacket.csv',
+      bytes: Buffer.from('211\n1\n\nID,OverInnerMaskAB,OverInnerMask\n8,cloth/base.bundle,Tint'),
+    },
     { name: 'abdata/cloth/base.bundle', bytes: Buffer.from(bundle), method: 8 },
   ]).bytes
   const result = await page.evaluate(async (data) => {
     const path = '/web/legacy/maker.js'
     const {
       WardrobeIndex,
+      createMakerWardrobeSources,
       loadMakerWardrobePackage,
       loadMakerWardrobeTexture,
     }: typeof import('../src/web/legacy/maker') = await import(path)
@@ -40,6 +45,17 @@ test('resolves an exported wardrobe image when its object has a different intern
     const value = await loadMakerWardrobeTexture(pkg, entry, 'main', true, signal)
     if (value.kind !== 'texture') throw new Error('Expected object texture')
     const { key, pathId, objectName, texture } = value.object
+    const jacket = lib.resolve({ guid: 'symbols', category: 211, slot: 8 }).candidates[0]!
+    const sources = createMakerWardrobeSources([pkg], [])
+    const resolved = await sources.resolve(jacket, 'innerMask', signal)
+    const inner = await sources.texture(jacket, 'innerMask', true, signal, resolved.candidates[0])
+    if (
+      inner.kind !== 'texture' ||
+      inner.object.pathId !== pathId ||
+      inner.object.key !== key ||
+      inner.object.texture.pixels.some((v, i) => v !== texture.pixels[i])
+    )
+      throw new Error('Changed jacket mask export')
     return {
       key,
       pathId: String(pathId),
