@@ -232,6 +232,70 @@ it('isolates full outfit edits across duplicate characters, undo and replacement
   expect(currentValue(w.selected!, first)).toBe(first.value)
 })
 
+it('only reuses resized cards with resolved patterns on the active garment groups', async () => {
+  const outfits = Array<Uint8Array>(7).fill(coordinate())
+  const source = card('KK', outfits)
+  const asset = await inspectFile(source, 'source.png')
+  const workspace = new Workspace()
+  workspace.add([asset])
+  const slots = [
+    { part: 0, subpart: 0 },
+    { part: 0, subpart: 2 },
+  ] as const
+  const allowed = [0, 19, 201]
+  const binding = bindGarmentColors(asset, slots, new Set(allowed))
+  expect(binding.patterns).toHaveLength(4)
+  const key = 'coordinate.5.clothes.0.colorInfo.3'
+  const field = key + '.pattern'
+  const initial = binding.select(workspace)
+  expect(initial.get(key)?.patternId).toBe(19)
+  workspace.begin(field)
+  workspace.move(0)
+  expect(binding.select(workspace).get(key)?.patternId).toBe(0)
+  workspace.move(200)
+  expect(() => binding.select(workspace)).toThrow('Unresolved')
+  workspace.cancel()
+  expect(binding.select(workspace)).toEqual(initial)
+  workspace.commitFields([
+    { field, value: 201 },
+    { field: key + '.baseColor.r', value: 0.5 },
+    { field: 'status.eyesOpenMax', value: 0.125 },
+  ])
+  const current = binding.select(workspace)
+  expect(current.get(key)?.patternId).toBe(201)
+  const other = 'coordinate.5.clothes.0.colorInfo.0'
+  expect(current.get(other)).toBe(initial.get(other))
+  const live = { face: true, eyes: true, garmentColors: slots, garmentPatterns: allowed }
+  const create = async () =>
+    snapshot((await prepareCopy(source, changes(workspace.selected!))).copy)
+  const saved = await create()
+  expect(saved.size).toBe(source.size + 1)
+  expect(await matchesMakerAssembly(source, saved, undefined, live)).toBe(true)
+  expect(await matchesMakerAssembly(saved, source, undefined, live)).toBe(true)
+  for (const partial of [
+    { face: true, eyes: true, garmentColors: slots },
+    { face: true, eyes: true, garmentPatterns: allowed },
+    { ...live, garmentPatterns: [0, 19] },
+    { ...live, garmentPatterns: [201] },
+    { ...live, garmentColors: [slots[0]] },
+  ])
+    expect(await matchesMakerAssembly(source, saved, undefined, partial)).toBe(false)
+  const changedTail = snapshot(new Blob([saved.blob.slice(0, -1), Uint8Array.of(12)]))
+  expect(await matchesMakerAssembly(source, changedTail, undefined, live)).toBe(false)
+  for (const id of [
+    'coordinate.6.clothes.0.colorInfo.3.pattern',
+    'coordinate.5.clothes.1.colorInfo.3.pattern',
+  ]) {
+    workspace.commitFields([{ field: id, value: 201 }])
+    expect(await matchesMakerAssembly(source, await create(), undefined, live)).toBe(false)
+    workspace.undo()
+  }
+  workspace.undo()
+  expect(binding.select(workspace)).toEqual(initial)
+  workspace.redo()
+  expect(binding.select(workspace)).toEqual(current)
+})
+
 it('keeps incomplete, mixed and unsupported clothing layouts opaque', async () => {
   const valid = coordinate()
   const truncated = valid.slice()
@@ -242,6 +306,7 @@ it('keeps incomplete, mixed and unsupported clothing layouts opaque', async () =
     card('KK', sets),
     card('KK', [...sets, coordinate(group, '0.0.2')]),
     card('KK', [...sets, coordinate(null)]),
+    card('KK', [...sets, coordinate({ ...group, baseColor: [1, 1, 1, 1] })]),
     card('KK', [...sets, coordinate({ ...group, tiling: [0.25, 1] })]),
     card('KK', [...sets, coordinate({ ...group, patternColor: [0.25, 0.25] })]),
     card('KK', [...sets, truncated]),

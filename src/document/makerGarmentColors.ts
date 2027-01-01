@@ -31,10 +31,16 @@ export function garmentFieldIds(group: string) {
   )
 }
 
-type Dye = Pick<MakerGarmentDye, 'color' | 'patternColor' | 'scale'>
+type Dye = Pick<MakerGarmentDye, 'color' | 'patternColor' | 'scale'> & {
+  readonly patternId?: number
+}
 
 /** Resolve each active group only once even if multiple surfaces use it. */
-export function bindGarmentColors(asset: Asset, slots: readonly GarmentSlot[]) {
+export function bindGarmentColors(
+  asset: Asset,
+  slots: readonly GarmentSlot[],
+  patternIds?: ReadonlySet<number>,
+) {
   const available = makerFields(asset)
   const coordinate = asset.coordinateType
   if (coordinate === undefined || !slots.length) throw new Error('Missing Maker garment coordinate')
@@ -46,16 +52,20 @@ export function bindGarmentColors(asset: Asset, slots: readonly GarmentSlot[]) {
         throw new Error('Missing Maker garment color: ' + id)
       return field
     })
-    return { key, fields }
+    const pattern = patternIds && available.get(key + '.pattern')
+    if (patternIds && pattern?.encoding !== 'garmentPattern')
+      throw new Error('Missing Maker garment pattern: ' + key)
+    return { key, fields, pattern }
   })
   let current = new Map<string, Dye>()
   return {
     fields: controls.flatMap(({ fields }) => fields),
+    patterns: controls.flatMap(({ pattern }) => (pattern ? [pattern] : [])),
     groups,
     select(workspace: Workspace): ReadonlyMap<string, Dye> {
       if (workspace.selected?.asset !== asset) throw new Error('Unbound Maker garment colors')
       let next: Map<string, Dye> | undefined
-      for (const { key, fields } of controls) {
+      for (const { key, fields, pattern } of controls) {
         const value = (i: number) => makerValue(workspace, fields[i]!)
         const rgba = (i: number) =>
           [
@@ -67,9 +77,13 @@ export function bindGarmentColors(asset: Asset, slots: readonly GarmentSlot[]) {
         const color = rgba(0)
         const patternColor = rgba(4)
         const scale = [value(8), value(9)] as const
+        const patternId = pattern && makerValue(workspace, pattern)
+        if (patternId !== undefined && !patternIds?.has(patternId))
+          throw new Error('Unresolved Maker garment pattern ' + patternId)
         const old = current.get(key)
         if (
           old &&
+          old.patternId === patternId &&
           color.every((v, i) => v === old.color[i]) &&
           patternColor.every((v, i) => v === old.patternColor[i]) &&
           scale.every((v, i) => v === old.scale[i])
@@ -78,7 +92,7 @@ export function bindGarmentColors(asset: Asset, slots: readonly GarmentSlot[]) {
         if (![...color, ...patternColor, ...scale].every((v) => Number.isFinite(Math.fround(v))))
           throw new RangeError('Invalid Maker garment color')
         next ??= new Map(current)
-        next.set(key, { color, patternColor, scale })
+        next.set(key, { color, patternColor, scale, ...(patternId !== undefined && { patternId }) })
       }
       if (next) current = next
       return current

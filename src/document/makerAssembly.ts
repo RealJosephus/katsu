@@ -2,9 +2,17 @@ import { choicePatches } from './patterns'
 import { supportsMakerVersion } from './maker'
 import { garmentFieldIds, garmentKeys, type GarmentSlot } from './makerGarmentColors'
 import { readCard } from '../formats/kk'
+import { garmentPatternEdits } from '../formats/kk/garmentEdits'
 import { skinChannels, skinColorKeys } from '../formats/kk/skinColors'
 import { pupilKeys } from '../formats/kk/labels'
-import { PatchMismatch, verifyPatch, type Snapshot, type Replacement } from '../io/patch'
+import {
+  PatchMismatch,
+  snapshot,
+  spliceFields,
+  verifyPatch,
+  type Snapshot,
+  type Replacement,
+} from '../io/patch'
 import { blobSource, span } from '../io/source'
 
 export interface MakerLiveBindings {
@@ -15,6 +23,8 @@ export interface MakerLiveBindings {
   readonly tracking?: boolean
   readonly skinColors?: boolean
   readonly garmentColors?: readonly GarmentSlot[]
+  /** IDs resolved by the active garment binding, including zero when available. */
+  readonly garmentPatterns?: readonly number[]
   readonly shaking?: boolean
 }
 
@@ -33,9 +43,11 @@ export async function matchesMakerAssembly(
   )
     return false
   if ((live.tracking || live.shaking) && !live.pupils) return false
-  if (reference.size !== candidate.size) return false
+  if (live.garmentPatterns && !live.garmentColors) return false
+  if (reference.size !== candidate.size && !live.garmentPatterns) return false
   const read = (file: Snapshot) => readCard(blobSource(file.blob, file.token, file.version), signal)
-  const [before, after] = await Promise.all([read(reference), read(candidate)])
+  const [original, after] = await Promise.all([read(reference), read(candidate)])
+  let before = original
   if (
     before.sex === undefined ||
     before.sex !== after.sex ||
@@ -46,6 +58,42 @@ export async function matchesMakerAssembly(
   )
     return false
 
+  // Align variable-width pattern IDs first. Only the declared active groups
+  // may resize. All other fields below must still match in the resulting layout.
+  const groups = new Set<string>()
+  if (live.garmentColors) {
+    const coordinate = before.coordinateType
+    if (
+      coordinate === undefined ||
+      coordinate !== after.coordinateType ||
+      !live.garmentColors.length
+    )
+      return false
+    for (const slot of live.garmentColors)
+      for (const key of garmentKeys(coordinate, slot)) groups.add(key)
+  }
+  if (live.garmentPatterns) {
+    const available = new Set(live.garmentPatterns)
+    const ids = (card: typeof original) => new Map(card.garmentPatterns.map((f) => [f.id, f.value]))
+    const previous = ids(before),
+      next = ids(after)
+    const changes = new Map<string, number>()
+    for (const group of groups) {
+      const key = group + '.pattern'
+      const from = previous.get(key),
+        to = next.get(key)
+      if (from === undefined || to === undefined || !available.has(from) || !available.has(to))
+        return false
+      if (from !== to) changes.set(key, to)
+    }
+    if (changes.size) {
+      const input = blobSource(reference.blob, reference.token, reference.version)
+      const plan = await garmentPatternEdits(input, changes, signal)
+      reference = snapshot(spliceFields(reference, plan))
+      if (reference.size !== candidate.size) return false
+      before = await read(reference)
+    }
+  }
   const edits: Replacement[] = []
   if (live.tracking) {
     if (before.tracking.length !== 4 || after.tracking.length !== 4) return false
@@ -137,21 +185,10 @@ export async function matchesMakerAssembly(
     const count = skinChannels.length * skinColorKeys.length
     if (before.skinColors.length !== count || after.skinColors.length !== count) return false
   }
-  // Only painted groups of the active outfit are safe to reuse. Inactive
-  // outfits, pattern IDs and other slot data still participate in identity.
+  // Keep inactive outfits, unbound pattern IDs and other slot data in the identity.
   const dyes = new Set<string>()
-  if (live.garmentColors) {
-    const coordinate = before.coordinateType
-    if (
-      coordinate === undefined ||
-      coordinate !== after.coordinateType ||
-      !live.garmentColors.length
-    )
-      return false
-    for (const slot of live.garmentColors) {
-      for (const key of garmentKeys(coordinate, slot))
-        for (const id of garmentFieldIds(key)) dyes.add(id)
-    }
+  if (groups.size) {
+    for (const group of groups) for (const id of garmentFieldIds(group)) dyes.add(id)
     for (const card of [before, after]) {
       if (card.garmentColors.filter((field) => dyes.has(field.id)).length !== dyes.size)
         return false

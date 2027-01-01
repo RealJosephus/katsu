@@ -1,4 +1,5 @@
 import type { EyeTexture } from '../../../assets/makerEyes'
+import type { MakerTexture } from '../../../assets/makerTextures'
 import type { ForegroundSettings } from '../../../formats/kk/foreground'
 import { bindForegroundControls } from '../../../document/makerForeground'
 import { bindPupilControls } from '../../../document/makerPupils'
@@ -45,6 +46,8 @@ export type MakerModel = (
   readonly skinColors?: boolean
   /** Map the active outfit's clothing parts to their assembled materials. */
   readonly garmentColors?: readonly GarmentBinding[]
+  /** Resolved main images keyed by card ID. The empty pattern maps to null. */
+  readonly garmentPatterns?: ReadonlyMap<number, MakerTexture | null>
   readonly eyes?: {
     readonly catalog: MakerPatternCatalog
     readonly textures: ReadonlyMap<string, EyeTexture>
@@ -74,6 +77,8 @@ export async function mountMakerPreview(
 ) {
   signal.throwIfAborted()
   if (workspace.selected?.asset !== model.asset) throw new Error('Unbound Maker selection')
+  if (model.garmentPatterns && !model.garmentColors)
+    throw new Error('Missing Maker garment targets')
   const pose = createMakerPose(model.nodes, model.curves, model.calibration)
   const face = model.face
   const evaluate = face && bindMakerFace(face, model.meshes)
@@ -143,7 +148,13 @@ export async function mountMakerPreview(
     : undefined
   const meshes = skinColors?.meshes ?? model.meshes
   const garmentColors = model.garmentColors
-    ? bindPreviewGarments(model.asset, workspace, meshes, model.garmentColors)
+    ? bindPreviewGarments(
+        model.asset,
+        workspace,
+        meshes,
+        model.garmentColors,
+        model.garmentPatterns,
+      )
     : undefined
   const renderer = await createMakerRenderer(
     device,
@@ -338,6 +349,7 @@ export async function mountMakerPreview(
       eyeLight,
       skinColors: skinColors?.fields,
       garmentColors: garmentColors?.fields,
+      garmentPatterns: garmentColors?.patterns,
       eyeMenu: model.eyes?.catalog.eyes,
       foreground: controls?.fields,
       pupils: pupilControls?.fields,

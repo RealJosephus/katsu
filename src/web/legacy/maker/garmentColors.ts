@@ -1,7 +1,8 @@
 import { bindGarmentColors, type GarmentSlot } from '../../../document/makerGarmentColors'
+import type { MakerTexture } from '../../../assets/makerTextures'
 import type { Asset, Workspace } from '../../../document/workspace'
 import type { MakerMesh, createMakerRenderer } from '../../../gpu/maker'
-import type { MakerGarmentSource } from '../../../scene/makerGarmentBase'
+import type { MakerGarmentDye, MakerGarmentSource } from '../../../scene/makerGarmentBase'
 
 export interface GarmentBinding extends GarmentSlot {
   readonly mesh: number
@@ -15,8 +16,13 @@ export function bindPreviewGarments(
   workspace: Workspace,
   meshes: readonly MakerMesh[],
   targets: readonly GarmentBinding[],
+  patterns?: ReadonlyMap<number, MakerTexture | null>,
 ) {
-  const colors = bindGarmentColors(asset, targets)
+  const images = patterns && new Map(patterns)
+  if (images)
+    for (const [id, image] of images)
+      if (id === 0 ? image !== null : !image) throw new Error('Invalid Maker pattern image ' + id)
+  const colors = bindGarmentColors(asset, targets, images && new Set(images.keys()))
   let current = colors.select(workspace)
   type Colors = typeof current
   const assigned = new Set<string>()
@@ -40,7 +46,17 @@ export function bindPreviewGarments(
     assigned.add(key)
     const groups = colors.groups[index]!
     const paint = (values: Colors): MakerGarmentSource => {
-      const dye = (i: number) => ({ ...base.dyes[i]!, ...values.get(groups[i]!)! })
+      const dye = (i: number): MakerGarmentDye => {
+        const { patternId, ...channels } = values.get(groups[i]!)!
+        const original = base.dyes[i]!
+        if (patternId === undefined) return { ...original, ...channels }
+        if (patternId === 0) return channels
+        const image = images!.get(patternId)!
+        return {
+          ...channels,
+          pattern: { image, scaleOffset: original.pattern?.scaleOffset ?? [1, 1, 0, 0] },
+        }
+      }
       return { ...base, dyes: [dye(0), dye(1), dye(2)] }
     }
     const surfaces = model.surfaces.slice()
@@ -54,6 +70,7 @@ export function bindPreviewGarments(
   })
   return {
     fields: colors.fields,
+    patterns: colors.patterns,
     meshes: resolved,
     apply(renderer: Renderer) {
       const next = colors.select(workspace)

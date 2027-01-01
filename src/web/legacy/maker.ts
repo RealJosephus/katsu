@@ -217,7 +217,7 @@ export async function sharesMakerAssembly(
     reference.makerSex === undefined ||
     reference.makerSex !== reopened.makerSex ||
     reference.version !== reopened.version ||
-    reference.source.size !== reopened.source.size
+    (reference.source.size !== reopened.source.size && !live.garmentPatterns)
   )
     return false
   const { matches } = await run(
