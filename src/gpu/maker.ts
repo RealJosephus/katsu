@@ -1047,7 +1047,7 @@ export async function createMakerRenderer(
           pass.setBindGroup(0, shellView)
           pass.setBindGroup(1, group.group)
           pass.setBindGroup(2, attenuation!)
-          if ('skin' in group) pass.setBindGroup(3, group.skin)
+          if ('lighting' in group) pass.setBindGroup(3, group.lighting)
           pass.drawIndexed(count)
           pass.setPipeline(group.fill)
           if (shellView !== view) pass.setBindGroup(0, view)

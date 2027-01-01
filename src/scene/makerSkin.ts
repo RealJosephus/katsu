@@ -1,7 +1,7 @@
 import type { MakerSkinSource, MakerSkinMap, SkinOverlay } from './makerSkinBase'
 import type { MakerLineSettings } from './makerEyeLight'
+import type { MakerSurfaceLighting } from './makerSurface'
 
-type Vector = readonly [number, number, number, number]
 export interface MakerSkinSettings extends MakerLineSettings {
   readonly faceNormal: number
   readonly faceShadow: number
@@ -17,10 +17,9 @@ export interface MakerSkinAttributes {
 
 /** Face and body share the lighting model. The primary map and cutout
  * are bound together so depth and forward rendering cannot diverge. */
-export interface MakerSkinMaterial extends MakerSkinAttributes {
+export interface MakerSkinMaterial extends MakerSkinAttributes, MakerSurfaceLighting {
   /** Live composite. Omit only when the surface supplies a baked image. */
   readonly base?: MakerSkinSource
-  readonly receiveShadows: boolean
   readonly overlays: readonly [
     SkinOverlay | undefined,
     SkinOverlay | undefined,
@@ -32,28 +31,8 @@ export interface MakerSkinMaterial extends MakerSkinAttributes {
   readonly resizeFirst: number
   readonly firstMask: number
   readonly firstGloss: number
-  readonly detail?: MakerSkinMap
-  readonly normal?: MakerSkinMap
   readonly detailNormal?: MakerSkinMap
   readonly normalMask?: MakerSkinMap
-  readonly line?: MakerSkinMap
   readonly detailScale: number
-  readonly shadowExtend: number
   readonly lineStrength: number
-  readonly specular: Vector
-  readonly specularHeight: number
-  readonly specularPower: number
-  readonly nailPower: number
-  readonly directSpecular: number
-  readonly rimPower: number
-  readonly rimIntensity: number
-  readonly liquid?: {
-    readonly color: MakerSkinMap
-    readonly normal: MakerSkinMap
-    readonly regions: MakerSkinMap
-    /** Offset XY followed by scale ZW, before the two texture transforms. */
-    readonly tiling: Vector
-    /** Front upper/lower, back upper/lower, face. */
-    readonly amounts: readonly [number, number, number, number, number]
-  }
 }

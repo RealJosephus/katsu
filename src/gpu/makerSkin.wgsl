@@ -110,24 +110,12 @@ fn outline(v: Vertex) -> @location(0) vec4f {
     return vec4f(ink(color, shadowTint(hueSaturation(color), 0.66), green), 0.0);
 }
 
-// Reorient the second normal into the tangent frame of the first.
-fn reorient(base: vec3f, bump: vec3f) -> vec3f {
-    let t = base + vec3f(0.0, 0.0, 1.0);
-    let u = bump * vec3f(-1.0, -1.0, 1.0);
-    return t * dot(t, u) / t.z - u;
-}
-
 fn wetness(uv: vec2f, tiled: vec2f) -> f32 {
     let m = textureSample(regions, regionSampler, transform(uv, skin.regionST)).rgb;
     let w = textureSample(wetMap, wetSampler, transform(tiled, skin.wetST)).rg;
-    // The primary regions use exclusive weights. Overlaps RG and GB
-    // are separate zones with a lower threshold of 0.1.
-    let exclusive = m - max(m.gbr, m.brg);
-    let overlap = (min(m.rg, m.gb) - 0.1) / 0.9;
     let strength = max(saturate(skin.amounts) * w.r, saturate(skin.amounts - 1.0) * w.g);
-    let body = min(vec4f(exclusive, overlap.x), strength);
-    let face = min(overlap.y, max(saturate(skin.rim.w) * w.r, saturate(skin.rim.w - 1.0) * w.g));
-    return saturate(max(face, max(max(body.x, body.y), max(body.z, body.w))));
+    let face = max(saturate(skin.rim.w) * w.r, saturate(skin.rim.w - 1.0) * w.g);
+    return regionWeight(m, strength, face);
 }
 
 fn normalAt(v: Vertex, front: bool, tiled: vec2f, wet: f32) -> vec3f {

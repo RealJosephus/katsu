@@ -1,11 +1,8 @@
 import type { MakerSkinMaterial, MakerSkinSettings } from '../scene/makerSkin'
-import { createLitTextures, litVertexBuffers } from './makerLit'
-import { makerDepth } from './makerLayers'
+import { litVertexBuffers } from './makerLit'
+import { createSurfaceBindings, createSurfacePipelines, validSurfaceLighting } from './makerSurface'
 import { checkVector } from './skinInput'
 import { packSkinAttributes } from './makerSkinInput'
-import view from './makerView.wgsl?raw'
-import surface from './makerSurface.wgsl?raw'
-import shared from './makerLit.wgsl?raw'
 import shader from './makerSkin.wgsl?raw'
 
 const buffers: GPUVertexBufferLayout[] = [
@@ -20,43 +17,18 @@ const buffers: GPUVertexBufferLayout[] = [
   },
 ]
 
-export async function createSkinLighting(
+export function createSkinLighting(
   device: GPUDevice,
   camera: GPUBindGroupLayout,
   base: GPUBindGroupLayout,
   shadow: GPUBindGroupLayout,
 ) {
-  const module = device.createShaderModule({
-    code: view + surface + shared + shader,
-    label: 'Maker skin',
+  return createSurfacePipelines(device, camera, base, shadow, {
+    name: 'Maker skin',
+    shader,
+    buffers,
+    maps: 11,
   })
-  const both = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT
-  const entries: GPUBindGroupLayoutEntry[] = [{ binding: 0, visibility: both, buffer: {} }]
-  for (let i = 0; i < 11; i++) {
-    const visibility = i === 0 ? both : GPUShaderStage.FRAGMENT
-    entries.push(
-      { binding: 2 * i + 1, visibility, sampler: {} },
-      { binding: 2 * i + 2, visibility, texture: {} },
-    )
-  }
-  const material = device.createBindGroupLayout({ entries })
-  const layout = device.createPipelineLayout({ bindGroupLayouts: [camera, base, shadow, material] })
-  function pipeline(outline: boolean) {
-    return device.createRenderPipelineAsync({
-      label: 'Maker skin ' + (outline ? 'outline' : 'forward'),
-      layout,
-      vertex: { module, entryPoint: outline ? 'expand' : 'project', buffers },
-      primitive: { frontFace: 'ccw', cullMode: outline ? 'front' : 'none' },
-      fragment: {
-        module,
-        entryPoint: outline ? 'outline' : 'forward',
-        targets: [{ format: 'rgba16float' }],
-      },
-      depthStencil: makerDepth('opaque'),
-    })
-  }
-  const [line, fill] = await Promise.all([pipeline(true), pipeline(false)])
-  return { material, line, fill }
 }
 
 export function createSkinBindings(
@@ -66,22 +38,10 @@ export function createSkinBindings(
   buffer: (data: Float32Array, usage: number) => GPUBuffer,
   own: <T extends { destroy(): void }>(resource: T) => T,
 ) {
-  const { texture, black, bump } = createLitTextures(device, settings.quality, own)
-  const flat = { image: bump, scaleOffset: [1, 1, 0, 0] as const }
+  const { flat, bind } = createSurfaceBindings(device, pipelines, settings.quality, buffer, own)
   return (skin: MakerSkinMaterial, group: GPUBindGroup, vertices: number) => {
     const { overlays, liquid, normal, detailNormal, detail, normalMask, line } = skin
-    if (
-      typeof skin.receiveShadows !== 'boolean' ||
-      typeof skin.eyeMakeup !== 'boolean' ||
-      overlays.length !== 3 ||
-      skin.specular.length !== 4 ||
-      (liquid &&
-        (!liquid.color ||
-          !liquid.normal ||
-          !liquid.regions ||
-          liquid.tiling.length !== 4 ||
-          liquid.amounts.length !== 5))
-    )
+    if (!validSurfaceLighting(skin) || typeof skin.eyeMakeup !== 'boolean' || overlays.length !== 3)
       throw new Error('Invalid Maker skin material')
     const maps = [
       detail,
@@ -127,23 +87,7 @@ export function createSkinBindings(
       ...maps.flatMap((m) => m?.scaleOffset ?? [1, 1, 0, 0]),
     ])
     checkVector(params, 84, 'skin material')
-    const entries: GPUBindGroupEntry[] = [
-      { binding: 0, resource: { buffer: buffer(params, GPUBufferUsage.UNIFORM) } },
-    ]
-    for (const [i, map] of maps.entries()) {
-      const { sampler, view } = texture(map?.image ?? black)
-      entries.push(
-        { binding: i * 2 + 1, resource: sampler },
-        { binding: i * 2 + 2, resource: view },
-      )
-    }
-    return {
-      line: pipelines.line,
-      fill: pipelines.fill,
-      uv,
-      group,
-      skin: device.createBindGroup({ layout: pipelines.material, entries }),
-    }
+    return { ...bind(group, params, maps), uv }
   }
 }
 
