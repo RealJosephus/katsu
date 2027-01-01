@@ -1,4 +1,4 @@
-import { PackedReader } from './pack'
+import { readCharacterList } from './characterList'
 
 interface TextureRef {
   readonly archive: string
@@ -104,57 +104,15 @@ function pattern(id: number, get: (key: Column) => string): EyePattern {
 /** The base character list contains six more IDs than the Maker menu.
  * Keep the list keyed by ID. Display labels can differ across the two sources. */
 export function readEyePatterns(data: Uint8Array) {
-  if (data.length > 1024 * 1024) throw new RangeError('Oversized Maker eye list')
-  const reader = new PackedReader(data, 0)
-  const keys = new Map<string, number>(),
-    rows = new Map<number, string[]>()
-  function strings() {
-    if (reader.array() !== columns.length) reader.fail('Unexpected Maker eye column count')
-    return columns.map(() => reader.string())
-  }
-  const required = new Set([
-    'mark',
-    'categoryNo',
-    'distributionNo',
-    'filePath',
-    'lstKey',
-    'dictList',
-  ])
-  reader.map((key) => {
-    if (!required.delete(key)) reader.fail('Unexpected character list key')
-    switch (key) {
-      case 'mark':
-        if (reader.string() !== '\u3010ChaListData\u3011') reader.fail('Not a character list')
-        break
-      case 'categoryNo':
-        if (reader.natural() !== 2) reader.fail('Expected eye patterns')
-        break
-      case 'distributionNo':
-        if (reader.natural() !== 0) reader.fail('Expected base character list')
-        break
-      case 'filePath':
-        if (!reader.string().endsWith('/00/cha_eyeset_00.bytes'))
-          reader.fail('Unexpected eye list path')
-        break
-      case 'lstKey':
-        strings().forEach((key, i) => keys.set(key, i))
-        break
-      case 'dictList':
-        reader.naturalMap((id) => {
-          if (id >= 39) reader.fail('Unexpected Maker eye ID')
-          rows.set(id, strings())
-        })
-        break
-    }
-  })
-  reader.finish()
-  if (required.size || rows.size !== 39 || columns.some((key) => !keys.has(key)))
-    reader.fail('Incomplete Maker eye list')
-  const result = new Map<number, EyePattern>()
-  for (const [id, row] of rows)
-    result.set(
-      id,
-      pattern(id, (key) => row[keys.get(key)!]!),
-    )
-  return result
+  return readCharacterList(
+    data,
+    {
+      category: 2,
+      distribution: 0,
+      script: 'cha_eyeset_00',
+      columns,
+      ids: Array.from({ length: 39 }, (_, id) => id),
+    },
+    pattern,
+  )
 }
