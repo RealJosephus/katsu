@@ -1,5 +1,6 @@
 import { words } from './archive'
 import { controllerScript, faceController } from './faceFixture'
+import { installMaterial, paintId } from './materialFixture'
 import { characterList, textAssets } from './patternFixture'
 import { gameObjectType } from './prefabFixture'
 import { assembleScene, floats, label, pointer, sceneRecords, wing } from './sceneFixture'
@@ -64,6 +65,7 @@ export function headFixture(
     | 'foreignBone'
     | 'outsideBone'
     | 'badSlot',
+  archive?: { name: string; material: string },
 ) {
   const scene = sceneRecords()
   const { classes } = scene
@@ -195,5 +197,42 @@ export function headFixture(
   }
   const directory = bundleDirectory(entries)
   scene.objects.push({ id: 142n, index: classes.push(directory.type) - 1, data: directory.data })
-  return assembleScene(scene, [], ['archive:/shared/eyes']).bundle
+  return assembleScene(scene, [], [archive?.material ?? 'archive:/shared/eyes'], archive?.name)
+    .bundle
+}
+
+// The material file contains a decoy with the exact same PathID and name as
+// the external texture. A global or name-based lookup would bind the red one.
+export function headSurfaceFixture(fault?: 'owner' | 'shader' | 'missing' | 'class' | 'texture') {
+  const cab = (key: string) => 'CAB-' + key.repeat(32)
+  const link = (a: string, b = a) => ('archive:/' + cab(a) + '/' + cab(b)).toLowerCase()
+  const head = headFixture(undefined, {
+    name: cab('A'),
+    material: link('B', fault === 'owner' ? 'A' : 'B'),
+  })
+  const materials = sceneRecords()
+  materials.objects = materials.objects.filter((o) => o.id === 21n)
+  installMaterial(materials, {
+    textureFile: 1,
+    spareTexture: fault === 'missing' ? 999n : paintId,
+    shader: fault === 'shader' ? 0n : 48n,
+  })
+  materials.objects[0]!.id = -9007199254740995n
+  const textures = sceneRecords()
+  installMaterial(textures, {
+    image: {
+      width: 4,
+      height: 4,
+      format: 10,
+      count: 1,
+      pixels: Buffer.of(224, 7, 0, 0, 0, 0, 0, 0),
+    },
+  })
+  textures.objects = textures.objects.filter((o) => o.id === (fault === 'class' ? 21n : paintId))
+  textures.objects[0]!.id = paintId
+  return {
+    head,
+    materials: assembleScene(materials, [], [link('C')], cab('B')).bundle,
+    textures: assembleScene(textures, [], [], cab(fault === 'texture' ? 'D' : 'C')).bundle,
+  }
 }

@@ -102,6 +102,11 @@ function captureFaceEdit(workspace: Workspace, signal: AbortSignal, operation: s
   return { item, intent, check }
 }
 
+export interface MakerHeadMaterials {
+  readonly dependencies: readonly File[]
+  readonly compressed: boolean
+}
+
 /** Stage the new card and the matching rig together. The owner can resolve
  * the remaining surfaces before replacing a live assembly in one command. */
 export async function prepareMakerHeadChange(
@@ -110,9 +115,10 @@ export async function prepareMakerHeadChange(
   archive: File,
   selection: MakerHeadSelection,
   signal: AbortSignal,
+  materials?: MakerHeadMaterials,
 ) {
   const { item, intent, check } = captureFaceEdit(workspace, signal, 'head change')
-  const rig = await loadMakerHeadRig(masks, archive, selection, signal)
+  const rig = await loadMakerHeadRig(masks, archive, selection, signal, materials)
   check()
   const result = await run(
     {
@@ -428,12 +434,24 @@ export async function loadMakerHeadRig(
   head: File,
   selection: MakerHeadSelection,
   signal: AbortSignal,
+  materials?: MakerHeadMaterials,
 ) {
   signal.throwIfAborted()
   if (masks.name !== 'customshape.unity3d' || 'chara/' + head.name !== selection.prefab.archive)
     throw new Error('Select the Maker shape masks and the matching head archive')
   const result = await run(
-    { kind: 'makerHeadRig', source: snapshot(head), masks: snapshot(masks), selection },
+    {
+      kind: 'makerHeadRig',
+      source: snapshot(head),
+      masks: snapshot(masks),
+      selection,
+      ...(materials && {
+        materials: {
+          dependencies: materials.dependencies.map((d) => snapshot(d)),
+          compressed: materials.compressed,
+        },
+      }),
+    },
     signal,
   )
   signal.throwIfAborted()

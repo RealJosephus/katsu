@@ -7,6 +7,8 @@ type Options = {
   image?: { width: number; height: number; count: number; format: number; pixels: Buffer }
   shader?: bigint
   texture?: bigint
+  textureFile?: number
+  spareTexture?: bigint
   queue?: number
   queues?: string[]
   fault?: 'name' | 'default' | 'conflict' | 'shape' | 'nan' | 'flag'
@@ -109,6 +111,8 @@ export function installMaterial(scene: ReturnType<typeof sceneRecords>, options:
   } = options
   const { classes, objects } = scene
   const target = objects.find((o) => o.id === 21n)!
+  const imageLink = pointer(texture)
+  imageLink.writeInt32LE(options.textureFile ?? 0)
   classes[target.index] = materialType()
   target.data = Buffer.concat([
     label('Weave'),
@@ -122,13 +126,13 @@ export function installMaterial(scene: ReturnType<typeof sceneRecords>, options:
     label('ShadowCaster'),
     words(3),
     label('_Cloth'),
-    pointer(texture),
+    imageLink,
     floats(-1, 2, 0.5, -0.25),
     label('_Unassigned'),
     pointer(0n),
     floats(1, 1, 0, 0),
     label('_Missing'),
-    pointer(999n),
+    pointer(options.spareTexture ?? 999n),
     floats(1, 1, 0, 0),
     words(5),
     label('_Width'),

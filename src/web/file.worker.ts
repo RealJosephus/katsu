@@ -24,7 +24,13 @@ worker.onmessage = async ({ data }) => {
     if (response.kind === 'makerHeadRig') {
       const tracks = Array.from(response.head.curves.tracks.values(), (keys) => keys.buffer)
       // Face targets share their positions and blend shapes with the skinned parts.
-      worker.postMessage(response, [...sceneTransfers(response.head), ...tracks])
+      const transfers = new Set([...sceneTransfers(response.head), ...tracks])
+      if (response.head.materials) {
+        for (const slots of response.head.materials.values())
+          for (const { images } of slots)
+            for (const image of images) if (image) transfers.add(image.texture.pixels.buffer)
+      }
+      worker.postMessage(response, [...transfers])
       return
     }
     if (response.kind === 'makerFace') {

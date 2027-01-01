@@ -1,5 +1,11 @@
 import { expect, test } from '@playwright/test'
-import { headFixture, headMasks, headPose, selection } from '../tests/assets/headFixture'
+import {
+  headFixture,
+  headMasks,
+  headPose,
+  headSurfaceFixture,
+  selection,
+} from '../tests/assets/headFixture'
 import { faceCard, faceRecord } from '../tests/fixtures/facePreset'
 import { openRuntime } from './browser'
 
@@ -86,6 +92,50 @@ test('keeps the active prefab, expression targets and curve buffers together thr
     expect.stringContaining('AbortError'),
   ])
 })
+test('transfers shared materials and both same-named images from their own files', async ({
+  page,
+}) => {
+  await openRuntime(page)
+  const { head, materials, textures } = headSurfaceFixture()
+  const result = await page.evaluate(
+    async ({ head, masks, materials, textures, choice }) => {
+      const path = '/web/legacy/maker.js'
+      const { loadMakerHeadRig }: typeof import('../src/web/legacy/maker') = await import(path)
+      const file = (bytes: number[], name: string) => new File([Uint8Array.from(bytes)], name)
+      const archive = file(head, 'bo_head_50.unity3d')
+      const axes = file(masks, 'customshape.unity3d')
+      const dependencies = [file(materials, 'shared.unity3d'), file(textures, 'images.unity3d')]
+      const { signal } = new AbortController()
+      const rows = []
+      for (const compressed of [true, false]) {
+        const rig = await loadMakerHeadRig(axes, archive, choice, signal, {
+          dependencies,
+          compressed,
+        })
+        const slots = rig.parts.map((p) => rig.materials!.get(p.rig.rendererId)![0]!)
+        const first = slots[0]!
+        rows.push([
+          slots.every((s) => s === first),
+          first.shader.name,
+          first.images.map((image) => (image ? [...image.texture.pixels.slice(0, 4)] : null)),
+        ])
+      }
+      return rows
+    },
+    {
+      head: [...head],
+      materials: [...materials],
+      textures: [...textures],
+      masks: [...headMasks()],
+      choice: selection(201),
+    },
+  )
+  expect(result).toEqual([
+    [true, 'Example/Fabric', [[224, 7, 0, 0], null, [0, 248, 0, 0]]],
+    [true, 'Example/Fabric', [[0, 255, 0, 255], null, [255, 0, 0, 255]]],
+  ])
+})
+
 test('stages a verified head without dropping edits and rejects stale or cancelled commits', async ({
   page,
 }) => {

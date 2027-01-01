@@ -85,7 +85,8 @@ export function mountMakerHead(
       const transform = indices.get(part.rig.transformId)!
       const geometry = skin.skin()
       const expression = expressions.get(id)
-      return [id, { part, transform, geometry, expression }]
+      const materials = head.materials?.get(id)
+      return [id, { part, transform, geometry, expression, materials }]
     }),
   )
   return { nodes, root, indices, joints, renderers, target }

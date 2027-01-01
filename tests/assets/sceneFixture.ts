@@ -123,8 +123,8 @@ function payload(type: number, id: bigint, bytes: Buffer) {
   }
 }
 
-function wrap(file: Uint8Array) {
-  const name = Buffer.from('CAB-wings\0')
+function wrap(file: Uint8Array, cab: string) {
+  const name = Buffer.from(cab + '\0')
   const directory = Buffer.alloc(54 + name.length)
   directory.writeUInt32BE(1, 16)
   directory.writeUInt32BE(file.length, 20)
@@ -168,6 +168,7 @@ export function assembleScene(
   { prefix, classes, objects }: ReturnType<typeof sceneRecords>,
   scripts: readonly bigint[] = [],
   externals: readonly string[] = [],
+  cab = 'CAB-wings',
 ) {
   prefix.writeUInt32LE(classes.length, prefix.length - 4)
   const typesAndCount = Buffer.concat([prefix, ...classes, word(objects.length)])
@@ -200,7 +201,7 @@ export function assembleScene(
   const file = new Uint8Array(
     Buffer.concat([metadata, Buffer.alloc(start - metadata.length), ...blocks]),
   )
-  return { file, bundle: wrap(file) }
+  return { file, bundle: wrap(file, cab) }
 }
 
 /** Two mirrored wings, sharing a pivot and hinge in opposite slot orders. */

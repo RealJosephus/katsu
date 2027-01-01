@@ -91,7 +91,13 @@ export type Request =
   | { kind: 'makerEyes'; source: Snapshot; eyes: readonly EyePattern[]; compressed: boolean }
   | { kind: 'makerTextures'; source: Snapshot; names: readonly string[]; compressed: boolean }
   | { kind: 'makerFace'; source: Snapshot }
-  | { kind: 'makerHeadRig'; source: Snapshot; masks: Snapshot; selection: MakerHeadSelection }
+  | {
+      kind: 'makerHeadRig'
+      source: Snapshot
+      masks: Snapshot
+      selection: MakerHeadSelection
+      materials?: { dependencies: readonly Snapshot[]; compressed: boolean }
+    }
   | { kind: 'makerPatterns'; source: Snapshot; characters: Snapshot }
   | { kind: 'makerGarmentPatterns'; source: Snapshot; distribution: number }
   | { kind: 'makerWardrobe'; source: Snapshot; format: 'card' | 'outfit' }
@@ -359,12 +365,18 @@ export async function execute(request: Request) {
       return { kind: request.kind, textures }
     }
     case 'makerHeadRig': {
-      const { masks, selection } = request
+      const { masks, selection, materials } = request
       const head = await readMakerHeadRig(
         blobSource(source.blob, source.token, source.version),
         blobSource(masks.blob, masks.token, masks.version),
         selection,
         decodeUnityBlock,
+        undefined,
+        materials && {
+          dependencies: materials.dependencies.map((d) => blobSource(d.blob, d.token, d.version)),
+          compressed: materials.compressed,
+          expand: decodeTexture,
+        },
       )
       return { kind: request.kind, head }
     }
