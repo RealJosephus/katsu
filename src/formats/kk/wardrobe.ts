@@ -48,18 +48,20 @@ const scalar = (reader: PackedReader) => reader.float()
 const vector = array(3, scalar)
 const rgba = array(4, scalar)
 const pair = array(2, flag)
-const dye = record({
-  baseColor: rgba,
-  pattern: integer,
-  patternColor: rgba,
-  tiling: array(2, scalar),
-})
+const dye = record(
+  { baseColor: rgba, pattern: integer, patternColor: rgba, tiling: array(2, scalar) },
+  { offset: array(2, scalar), rotate: scalar },
+)
 const garment = record(
   { id: integer, colorInfo: array(4, dye), emblemeId: integer },
   { emblemeId2: integer, hideOpt: pair, sleevesType: integer },
 )
 const clothes = record({
-  version: version('0.0.1'),
+  version(reader) {
+    const value = reader.string()
+    if (value !== '0.0.1' && value !== '0.0.2') return reader.fail('Unsupported clothing version')
+    return value
+  },
   parts: array(9, garment),
   subPartsId: array(3, integer),
   hideBraOpt: pair,
@@ -101,11 +103,7 @@ const makeup = record({
 
 const status = record({
   version: version('0.0.0'),
-  coordinateType(reader) {
-    const index = reader.natural()
-    if (index >= 7) reader.fail('Invalid active outfit')
-    return index
-  },
+  coordinateType: (reader) => reader.natural(),
   shoesType(reader) {
     const shoes = reader.natural()
     if (shoes > 1) reader.fail('Invalid shoe selection')
@@ -144,6 +142,18 @@ function coordinate(source: Origin, bytes: Uint8Array, offset: number) {
     return { ...data, range }
   }
   const clothing = section(clothes)
+  // Converted cards can keep the original clothing payload under a new marker.
+  // Validate the embedded layout even when the version follows the parts.
+  for (const part of clothing.parts) {
+    for (const group of part.colorInfo) {
+      const transformed = clothing.version === '0.0.2'
+      if (
+        (group.offset !== undefined) !== transformed ||
+        (group.rotate !== undefined) !== transformed
+      )
+        throw new Error('Inconsistent dye transform for clothing version ' + clothing.version)
+    }
+  }
   const items = section(accessories)
   const enabled = bytes[pos++]
   if (enabled !== 0 && enabled !== 1) throw new Error('Invalid coordinate makeup flag')
@@ -176,7 +186,8 @@ export async function readWardrobe(
   }
   const start = await pngEnd(source, signal)
   const { edition, blocks } = await readCardEnvelope(source, start, signal)
-  if (edition !== 'KK' && edition !== 'KK SP') throw new Error('Unsupported wardrobe edition')
+  if (edition !== 'KK' && edition !== 'KK SP' && edition !== 'KKS')
+    throw new Error('Unsupported wardrobe edition')
   const sets = blocks.find((block) => block.name === 'Coordinate')!
   const state = blocks.find((block) => block.name === 'Status')!
   if (
@@ -187,10 +198,12 @@ export async function readWardrobe(
   )
     throw new Error('Unsupported wardrobe blocks')
   const reader = new PackedReader(await source.read(sets.offset, sets.length, signal), sets.offset)
-  const outfits = array(7, (input) => {
-    const bytes = input.binary()
-    return coordinate(source, bytes, input.offset - bytes.length)
-  })(reader)
+  const count = reader.array()
+  if (count !== 4 && count !== 7) reader.fail('Unsupported outfit count')
+  const outfits = Array.from({ length: count }, () => {
+    const bytes = reader.binary()
+    return coordinate(source, bytes, reader.offset - bytes.length)
+  })
   reader.finish()
   const current = new PackedReader(
     await source.read(state.offset, state.length, signal),
@@ -198,5 +211,6 @@ export async function readWardrobe(
   )
   const settings = status(current)
   current.finish()
-  return { format, outfits, status: settings }
+  if (settings.coordinateType >= count) current.fail('Invalid active outfit')
+  return { format, edition, outfits, status: settings }
 }

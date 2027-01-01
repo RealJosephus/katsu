@@ -3,6 +3,46 @@ import { sampleOutfit } from '../tests/fixtures/outfit'
 import { wardrobeCard, wardrobeCoordinate } from '../tests/fixtures/wardrobe'
 import { openRuntime } from './browser'
 
+test('reads a four-outfit KKS wardrobe without enabling KK-only edits', async ({ page }) => {
+  await openRuntime(page)
+  const bytes = wardrobeCard({
+    edition: 'KKS',
+    count: 4,
+    transforms: true,
+    status: { coordinateType: 3 },
+  })
+  const result = await page.evaluate(async (data) => {
+    const path = '/web/legacy/maker.js'
+    const { loadMakerWardrobe }: typeof import('../src/web/legacy/maker') = await import(path)
+    const { Workspace, openFiles } = window.runtime
+    const { signal } = new AbortController()
+    const file = new File([Uint8Array.from(data)], 'Character.png')
+    const { loaded, errors } = await openFiles(new Workspace(), [file], signal)
+    if (errors.length) throw errors[0]!.cause
+    const asset = loaded[0]!
+    const saved = await loadMakerWardrobe(asset, signal)
+    if (saved.format !== 'card') throw new Error('Expected character')
+    const active = saved.outfits[saved.status.coordinateType]!
+    const group = active.clothes.parts[8]!.colorInfo[3]!
+    return {
+      edition: saved.edition,
+      count: saved.outfits.length,
+      activeId: active.clothes.parts[8]!.id,
+      offset: group.offset,
+      rotate: group.rotate,
+      writable: asset.fields.filter((f) => f.id.startsWith('coordinate.')).length,
+    }
+  }, Array.from(bytes))
+  expect(result).toEqual({
+    edition: 'KKS',
+    count: 4,
+    activeId: 308,
+    offset: [0.125, -0.75],
+    rotate: 0.375,
+    writable: 0,
+  })
+})
+
 test('reads saved outfit slots in the worker and keeps source ranges separate after edits', async ({
   page,
 }) => {

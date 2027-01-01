@@ -67,9 +67,51 @@ it('locates the same saved slots in standalone outfits after a length-changing r
   expect(record.makeup.paintColor).toEqual(before.outfits[0]!.makeup.paintColor)
 })
 
+it('reads dye transforms by clothing version even after a character edition conversion', async () => {
+  for (const edition of ['KKS', 'KK'] as const) {
+    for (const count of [4, 7]) {
+      const source = memorySource(
+        wardrobeCard({
+          edition,
+          count,
+          transforms: true,
+          status: { coordinateType: count - 1 },
+        }),
+      )
+      const saved = await readWardrobe(source, 'card')
+      if (saved.format !== 'card') throw new Error('Expected character')
+      expect(saved.edition).toBe(edition)
+      expect(saved.outfits).toHaveLength(count)
+      expect(saved.status.coordinateType).toBe(count - 1)
+      for (const outfit of saved.outfits) {
+        expect(outfit.clothes.version).toBe('0.0.2')
+        for (const part of outfit.clothes.parts)
+          for (const group of part.colorInfo) {
+            expect(group.offset).toEqual([0.125, -0.75])
+            expect(group.rotate).toBe(0.375)
+          }
+      }
+    }
+  }
+  const converted = await readWardrobe(memorySource(wardrobeCard({ edition: 'KKS' })), 'card')
+  expect(converted.outfits).toHaveLength(7)
+  expect(converted.outfits[0]!.clothes.version).toBe('0.0.1')
+  const original = converted.outfits[0]!.clothes.parts[0]!.colorInfo[0]!
+  expect(original).not.toHaveProperty('offset')
+  expect(original).not.toHaveProperty('rotate')
+})
+
 it('rejects malformed or unsupported records without exposing a partial wardrobe', async () => {
   const read = (bytes: Uint8Array) => readWardrobe(memorySource(bytes), 'card')
-  await expect(read(wardrobeCard({ edition: 'KKS' }))).rejects.toThrow(/edition/)
+  const unknown = wardrobeCard({ edition: 'KKS' })
+  unknown[Buffer.from(unknown).indexOf('CharaSun') + 5] = 88
+  await expect(read(unknown)).rejects.toThrow(/marker/)
+  await expect(read(wardrobeCard({ edition: 'KKS', transforms: true, count: 4 }))).rejects.toThrow(
+    /active outfit/,
+  )
+  await expect(read(wardrobeCard({ edition: 'KKS', transforms: true, count: 6 }))).rejects.toThrow(
+    /outfit count/,
+  )
   for (const status of [
     { coordinateType: 7 },
     { shoesType: 2 },
@@ -81,6 +123,8 @@ it('rejects malformed or unsupported records without exposing a partial wardrobe
   const check = (outfit: Uint8Array) => read(wardrobeCard({ outfit }))
   for (const options of [
     { clothes: { version: '0.0.2' } },
+    { transforms: true, clothes: { version: '0.0.1' } },
+    { clothes: { version: '0.0.3' } },
     { clothes: { subPartsId: [1, 2] } },
     { item: { id: 2147483648 } },
     { item: { type: -2147483649 } },
