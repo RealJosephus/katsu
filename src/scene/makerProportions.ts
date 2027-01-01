@@ -36,7 +36,10 @@ export function bindMakerProportions(
   const right = offset('cf_s_hand_R')
   const head = offset('cf_s_head')
   const neck = offset('cf_s_neck')
-  const targets = new Set([height, left, right, head, neck])
+  const pelvis = offset('cf_d_kokan')
+  const shoulderLeft = offset('cf_d_shoulder_L')
+  const shoulderRight = offset('cf_d_shoulder_R')
+  const targets = new Set([height, left, right, head, neck, pelvis, shoulderLeft, shoulderRight])
   const correction = sex === 0 ? f(0.91) : 1
 
   function track(name: string, channels: readonly (readonly [number, readonly number[]])[]) {
@@ -62,6 +65,7 @@ export function bindMakerProportions(
     [2, [6]],
     [3, [2, 8]],
   ])
+  track('cf_a_dan', [[25, [2]]])
   const shape = bindMakerBodyShape((name) => {
     const k = offset(name)
     if (targets.has(k)) throw new Error('Duplicate Maker proportion joint: ' + name)
@@ -93,6 +97,12 @@ export function bindMakerProportions(
       local[neck + 2] = f(collar[2]!)
       local.set([0, 0, 0, 1], neck + 3)
       shape(factors, local)
+
+      // The high-poly controller restores these three axes after every
+      // Animator evaluation, even when no shape control has changed.
+      local[pelvis + 2] = f(factors.get('cf_a_dan')![2]!)
+      local[shoulderLeft] = f(-0.01563369)
+      local[shoulderRight] = f(0.01560147)
     },
   }
 }

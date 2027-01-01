@@ -8,6 +8,7 @@ const f = Math.fround
 const identity = Float32Array.of(0, 0, 0, 0, 0, 0, 1, 1, 1, 1)
 function fixture() {
   const names = ['cf_n_height', 'cf_s_hand_R', 'cf_s_head', 'cf_s_neck', 'cf_s_hand_L']
+  names.push('cf_d_kokan', 'cf_d_shoulder_L', 'cf_d_shoulder_R')
   names.push('cf_s_spine01', 'cf_s_spine02', 'cf_s_spine03', 'cf_s_waist01', 'cf_s_waist02')
   for (const side of ['L', 'R']) {
     for (const part of [
@@ -53,6 +54,7 @@ function fixture() {
   track('cf_a_head', 1, [6, 7, 8], (i) => [i === 1 ? 0.75 : 4, 1, 1 + i / 24])
   track('cf_a_neck', 2, [6], (i) => [1 + i / 24])
   track('cf_a_neck', 3, [2, 8], (i) => [i / 24, 1 - i / 48])
+  track('cf_a_dan', 25, [2], (i) => [i / 48])
   // Independent masks for the high-poly trunk and limbs. Keep every
   // synthetic track neutral except the components set in each test.
   function bind(name: string, control: number, ...axes: number[]) {
@@ -143,6 +145,30 @@ it('samples the original height, hand, head and neck tracks before building worl
     expect(after.local[37]).toBe(f(0.75 * f(1.055) * factor))
     expect(pose(values)).toEqual(first)
   }
+})
+
+it('restores the pelvis depth and asymmetric shoulder offsets while preserving other axes', () => {
+  const { nodes, body, curves, values } = fixture()
+  const slots = ['cf_d_kokan', 'cf_d_shoulder_L', 'cf_d_shoulder_R'].map((name) =>
+    body.nodes.get(name)!,
+  )
+  for (const i of slots) nodes[i]!.local.set([10, 20, 30])
+  const pose = createMakerPose(nodes, curves, [], { body, sex: 0 })
+  const positions = () => {
+    const { local } = pose(values)
+    return slots.map((i) => Array.from(local.slice(i * 10, i * 10 + 3)))
+  }
+  values[25] = 0.75
+  const first = positions()
+  expect(first).toEqual([
+    [10, 20, 0.375],
+    [f(-0.01563369), 20, 30],
+    [f(0.01560147), 20, 30],
+  ])
+  values[25] = -0.25
+  expect(positions()[0]).toEqual([10, 20, -0.125])
+  values[25] = 0.75
+  expect(positions()).toEqual(first)
 })
 
 it('combines height, girth, waist and side-specific tracks without overwriting unowned axes', () => {
