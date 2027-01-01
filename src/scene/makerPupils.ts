@@ -1,5 +1,6 @@
 import { pupilKeys, type PupilKey } from '../formats/kk/labels'
 import type { EyeRates } from './makerGaze'
+import { makerLerp as lerp } from './makerMath'
 
 type Transform = readonly [number, number, number, number]
 export interface PupilTransforms {
@@ -43,11 +44,6 @@ export function advancePupilShake(
   }
   if (!Number.isFinite(timer)) throw new RangeError('Maker pupil clock overflow')
   return { timer, scale }
-}
-
-function lerp(from: number, to: number, amount: number) {
-  // Keep the intermediate product until Lerp returns the interpolated float.
-  return f(f(from) + (f(to) - f(from)) * Math.min(1, Math.max(0, f(amount))))
 }
 
 /** Face shape 33 rotates the two iris textures in opposite directions.

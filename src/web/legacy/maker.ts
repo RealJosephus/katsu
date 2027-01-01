@@ -8,7 +8,12 @@ import {
   type FaceLayerLists,
 } from '../../formats/kk/faceLayers'
 import type { GarmentPattern } from '../../formats/kk/garmentPatterns'
-import type { AppearanceLists, AppearanceResource, DetailChoice } from '../../formats/kk/appearance'
+import type {
+  AppearanceLists,
+  AppearanceResource,
+  DetailChoice,
+  HeadChoice,
+} from '../../formats/kk/appearance'
 import type { MakerSkinDetails } from './maker/skinDetails'
 import type { PackageInput } from '../../assets/catalog'
 import { changes, type Asset, type Workspace } from '../../document/workspace'
@@ -30,6 +35,7 @@ export { WardrobeIndex } from '../../assets/wardrobeIndex'
 export { createMakerBoneList, type MakerBoneList } from '../../scene/wardrobeBones'
 export { mountMakerHead } from '../../scene/makerHeadMount'
 export { bindMakerFaceLines } from '../../scene/makerFaceLines'
+export { makerFaceSource } from '../../scene/makerFaceBase'
 export { bindMakerSclera, makerScleraSource } from '../../scene/makerSclera'
 export { bindMakerIrises } from '../../scene/makerHeadIrises'
 export { makerIrisSource } from '../../scene/makerIrisBase'
@@ -388,6 +394,31 @@ export async function loadMakerAppearanceImages(
   )
 }
 
+/** Reuse the compositor across head changes. Only the main image and
+ * color mask come from the selected head's bundle. */
+export async function loadMakerFaceTemplate(
+  archive: File,
+  compressed: boolean,
+  signal: AbortSignal,
+) {
+  const { template } = await run(
+    { kind: 'makerFaceTemplate', source: snapshot(archive), compressed },
+    signal,
+  )
+  signal.throwIfAborted()
+  return template
+}
+
+export async function loadMakerHeadBase(
+  { id, main, mask }: HeadChoice,
+  archives: ReadonlyMap<string, File>,
+  compressed: boolean,
+  signal: AbortSignal,
+) {
+  const images = await loadMakerAppearanceImages(archives, [main, mask], compressed, signal)
+  return { id, main: images.get(main)!, mask: images.get(mask)! }
+}
+
 /** Resolve the current outfit and face together, including both independent
  * paint slots. An empty row clears a texture without requesting a bundle. */
 export async function loadMakerFaceMakeup(
@@ -399,7 +430,7 @@ export async function loadMakerFaceMakeup(
 ) {
   if (asset.format !== 'card') throw new Error('Expected a Maker character')
   const { makeup } = await run({ kind: 'makerFaceMakeup', source: asset.source }, signal)
-  const refs = selectMakeupLayers(lists, makeup)
+  const { first, second, ...refs } = selectMakeupLayers(lists, makeup)
   const images = await loadMakerAppearanceImages(
     archives,
     Object.values(refs).filter((ref) => ref !== null),
@@ -407,6 +438,16 @@ export async function loadMakerFaceMakeup(
     signal,
   )
   const get = (ref: AppearanceResource | null) => (ref ? images.get(ref)! : null)
+  // The paint compositor uses both the color and alpha palettes of BC3.
+  const selected = [first, second].filter((ref) => ref !== null)
+  const paints = await loadImages(
+    archives,
+    new Map(selected.map((ref) => [ref, ref])),
+    compressed,
+    signal,
+    'face paint',
+    'kkMask',
+  )
   return {
     makeup,
     textures: {
@@ -415,7 +456,7 @@ export async function loadMakerFaceMakeup(
       lip: get(refs.lip),
       lipLine: get(refs.lipLine),
       mole: get(refs.mole),
-      paints: [get(refs.first), get(refs.second)] as const,
+      paints: [first && paints.get(first)!, second && paints.get(second)!] as const,
     },
   }
 }

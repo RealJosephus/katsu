@@ -6,6 +6,8 @@ import { readMakerHeadRig } from '../../src/scene/makerHead'
 import { mountMakerHead } from '../../src/scene/makerHeadMount'
 import type { HeadMaterial } from '../../src/scene/makerHeadMaterials'
 import { bindMakerFaceLines } from '../../src/scene/makerFaceLines'
+import { faceTemplate } from '../../src/scene/makerFaceTemplate'
+import { makerFaceSource } from '../../src/scene/makerFaceBase'
 import { bindMakerSclera } from '../../src/scene/makerSclera'
 import { bindMakerIrises } from '../../src/scene/makerHeadIrises'
 import { bindMakerSpecialEyes } from '../../src/scene/makerSpecialEyes'
@@ -157,8 +159,110 @@ async function fixture() {
   add(12n, 'cf_O_gag_eye_01', 0, slot('toon_textureanimation', 2902))
   add(13n, 'cf_Ohitomi_L02', 0, slot('toon_eye_lod0', 2902))
   add(14n, 'cf_Ohitomi_R02', 0, slot('toon_eye_lod0', 2902))
-  return { mounted, lineMaps, tooth }
+  return { mounted, lineMaps, tooth, base }
 }
+
+it('uses the compositor mask, transforms and placement with the selected head and active paints', async () => {
+  const { base, lineMaps } = await fixture()
+  const { material, shader } = base
+  const properties: typeof shader.properties = []
+  function key(name: string, type: number) {
+    const property = properties.push({ ...shader.properties[0]!, name, type, dimension: 2 }) - 1
+    return { name, property }
+  }
+  const names = [
+    '_MainTex',
+    '_ColorMask',
+    '_Texture3',
+    '_Texture4',
+    '_Texture5',
+    '_Texture6',
+    '_Texture7',
+    '_paintmask',
+  ]
+  const textures = names.map((name, i) => ({
+    ...key(name, 4),
+    value: {
+      ...material.textures[name === '_paintmask' ? 0 : 1]!.value,
+      scaleOffset: [1, 1, 0, i / 16] as const,
+    },
+  }))
+  const colors = ['_tex4uv', '_tex5uv'].map((name, i) => ({
+    ...key(name, 1),
+    value: [0.5, i, 0.125, -4] as const,
+  }))
+  const entry = {
+    shader: { ...shader, name: 'Shader Forge/create_head', properties },
+    material: { ...material, queue: 2000, textures, colors },
+    images: names.map((n) => (n === '_paintmask' ? base.images[0]! : null)),
+  }
+  const template = faceTemplate(entry)
+  expect(template.paintMask.image).toBe(base.images[0]!.texture)
+  expect(template.paintMask.scaleOffset).toEqual([1, 1, 0, 7 / 16])
+  const head = { id: 200, main: lineMaps.eyebrow, mask: lineMaps.shadow }
+  const selection = {
+    makeup: {
+      headId: 200,
+      cheekId: 1,
+      cheekColor: skin,
+      lipLineId: 2,
+      lipLineColor: skin,
+      moleId: 1,
+      moleColor: skin,
+      moleLayout: [0.75, 0.5, -1, 0.25],
+      paintId: [1, 201],
+      paintColor: [features.eyebrowColor, skin],
+      paintLayout: [
+        [-0.5, 1.5, 1.5, 0.825],
+        [0.5, 0, 0, -0.5],
+      ],
+    },
+    textures: {
+      cheek: lineMaps.upper,
+      lipLine: lineMaps.lower,
+      mole: lineMaps.shadow,
+      paints: [lineMaps.upper, lineMaps.lower],
+    },
+  } as const
+  const skinColors = { skinMainColor: skin, skinSubColor: features.eyelineColor }
+  const source = makerFaceSource(template, head, selection, skinColors)
+  expect(source.primary).toBe(skin)
+  expect(source.secondary).toBe(skinColors.skinSubColor)
+  expect(source.main.image).toBe(head.main)
+  expect(source.mask?.image).toBe(head.mask)
+  expect(source.lip?.image).toBe(selection.textures.lipLine)
+  expect(source.cheek?.adjustment).toBe(colors[0]!.value)
+  expect(source.lip?.adjustment).toBe(colors[1]!.value)
+  expect(source.paints[0]?.scaleOffset).toEqual([1, 1, 0, 2 / 16])
+  expect(source.paints[1]?.scaleOffset).toEqual([1, 1, 0, 6 / 16])
+  expect(source.paints[0]?.placement).toEqual([0.25, Math.fround(-0.3), -1, -0.8225001096725464])
+  expect(source.paints[1]?.placement).toEqual([0, Math.fround(0.3), 1, -8])
+  expect(source.paints[0]?.color[0]).toBeCloseTo(0.214041, 6)
+  expect(source.mole).toMatchObject({ offset: [-0.125, 0], size: Math.fround(0.175) })
+  const empty = { ...selection, textures: { ...selection.textures, cheek: null } }
+  expect(() => makerFaceSource(template, head, empty, skinColors)).toThrow('face image')
+  expect(
+    makerFaceSource(
+      template,
+      head,
+      { ...empty, makeup: { ...empty.makeup, cheekId: 0 } },
+      skinColors,
+    ).cheek,
+  ).toBeUndefined()
+  expect(() => makerFaceSource(template, { ...head, id: 0 }, selection, skinColors)).toThrow(
+    'face base',
+  )
+  expect(() => faceTemplate({ ...entry, images: entry.images.map(() => null) })).toThrow('map')
+  const unexpected = {
+    ...entry,
+    images: [base.images[0]!, ...entry.images.slice(1)],
+    material: {
+      ...entry.material,
+      textures: [{ ...textures[0]!, value: material.textures[0]!.value }, ...textures.slice(1)],
+    },
+  }
+  expect(() => faceTemplate(unexpected)).toThrow('Unexpected Maker face template texture')
+})
 
 it('keeps independent iris paints and shares only the selected highlights', async () => {
   const { mounted, lineMaps } = await fixture()

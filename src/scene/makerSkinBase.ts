@@ -33,6 +33,7 @@ interface FaceLayer extends SkinOverlay {
 export interface MakerFaceBase extends SkinSource {
   readonly kind: 'face'
   readonly cheek?: FaceLayer
+  /** Lip line only. Lipstick is a separate overlay in the lighting pass. */
   readonly lip?: FaceLayer
   /** The mole has no rotation. */
   readonly mole?: SkinOverlay & {

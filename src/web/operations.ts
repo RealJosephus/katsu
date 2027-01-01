@@ -29,6 +29,7 @@ import { readMakerNeck } from '../assets/makerNeck'
 import { readMakerGaze } from '../assets/makerGaze'
 import { readMakerFace } from '../assets/makerFace'
 import { readMakerHeadRig, type MakerHeadSelection } from '../scene/makerHead'
+import { readMakerFaceTemplate } from '../scene/makerFaceTemplate'
 import { readKKProfile, type PluginHost } from '../assets/kkProfile'
 import type { PackageInput } from '../assets/catalog'
 import { inspectFile, inspectMember, prepareCopy } from '../document/files'
@@ -93,6 +94,7 @@ export type Request =
   | { kind: 'makerPreset'; source: Snapshot; sex: 0 | 1 }
   | { kind: 'makerFaceFeatures'; source: Snapshot }
   | { kind: 'makerFaceMakeup'; source: Snapshot }
+  | { kind: 'makerFaceTemplate'; source: Snapshot; compressed: boolean }
   | { kind: 'makerFaceLayers'; source: Snapshot; additional: Snapshot }
   | { kind: 'makerAppearance'; source: Snapshot; additional: Snapshot }
   | { kind: 'makerFaceReset'; source: Snapshot; name: string; list: Snapshot; archive: Snapshot }
@@ -198,6 +200,15 @@ export async function execute(request: Request) {
       return { kind: request.kind, features: await readMakerFaceFeatures(source) }
     case 'makerFaceMakeup':
       return { kind: request.kind, makeup: await readMakerFaceMakeup(source) }
+    case 'makerFaceTemplate': {
+      const template = await readMakerFaceTemplate(
+        blobSource(source.blob, source.token, source.version),
+        decodeUnityBlock,
+        request.compressed,
+        (format, bytes, width, height) => decodeTexture(format, bytes, width, height, 'kkMask'),
+      )
+      return { kind: request.kind, template }
+    }
     case 'makerFaceLayers':
     case 'makerAppearance': {
       const scripts = (file: Snapshot, names: readonly string[]) =>

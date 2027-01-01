@@ -37,29 +37,38 @@ struct Layers {
 @group(0) @binding(15) var moleSampler: sampler;
 @group(0) @binding(16) var mole: texture_2d<f32>;
 
+// Preserve the two rounding points before rotation. Recentering first
+// changes which texels the original paint pass samples.
+fn scaleAt(uv: vec2f, placement: vec4f) -> vec2f {
+    let radius = 2.0 - 2.0 * placement.w;
+    return fma(uv + placement.xy, vec2f(radius + radius), vec2f(0.5 - radius));
+}
+
 fn place(uv: vec2f, placement: vec4f) -> vec2f {
     let angle = placement.z * 6.28318530718;
     let c = cos(angle);
     let s = sin(angle);
-    let local = (uv + placement.xy - 0.5) * (4.0 * (1.0 - placement.w));
+    let local = scaleAt(uv, placement) - 0.5;
     return mat2x2f(c, -s, s, c) * local + 0.5;
 }
 
 fn adjust(uv: vec2f, shape: vec4f) -> vec2f {
-    return (uv + shape.xy - 1.0) * (1.0 - shape.zw) + 0.5;
+    let scale = 1.0 - shape.zw;
+    return fma(uv + shape.xy, scale, -scale) + 0.5;
 }
 
-fn over(background: vec3f, color: vec4f, amount: f32) -> vec3f {
-    return mix(background, color.rgb, color.a * amount);
+fn over(background: vec3f, texel: vec4f, tint: vec4f, amount: f32) -> vec3f {
+    let delta = fma(texel.rgb, tint.rgb, -background);
+    return fma(vec3f(texel.a * tint.a * amount), delta, background);
 }
 
 fn paint(uv: vec2f, color: vec3f) -> vec3f {
     let gate = textureSample(paintMask, paintSampler, transform(uv, layers.paintST)).r;
     let u = transform(place(uv, layers.paint1), layers.firstST);
     let v = transform(place(uv, layers.paint2), layers.secondST);
-    let a = textureSample(first, firstSampler, u) * layers.first;
-    let b = textureSample(second, secondSampler, v) * layers.second;
-    return over(over(color, a, gate), b, gate);
+    let a = textureSample(first, firstSampler, u);
+    let b = textureSample(second, secondSampler, v);
+    return over(over(color, a, layers.first, gate), b, layers.second, gate);
 }
 
 @fragment
@@ -71,12 +80,13 @@ fn face(p: Pixel) -> @location(0) vec4f {
     let color = image * max(primary * secondary, vec3f(m.b));
     let u = transform(adjust(p.uv, layers.cheekUV), layers.cheekST);
     let v = transform(adjust(p.uv, layers.lipUV), layers.lipST);
-    let a = textureSample(cheek, cheekSampler, u) * layers.cheek;
-    let b = textureSample(lip, lipSampler, v) * layers.lip;
-    let dyed = paint(p.uv, over(over(color, a, 1.0), b, 1.0));
-    let mark = transform(place(p.uv, layers.moleUV), layers.moleST);
-    let spot = textureSample(mole, moleSampler, mark) * layers.mole;
-    return vec4f(over(dyed, spot, 1.0), 1.0);
+    let a = textureSample(cheek, cheekSampler, u);
+    let b = textureSample(lip, lipSampler, v);
+    let baseColor = over(over(color, a, layers.cheek, 1.0), b, layers.lip, 1.0);
+    let dyed = paint(p.uv, baseColor);
+    let mark = transform(scaleAt(p.uv, layers.moleUV), layers.moleST);
+    let spot = textureSample(mole, moleSampler, mark);
+    return vec4f(over(dyed, spot, layers.mole, 1.0), 1.0);
 }
 
 @fragment

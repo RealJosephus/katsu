@@ -298,6 +298,7 @@ test('resolves enabled outfit makeup from the staged card and loads shared paint
         makeup,
         errors,
         shared: textures.paints[0] === textures.paints[1],
+        paintAlpha: textures.paints[0]?.pixels[3],
         maps: [
           textures.eyeshadow,
           textures.lip,
@@ -321,7 +322,18 @@ test('resolves enabled outfit makeup from the staged card and loads shared paint
       base: [...characterLists([...faceLayerLists()])],
       extra: [...characterLists([...faceLayerLists(true)])],
       tint: [...textureArchive(undefined, undefined, 'Main_4')],
-      paint: [...textureArchive(undefined, undefined, 'Main_201')],
+      paint: [
+        ...textureArchive(
+          undefined,
+          {
+            type: 12,
+            count: 1,
+            srgb: true,
+            pixels: Buffer.of(0, 255, 2, 0, 0, 0, 0, 0, 255, 255, 0, 0, 0, 0, 0, 0),
+          },
+          'Main_201',
+        ),
+      ],
     },
   )
   expect(result.makeup).toMatchObject({
@@ -336,6 +348,8 @@ test('resolves enabled outfit makeup from the staged card and loads shared paint
     ],
   })
   expect(result.shared).toBe(true)
+  // The face paint uses the reference BC3 palette, including opacity.
+  expect(result.paintAlpha).toBe(48)
   expect(result.maps).toEqual(['rgba8', 'rgba8', 'rgba8', null, null, 'rgba8', 'rgba8'])
   expect(result.errors).toEqual([
     expect.stringContaining('mt_face_paint_50'),
