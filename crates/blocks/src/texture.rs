@@ -84,7 +84,7 @@ impl Texture {
 }
 
 // Match the RGB palette measured on the D3D11 reference adapter for KK
-// coverage masks. The two sides of the clip threshold can be one unit
+// masks. The two sides of the clip threshold can be one unit
 // apart. Ordinary archive expansion retains its original interpolation.
 fn mask_mix(a: u32, b: u32, green: bool, midpoint: bool) -> u32 {
     if green {
@@ -144,8 +144,21 @@ fn bc3(data: &[u8], coverage: bool, pixels: &mut [u32; 16]) {
     alpha[1] = u32::from(data[1]);
     alpha[7] = 255;
     let count = if alpha[0] > alpha[1] { 7 } else { 5 };
-    for i in 1..count {
-        alpha[i as usize + 1] = ((count - i) * alpha[0] + i * alpha[1]) / count;
+    if coverage {
+        // The reference sampler uses fixed-point interpolation with
+        // symmetric weights. Iris compositing also uses the alpha channel.
+        let weights: &[u32] = if count == 7 {
+            &[289, 578, 892, 1156, 1470, 1759]
+        } else {
+            &[385, 770, 1278, 1663]
+        };
+        for (i, &weight) in weights.iter().enumerate() {
+            alpha[i + 2] = ((2048 - weight) * alpha[0] + weight * alpha[1] + 1024) >> 11;
+        }
+    } else {
+        for i in 1..count {
+            alpha[i as usize + 1] = ((count - i) * alpha[0] + i * alpha[1]) / count;
+        }
     }
     // Two groups of eight 3-bit indices keep all 48 bits intact on wasm32.
     let (halves, _) = pixels.as_chunks_mut::<8>();
@@ -181,5 +194,20 @@ mod tests {
         }
         assert!(Texture::new(0x107, 16, 4, 4).is_err());
         assert!(Texture::new(0x103, 8, 4, 4).is_err());
+    }
+
+    #[test]
+    fn mask_alpha_interpolates_both_endpoint_orders_and_preserves_explicit_values() {
+        for (a, b, expected) in [
+            (0, 255, [0, 255, 48, 96, 159, 207, 0, 255]),
+            (255, 0, [255, 0, 219, 183, 144, 111, 72, 36]),
+            (64, 64, [64, 64, 64, 64, 64, 64, 0, 255]),
+        ] {
+            let mut data = [0; 16];
+            data[..5].copy_from_slice(&[a, b, 0x88, 0xc6, 0xfa]);
+            let mut pixels = [0; 16];
+            bc3(&data, true, &mut pixels);
+            assert_eq!(pixels.map(|p| p >> 24)[..8], expected);
+        }
     }
 }

@@ -180,6 +180,27 @@ it('preserves the reference mask interpolation separately from archive colors', 
   expect([...texture('bc3', bc3, 4, 1).slice(8)]).toEqual([85, 85, 85, 192, 170, 170, 170, 192])
 })
 
+it('matches BC3 mask opacity without changing ordinary archive expansion', async () => {
+  const { texture } = await createDecoders(wasm)
+  for (const [a, b, values] of [
+    [249, 102, [249, 102, 228, 208, 185, 166, 143, 123]],
+    [28, 237, [28, 237, 67, 107, 158, 198, 0, 255]],
+  ] as const) {
+    const bytes = bc3Block(a, b)
+    const alpha = (sampling?: 'kkMask') =>
+      [...texture('bc3', bytes, 4, 4, sampling)].filter((_, i) => i % 4 === 3)
+    expect(alpha('kkMask')).toEqual([...values, ...values])
+    const n = a > b ? 7 : 5
+    const archive = [
+      a,
+      b,
+      ...Array.from({ length: n - 1 }, (_, i) => Math.floor(((n - 1 - i) * a + (i + 1) * b) / n)),
+      ...(n === 5 ? [0, 255] : []),
+    ]
+    expect(alpha()).toEqual([...archive, ...archive])
+  }
+})
+
 it('bounds texture dimensions and requires an exact compressed payload before decoding', async () => {
   const { texture } = await createDecoders(wasm)
   const data = bc3Block(1, 2)
