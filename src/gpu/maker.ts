@@ -124,6 +124,7 @@ export interface MakerMesh extends SkinSource {
 }
 
 interface Part {
+  coverage?: Map<number, GPUBuffer>
   skinBases?: Map<number, (source: MakerSkinSource) => void>
   garmentBases?: Map<number, (source: MakerGarmentSource) => void>
   eyelineShadow?: GPUBuffer
@@ -837,8 +838,13 @@ export async function createMakerRenderer(
         const colors = await texture(palette?.map, true)
         const tintBuffer = buffer(
           params,
-          GPUBufferUsage.UNIFORM | (layer === 'eyelineShadow' ? GPUBufferUsage.COPY_DST : 0),
+          GPUBufferUsage.UNIFORM |
+            (channels || layer === 'eyelineShadow' ? GPUBufferUsage.COPY_DST : 0),
         )
+        if (channels) {
+          part.coverage ??= new Map()
+          part.coverage.set(surfaceIndex, tintBuffer)
+        }
         if (layer === 'eyelineShadow') part.eyelineShadow = tintBuffer
         const group = device.createBindGroup({
           layout: pipelines.surface,
@@ -1190,6 +1196,21 @@ export async function createMakerRenderer(
       if (!update) throw new Error('Missing Maker garment base')
       update(source)
     }
+    /** Both the visible surface and its shadow caster use this uniform.
+     * Only the two channel controls change during a clothing transition. */
+    function updateCoverage(
+      slot: number,
+      channels: MakerChannelCoverage['channels'],
+      surfaceIndex = 0,
+    ) {
+      signal?.throwIfAborted()
+      if (disposed) throw new Error('Inactive Maker renderer')
+      const target = parts[slot]?.coverage?.get(surfaceIndex)
+      if (!target) throw new Error('Missing Maker coverage channels')
+      const values = Float32Array.from(channels)
+      checkVector(values, 2, 'coverage channels')
+      queue.writeBuffer(target, (surfaceFloats - 4) * Float32Array.BYTES_PER_ELEMENT, values)
+    }
     function updateEyelineShadow(slot: number, tint: Color) {
       signal?.throwIfAborted()
       if (disposed) throw new Error('Inactive Maker renderer')
@@ -1204,6 +1225,7 @@ export async function createMakerRenderer(
       drawShadows,
       updateSkin,
       updateGarment,
+      updateCoverage,
       updateEyelineShadow,
       hasAnimatedItems,
       destroy,

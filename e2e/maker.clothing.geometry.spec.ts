@@ -94,7 +94,15 @@ for (const level of ['core', 'compatibility'] as const) {
           usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
         })
         const frames = []
-        for (const slot of meshes.keys()) {
+        const changes = [
+          [0, 1],
+          [1, 0],
+          [0, 0],
+          [1, 1],
+        ] as const
+        for (const slot of [...meshes.keys(), ...changes.map(() => 4)]) {
+          const next = changes[frames.length - meshes.length]
+          if (next) renderer.updateCoverage(slot, next)
           const hidden = new Set(meshes.keys())
           hidden.delete(slot)
           renderer.drawShadows(
@@ -134,7 +142,22 @@ for (const level of ['core', 'compatibility'] as const) {
           })
           read.unmap()
         }
-        renderer.destroy()
+        const writeErrors = []
+        for (const write of [
+          () => renderer.updateCoverage(2, [1, 1]),
+          () => renderer.updateCoverage(4, [NaN, 0]),
+          () => renderer.updateCoverage(4, [1, 1], 1),
+          () => {
+            renderer.destroy()
+            renderer.updateCoverage(4, [1, 1])
+          },
+        ]) {
+          try {
+            write()
+          } catch (e) {
+            writeErrors.push(String(e))
+          }
+        }
         const errors = []
         for (const invalid of [
           mesh(garment, false, { skinCoverage: { castShadows: false, channels: [1, 1] } }),
@@ -149,7 +172,7 @@ for (const level of ['core', 'compatibility'] as const) {
             errors.push(String(e))
           }
         }
-        return { frames, errors, validation: (await d.popErrorScope())?.message }
+        return { frames, errors, writeErrors, validation: (await d.popErrorScope())?.message }
       } finally {
         d.destroy()
       }
@@ -166,7 +189,15 @@ for (const level of ['core', 'compatibility'] as const) {
         'clothing coverage',
       ].map((s) => expect.stringContaining(s)),
     )
-    expect(result.frames).toHaveLength(12)
+    expect(result.writeErrors).toEqual(
+      [
+        'Missing Maker coverage channels',
+        'Non-finite coverage channels',
+        'Missing Maker coverage channels',
+        'Inactive Maker renderer',
+      ].map((s) => expect.stringContaining(s)),
+    )
+    expect(result.frames).toHaveLength(16)
     for (const [slot, frame] of result.frames.entries()) {
       const keep = Array.from({ length: 256 }, (_, i) => {
         const x = i % 16,
@@ -179,10 +210,13 @@ for (const level of ['core', 'compatibility'] as const) {
           case 11:
           case 3:
             return false
+          case 15:
           case 4:
             return i >= 128 && x % 2 === 1 && x < 8
+          case 12:
           case 5:
             return i >= 128 && x < 8
+          case 13:
           case 6:
             return i >= 128 && x % 2 === 1
           case 7:

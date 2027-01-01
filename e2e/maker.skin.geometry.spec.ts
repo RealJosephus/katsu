@@ -104,7 +104,15 @@ for (const level of ['core', 'compatibility'] as const) {
             usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
           })
           const frames = []
-          for (const slot of meshes.keys()) {
+          const transitions = [
+            [0, 1],
+            [0, 0],
+            [1, 0],
+            [1, 1],
+          ] as const
+          for (const slot of [...meshes.keys(), ...transitions.map(() => 0)]) {
+            const next = transitions[frames.length - meshes.length]
+            if (next) renderer.updateCoverage(slot, next)
             const hidden = new Set(meshes.keys())
             hidden.delete(slot)
             renderer.drawShadows(
@@ -176,7 +184,23 @@ for (const level of ['core', 'compatibility'] as const) {
         green = [0, 0, 1, 1],
         red = [0, 1, 0, 1],
         all = [1, 1, 1, 1]
-      const masks = [both, green, red, all, green, both, red, both, [0, 0, 1, 0], both, all]
+      const masks = [
+        both,
+        green,
+        red,
+        all,
+        green,
+        both,
+        red,
+        both,
+        [0, 0, 1, 0],
+        both,
+        all,
+        green,
+        all,
+        red,
+        both,
+      ]
       expect(result.frames).toHaveLength(masks.length)
       for (const [i, frame] of result.frames.entries()) {
         const mask = masks[i]!
