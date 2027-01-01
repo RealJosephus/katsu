@@ -4,9 +4,9 @@ import type { SerializedFile } from '../assets/serialized'
 import { readMesh, type UnityMesh } from '../assets/mesh'
 import { createRigReader, type UnityRig, type PrefabHierarchy } from '../assets/rig'
 
-export interface RiggedPart {
+export interface RiggedPart<M = bigint | null> {
   readonly mesh: UnityMesh
-  readonly rig: UnityRig
+  readonly rig: UnityRig<M>
   readonly slots: readonly number[]
 }
 
@@ -14,7 +14,7 @@ export interface RiggedScene {
   readonly parts: readonly RiggedPart[]
 }
 
-export function linkPart(mesh: UnityMesh, rig: UnityRig): RiggedPart {
+export function linkPart<M>(mesh: UnityMesh, rig: UnityRig<M>): RiggedPart<M> {
   assertOrigin(mesh.range, rig.origin)
   if (mesh.pathId !== rig.meshId)
     throw new Error('Mesh does not belong to renderer ' + rig.rendererId)
@@ -44,13 +44,13 @@ export function linkPart(mesh: UnityMesh, rig: UnityRig): RiggedPart {
 type Reader = ReturnType<typeof createRigReader>
 type RigidRig = Awaited<ReturnType<Reader['rigid']>>['rig']
 
-export type PrefabPart = { readonly enabled: boolean } & (
+export type PrefabPart<M = bigint | null> = { readonly enabled: boolean } & (
   | { readonly kind: 'rigid'; readonly mesh: UnityMesh; readonly rig: RigidRig }
-  | ({ readonly kind: 'skinned' } & RiggedPart)
+  | ({ readonly kind: 'skinned' } & RiggedPart<M>)
 )
-export interface PrefabScene {
+export interface PrefabScene<M = bigint | null> {
   readonly hierarchy: PrefabHierarchy
-  readonly parts: readonly PrefabPart[]
+  readonly parts: readonly PrefabPart<M>[]
 }
 
 function meshReader(source: ByteSource, file: SerializedFile, signal?: AbortSignal) {
@@ -61,7 +61,7 @@ function meshReader(source: ByteSource, file: SerializedFile, signal?: AbortSign
     nodes = 0,
     sections = 0,
     parts = 0
-  return async (rig: UnityRig | RigidRig) => {
+  return async (rig: UnityRig<unknown> | RigidRig) => {
     let mesh = meshes.get(rig.meshId)
     if (!mesh) {
       bytes += file.objects.get(rig.meshId)!.range.length
@@ -110,24 +110,45 @@ export async function readRiggedScene(
 
 /** Keep all components, including inactive objects and script references.
  * A valid empty prefab still owns its hierarchy and has no drawable parts. */
-export async function readPrefabScene(
+export function readPrefabScene(
   source: ByteSource,
   file: SerializedFile,
   gameObjectId: bigint,
   signal?: AbortSignal,
 ): Promise<PrefabScene> {
   const reader = createRigReader(source, file)
+  return readParts(source, file, gameObjectId, reader, reader.skinned, signal)
+}
+
+/** Some character skins share materials across files. Only material slots
+ * can retain external links. The entire mesh and joint closure stays local. */
+export function readLinkedSkinPrefab(
+  source: ByteSource,
+  file: SerializedFile,
+  gameObjectId: bigint,
+  signal?: AbortSignal,
+) {
+  const reader = createRigReader(source, file)
+  return readParts(source, file, gameObjectId, reader, reader.linkedSkin, signal)
+}
+
+async function readParts<M>(
+  source: ByteSource,
+  file: SerializedFile,
+  gameObjectId: bigint,
+  reader: Reader,
+  skin: (id: bigint, signal?: AbortSignal) => Promise<{ rig: UnityRig<M>; enabled: boolean }>,
+  signal?: AbortSignal,
+): Promise<PrefabScene<M>> {
   const hierarchy = await reader.prefab(gameObjectId, signal)
-  const parts: PrefabPart[] = []
+  const parts: PrefabPart<M>[] = []
   const mesh = meshReader(source, file, signal)
   for (const node of hierarchy.nodes.values()) {
     for (const component of node.components) {
       if (!component || (component.classId !== 137 && component.classId !== 23)) continue
       const { pathId: id } = component
       const renderer =
-        component.classId === 137
-          ? await reader.skinned(id, signal)
-          : await reader.rigid(id, signal)
+        component.classId === 137 ? await skin(id, signal) : await reader.rigid(id, signal)
       const { rig, enabled } = renderer
       if (rig.transformId !== node.id || rig.gameObjectId !== node.gameObjectId)
         throw new Error('Mismatched prefab renderer ' + id)
@@ -149,7 +170,7 @@ export async function readPrefabScene(
 }
 
 /** Deduplicate shared mesh buffers before the worker gives up ownership. */
-export function sceneTransfers(scene: RiggedScene | PrefabScene) {
+export function sceneTransfers(scene: RiggedScene | PrefabScene<unknown>) {
   const transfers = new Set<ArrayBuffer>()
   for (const { mesh, rig } of scene.parts) {
     const shapes = mesh.blendShapes

@@ -1,13 +1,13 @@
 import type { HeadChoice } from '../formats/kk/appearance'
 import type { ByteSource } from '../io/source'
-import { resolveBundleObject } from './bundleObject'
-import { readControllerArchive } from './makerController'
-import { readMakerShapeProfile } from './makerCurves'
-import { resolveFace } from './makerFace'
-import { readMakerScripts } from './makerScripts'
-import { readObjectFields } from './objectFields'
-import { createRigReader } from './rig'
-import type { UnityDecoder } from './unity'
+import { resolveBundleObject } from '../assets/bundleObject'
+import { readControllerArchive } from '../assets/makerController'
+import { readMakerShapeProfile } from '../assets/makerCurves'
+import { resolveFace } from '../assets/makerFace'
+import { readMakerScripts } from '../assets/makerScripts'
+import { readObjectFields } from '../assets/objectFields'
+import type { UnityDecoder } from '../assets/unity'
+import { readLinkedSkinPrefab } from './unity'
 
 export type MakerHeadSelection = Pick<HeadChoice, 'id' | 'shape' | 'prefab'>
 
@@ -43,7 +43,7 @@ export async function readMakerHeadRig(
     async (stream, file) => {
       const root = await resolveBundleObject(stream, file, prefab.name, 1, signal)
       const animation = await resolveBundleObject(stream, file, shape, 49, signal)
-      const hierarchy = await createRigReader(stream, file).prefab(root.pathId, signal)
+      const { hierarchy, parts } = await readLinkedSkinPrefab(stream, file, root.pathId, signal)
       if (hierarchy.nodes.get(hierarchy.roots[0]!)?.name !== prefab.name)
         throw new Error('Mismatched Maker head root')
       if (file.objects.get(animation.pathId)!.range.length > 8 * 1024 * 1024)
@@ -58,14 +58,37 @@ export async function readMakerHeadRig(
       )
       const required = new Set(curves.bindings.map((b) => b.name))
       const joints = new Map<string, bigint>()
+      // Only this branch is replaced by the character's existing bones.
+      // Renderer transforms remain attached to the selected prefab.
+      const skeleton = new Map<string, bigint>()
+      const bones = new Set<bigint>()
       for (const node of hierarchy.nodes.values()) {
-        if (!required.has(node.name)) continue
-        if (joints.has(node.name)) throw new Error('Ambiguous Maker head transform: ' + node.name)
-        joints.set(node.name, node.id)
+        if (node.name === 'cf_J_N_FaceRoot') {
+          if (node.parent !== hierarchy.roots[0]) throw new Error('Invalid Maker face skeleton')
+        } else if (node.parent === null || !bones.has(node.parent)) continue
+        if (skeleton.has(node.name)) throw new Error('Ambiguous Maker head transform: ' + node.name)
+        skeleton.set(node.name, node.id)
+        bones.add(node.id)
+        if (required.has(node.name)) joints.set(node.name, node.id)
       }
       if (joints.size !== required.size) throw new Error('Missing Maker head transform')
-      const face = await resolveFace(stream, file, signal, hierarchy)
-      return { id, root, animation, hierarchy, joints, curves, face }
+      const renderers = new Set<bigint>()
+      for (const part of parts) {
+        if (part.kind !== 'skinned') throw new Error('Unsupported Maker head renderer')
+        const { transformId, rootBone, bones: slots } = part.rig
+        if (
+          renderers.has(transformId) ||
+          bones.has(transformId) ||
+          rootBone === null ||
+          !bones.has(rootBone) ||
+          slots.some((id) => id === null || !bones.has(id))
+        )
+          throw new Error('Invalid Maker head skin binding')
+        renderers.add(transformId)
+      }
+      const meshes = new Map(parts.map(({ rig, mesh }) => [rig.rendererId, mesh]))
+      const face = await resolveFace(stream, file, signal, { hierarchy, meshes })
+      return { id, root, animation, hierarchy, parts, skeleton, joints, curves, face }
     },
     signal,
   )

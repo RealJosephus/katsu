@@ -1,5 +1,5 @@
 import { assertOrigin, type ByteSource } from '../io/source'
-import { readMesh, type BlendShapes } from './mesh'
+import { readMesh, type BlendShapes, type UnityMesh } from './mesh'
 import {
   controllerCandidates,
   makerController,
@@ -37,8 +37,9 @@ export async function resolveFace(
   stream: ByteSource,
   file: SerializedFile,
   signal?: AbortSignal,
-  prefab?: PrefabHierarchy,
+  scope?: { hierarchy: PrefabHierarchy; meshes: ReadonlyMap<bigint, UnityMesh> },
 ): Promise<MakerFace> {
+  const prefab = scope?.hierarchy
   const signature = { field: 'EyesCtrl', type: 'FBSCtrlEyes', script: 'FaceBlendShape' }
   const root = prefab?.nodes.get(prefab.roots[0]!)
   async function controller() {
@@ -123,7 +124,10 @@ export async function resolveFace(
       throw new Error('Invalid face renderer at PathID ' + rendererId)
     budget -= file.objects.get(meshId)!.range.length
     if (budget < 0) throw new RangeError('Maker face mesh budget exceeded')
-    const { name, positions, blendShapes: shapes } = await readMesh(stream, file, meshId, signal)
+    const mesh = scope ? scope.meshes.get(rendererId) : await readMesh(stream, file, meshId, signal)
+    if (!mesh || mesh.pathId !== meshId) throw new Error('Missing Maker face geometry')
+    assertOrigin(stream, mesh.range)
+    const { name, positions, blendShapes: shapes } = mesh
     const channels = new Map<number, FaceControl>()
     for (const { control, patterns } of bindings)
       for (const { close, open } of patterns)

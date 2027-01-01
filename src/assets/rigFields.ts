@@ -180,6 +180,22 @@ function fields(
     pointer(field: string, type: keyof typeof targets) {
       return pointer(section(field, 'PPtr<' + type + '>').start, field, type)
     },
+    materialLinks() {
+      const { count, start, element } = vector('m_Materials', 'PPtr<Material>')
+      if (element.node.byteSize !== 12) fail('m_Materials', 'Invalid material pointer')
+      return Object.freeze(
+        Array.from({ length: count }, (_, i) => {
+          const field = 'm_Materials[' + i + ']'
+          const at = start + i * 12
+          const fileId = view.getInt32(at, little)
+          if (fileId === 0) return pointer(at, field, 'Material')
+          const pathId = view.getBigInt64(at + 4, little)
+          const external = file.externals[fileId - 1]
+          if (!external || pathId === 0n) fail(field, 'Invalid external material reference')
+          return Object.freeze({ fileId, pathId, external })
+        }),
+      )
+    },
     pointers(field: string, type: keyof typeof targets) {
       const pair = type === 'Component'
       const { count, start, element } = vector(field, pair ? 'ComponentPair' : 'PPtr<' + type + '>')

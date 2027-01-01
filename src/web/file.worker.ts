@@ -23,7 +23,8 @@ worker.onmessage = async ({ data }) => {
     }
     if (response.kind === 'makerHeadRig') {
       const tracks = Array.from(response.head.curves.tracks.values(), (keys) => keys.buffer)
-      worker.postMessage(response, [...faceTransfers(response.head.face), ...tracks])
+      // Face targets share their positions and blend shapes with the skinned parts.
+      worker.postMessage(response, [...sceneTransfers(response.head), ...tracks])
       return
     }
     if (response.kind === 'makerFace') {

@@ -1,5 +1,5 @@
 import type { MakerPatternCatalog } from '../../assets/makerPatterns'
-import type { MakerHeadSelection } from '../../assets/makerHead'
+import type { MakerHeadSelection } from '../../scene/makerHead'
 import type { MakerTexture } from '../../assets/makerTextures'
 import type { GarmentPattern } from '../../formats/kk/garmentPatterns'
 import type { AppearanceLists, AppearanceResource, DetailChoice } from '../../formats/kk/appearance'

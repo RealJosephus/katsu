@@ -35,7 +35,19 @@ export function selection(id: 200 | 201) {
 // Each exported root owns a controller and three expression targets.
 // Both subtrees use exactly the same joint names and the same two meshes.
 export function headFixture(
-  fault?: 'target' | 'ambiguous' | 'root' | 'animation' | 'tracks' | 'duplicate' | 'missing',
+  fault?:
+    | 'target'
+    | 'ambiguous'
+    | 'root'
+    | 'animation'
+    | 'tracks'
+    | 'duplicate'
+    | 'missing'
+    | 'file'
+    | 'empty'
+    | 'foreignBone'
+    | 'outsideBone'
+    | 'badSlot',
 ) {
   const scene = sceneRecords()
   const { classes } = scene
@@ -72,34 +84,20 @@ export function headFixture(
     )
     const duplicate = fault === 'ambiguous' && id === 200
     if (duplicate) scene.objects.push({ id: root + 401n, index: ctrlType, data: ctrl.data })
-    const children = Array.from({ length: 59 }, (_, i) => pointer(root + 101n + BigInt(i)))
-    for (let i = 0; i <= 59; i++) {
-      const object = root + BigInt(i),
-        transform = object + 100n
-      const components = [pointer(transform)]
-      let name = i ? 'joint' + (i - 1) : prefab.name
-      if (!i) {
-        components.push(pointer(root + 400n))
-        if (duplicate) components.push(pointer(root + 401n))
-        if (fault === 'root' && id === 200) name = 'Other'
-      } else if (i <= 3) {
-        components.push(pointer(object + 200n))
-        scene.objects.push({
-          id: object + 200n,
-          index: 2,
-          data: Buffer.concat([
-            words(1),
-            pointer(object),
-            pointer(i === 2 ? 44n : 43n),
-            words(0, 0, 0),
-            pointer(0n),
-          ]),
-        })
-      }
-      if (id === 200 && i === 59) {
-        if (fault === 'duplicate') name = 'joint0'
-        if (fault === 'missing') name = 'extra'
-      }
+    const error = id === 200 ? fault : undefined
+    const base = root + 100n
+    const skeleton = base + 60n
+    const joints = Array.from({ length: 59 }, (_, i) => base + 1n + BigInt(i))
+    const meshes = [base + 61n, base + 62n, base + 63n]
+    function node(
+      object: bigint,
+      transform: bigint,
+      name: string,
+      parent: bigint,
+      children: bigint[] = [],
+      extra: bigint[] = [],
+    ) {
+      const components = [transform, ...extra].map(pointer)
       scene.objects.push(
         {
           id: object,
@@ -118,15 +116,57 @@ export function headFixture(
           data: Buffer.concat([
             pointer(object),
             floats(0, 0, 0, 1, 1, 1, 0, 0, 0, 1),
-            ...(i
-              ? [words(0), pointer(root + 100n)]
-              : [words(children.length), ...children, pointer(0n)]),
+            words(children.length),
+            ...children.map(pointer),
+            pointer(parent),
           ]),
         },
       )
     }
+    node(
+      root,
+      base,
+      error === 'root' ? 'Other' : prefab.name,
+      0n,
+      [skeleton, ...meshes],
+      duplicate ? [root + 400n, root + 401n] : [root + 400n],
+    )
+    node(root + 60n, skeleton, 'cf_J_N_FaceRoot', base, joints)
+    for (const [i, joint] of joints.entries()) {
+      let name = 'joint' + i
+      if (i === 58 && error === 'duplicate') name = 'joint0'
+      if (i === 58 && error === 'missing') name = 'extra'
+      node(root + 500n + BigInt(i), joint, name, skeleton)
+    }
+    for (const [i, transform] of meshes.entries()) {
+      const object = root + 1n + BigInt(i)
+      const renderer = object + 200n
+      node(object, transform, 'skin' + i, base, [], [renderer])
+      const link = pointer(error === 'empty' ? 0n : -9007199254740995n)
+      link.writeInt32LE(error === 'file' ? 2 : 1)
+      let first = joints[i]!
+      if (error === 'foreignBone') first = 201101n
+      if (error === 'outsideBone') first = meshes[0]!
+      if (error === 'badSlot') first = 0n
+      scene.objects.push({
+        id: renderer,
+        index: 2,
+        data: Buffer.concat([
+          words(1),
+          pointer(object),
+          pointer(i === 1 ? 44n : 43n),
+          words(2),
+          pointer(first),
+          pointer(joints[0]!),
+          words(1),
+          link,
+          words(0),
+          pointer(skeleton),
+        ]),
+      })
+    }
   }
   const directory = bundleDirectory(entries)
   scene.objects.push({ id: 142n, index: classes.push(directory.type) - 1, data: directory.data })
-  return assembleScene(scene).bundle
+  return assembleScene(scene, [], ['archive:/shared/eyes']).bundle
 }

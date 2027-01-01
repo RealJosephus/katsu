@@ -27,6 +27,11 @@ test('keeps the active prefab, expression targets and curve buffers together thr
           binding.keys[0],
           Number(rig.face.targets[0]!.objectId),
           rig.face.targets[0]!.positions.length > 0,
+          rig.parts.length,
+          rig.parts[0]!.mesh.blendShapes === rig.face.targets[0]!.shapes,
+          rig.parts[2]!.mesh.positions === rig.face.targets[0]!.positions,
+          rig.parts[1]!.mesh.inverseBind.length,
+          rig.parts[1]!.rig.materials[0],
         ])
       }
       const failures = []
@@ -49,9 +54,10 @@ test('keeps the active prefab, expression targets and curve buffers together thr
       choices: [selection(200), selection(201)],
     },
   )
+  const link = expect.objectContaining({ fileId: 1, pathId: -9007199254740995n })
   expect(result.rows).toEqual([
-    [200, 200000, 1, 'joint0', true, 2, 200001, true],
-    [201, 201000, 2, 'joint0', true, 3, 201001, true],
+    [200, 200000, 1, 'joint0', true, 2, 200001, true, 3, true, true, 32, link],
+    [201, 201000, 2, 'joint0', true, 3, 201001, true, 3, true, true, 32, link],
   ])
   expect(result.failures).toEqual([
     expect.stringContaining('matching head archive'),

@@ -167,6 +167,7 @@ export function sceneRecords() {
 export function assembleScene(
   { prefix, classes, objects }: ReturnType<typeof sceneRecords>,
   scripts: readonly bigint[] = [],
+  externals: readonly string[] = [],
 ) {
   prefix.writeUInt32LE(classes.length, prefix.length - 4)
   const typesAndCount = Buffer.concat([prefix, ...classes, word(objects.length)])
@@ -188,7 +189,8 @@ export function assembleScene(
     table,
     word(scripts.length),
     ...scripts.map(pointer),
-    word(0),
+    word(externals.length),
+    ...externals.map((path) => Buffer.concat([Buffer.alloc(21), Buffer.from(path + '\0')])),
     Buffer.alloc(1),
   ])
   const start = Math.ceil(metadata.length / 16) * 16

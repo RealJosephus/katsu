@@ -28,14 +28,14 @@ export interface PrefabHierarchy extends UnityHierarchy {
   readonly nodes: ReadonlyMap<bigint, PrefabNode>
 }
 
-export interface UnityRig {
+export interface UnityRig<Material = bigint | null> {
   readonly origin: Origin
   readonly rendererId: bigint
   readonly meshId: bigint
   readonly gameObjectId: bigint
   readonly transformId: bigint
   readonly rootBone: bigint | null
-  readonly materials: readonly (bigint | null)[]
+  readonly materials: readonly Material[]
   readonly blendShapeWeights: Float32Array
   /** File state before assignment. Mesh bounds and the live renderer's
    * pose-dependent local bounds are separate quantities. */
@@ -63,10 +63,10 @@ function rotation(values: ArrayLike<number>, id: bigint): Quaternion {
   return Object.freeze([x, y, z, w])
 }
 
-function evaluate(
-  rig: Omit<UnityRig, 'world' | 'rendererWorld'>,
+function evaluate<M>(
+  rig: Omit<UnityRig<M>, 'world' | 'rendererWorld'>,
   matrices: Map<bigint, Float64Array>,
-): UnityRig {
+): UnityRig<M> {
   const world = jointPalette(rig.nodes, rig.bones, matrices)
   const renderer = matrices.get(rig.transformId)
   if (!renderer) throw new Error('Missing renderer Transform ' + rig.transformId)
@@ -209,7 +209,12 @@ export function createRigReader(source: ByteSource, file: SerializedFile) {
     return nodes
   }
 
-  async function skinned(rendererId: bigint, signal?: AbortSignal) {
+  type Fields = Awaited<ReturnType<typeof fields>>
+  async function readSkin<M>(
+    rendererId: bigint,
+    links: (renderer: Fields) => readonly M[],
+    signal?: AbortSignal,
+  ) {
     signal?.throwIfAborted()
     check()
     const renderer = await fields(rendererId, 'SkinnedMeshRenderer', signal)
@@ -221,7 +226,7 @@ export function createRigReader(source: ByteSource, file: SerializedFile) {
     const meshId = required(renderer.pointer('m_Mesh', 'Mesh'), 'Mesh', rendererId)
     const rootBone = renderer.pointer('m_RootBone', 'Transform')
     const bones = renderer.pointers('m_Bones', 'Transform')
-    const materials = renderer.pointers('m_Materials', 'Material')
+    const materials = links(renderer)
     const blendShapeWeights = renderer.weights()
     const owner = await gameObject(gameObjectId, signal)
     if (!owner.components.includes(rendererId))
@@ -249,6 +254,12 @@ export function createRigReader(source: ByteSource, file: SerializedFile) {
       matrices,
     )
     return { rig, enabled: renderer.flag('m_Enabled') }
+  }
+  function skinned(rendererId: bigint, signal?: AbortSignal) {
+    return readSkin(rendererId, (f) => f.pointers('m_Materials', 'Material'), signal)
+  }
+  function linkedSkin(rendererId: bigint, signal?: AbortSignal) {
+    return readSkin(rendererId, (f) => f.materialLinks(), signal)
   }
   async function read(rendererId: bigint, signal?: AbortSignal): Promise<UnityRig> {
     return (await skinned(rendererId, signal)).rig
@@ -392,7 +403,7 @@ export function createRigReader(source: ByteSource, file: SerializedFile) {
     signal?.throwIfAborted()
     return { origin, roots: Object.freeze(roots), nodes }
   }
-  return { read, hierarchy, ancestors, prefab, skinned, rigid }
+  return { read, hierarchy, ancestors, prefab, skinned, linkedSkin, rigid }
 }
 
 export async function readRig(
