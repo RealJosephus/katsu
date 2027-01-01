@@ -2,6 +2,12 @@ import type { MakerTexture } from '../assets/makerTextures'
 import type { Point } from './camera'
 import { clamp } from './lookMath'
 
+export interface MakerLineSettings {
+  readonly lineWidth: number
+  readonly line: readonly [number, number, number, number]
+  readonly quality: Parameters<typeof makerAnisotropy>[1]
+}
+
 export interface MakerEyeEnvironment {
   /** Scene shadow controls in linear space. The alpha is a signed adjustment. */
   readonly ambientShadow: readonly [number, number, number, number]

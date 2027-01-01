@@ -47,15 +47,6 @@ struct Skin {
 @group(3) @binding(21) var regionSampler: sampler;
 @group(3) @binding(22) var regions: texture_2d<f32>;
 
-fn transform(uv: vec2f, st: vec4f) -> vec2f {
-    return uv * st.xy + st.zw;
-}
-
-fn unit(v: vec3f) -> vec3f {
-    if dot(v, v) > 0.0 { return normalize(v); }
-    return vec3f(0.0);
-}
-
 struct Vertex {
     @builtin(position) @invariant clip: vec4f,
     @location(0) uv: vec2f,
@@ -105,34 +96,9 @@ fn composite(v: Vertex) -> vec3f {
     return mix(b, third.rgb, third.a * (1.0 - skin.rim.z * view.face.z));
 }
 
-fn hueSaturation(c: vec3f) -> vec2f {
-    let high = max(c.r, max(c.g, c.b));
-    let span = high - min(c.r, min(c.g, c.b));
-    if span == 0.0 { return vec2f(0.0); }
-    var sector = 4.0 + (c.r - c.g) / span;
-    if high == c.g { sector = 2.0 + (c.b - c.r) / span; }
-    if high == c.r { sector = (c.g - c.b) / span; }
-    return vec2f(fract(sector / 6.0), span / high);
-}
-
-fn tint(hue: f32, saturation: f32) -> vec3f {
-    let angle = fract(hue + vec3f(0.0, -1.0/3.0, 1.0/3.0));
-    let rgb = saturate(abs(angle * 6.0 - 3.0) - 1.0);
-    return mix(vec3f(1.0), rgb, saturation);
-}
-
-fn shadowTint(hs: vec2f) -> vec3f {
-    let pigment = 0.9 * tint(hs.x, 0.66 * hs.y);
-    let dark = 2.0 * pigment * view.shadow.rgb;
-    let light = 1.0 - 2.0 * (1.0 - pigment) * (1.0 - view.shadow.rgb);
-    return saturate(select(dark, light, pigment > vec3f(0.5)));
-}
-
 fn ink(color: vec3f, shade: vec3f, green: f32) -> vec3f {
     let dyed = color * view.ink.rgb * shade * (1.0 - 0.5 * green);
-    let dark = 2.0 * view.ink.a * dyed;
-    let light = 1.0 - 2.0 * (1.0 - view.ink.a) * (1.0 - dyed);
-    return saturate(select(dark, light, view.ink.a > 0.5)) * view.lineGain.rgb;
+    return lineColor(dyed) * view.lineGain.rgb;
 }
 
 @fragment
@@ -141,12 +107,7 @@ fn outline(v: Vertex) -> @location(0) vec4f {
     let color = composite(v);
     let green = textureSample(detail, detailSampler, transform(v.uv, skin.detailST)).g;
     if opacity < 0.5 { discard; }
-    return vec4f(ink(color, shadowTint(hueSaturation(color)), green), 0.0);
-}
-
-fn unpackNormal(sampled: vec4f) -> vec3f {
-    let xy = sampled.ag * 2.0 - 1.0;
-    return vec3f(xy, sqrt(1.0 - saturate(dot(xy, xy))));
+    return vec4f(ink(color, shadowTint(hueSaturation(color), 0.66), green), 0.0);
 }
 
 // Reorient the second normal into the tangent frame of the first.
@@ -231,7 +192,7 @@ fn forward(v: Vertex, @builtin(front_facing) front: bool) -> @location(0) vec4f 
     let extent = 1.0 - 1.2 * skin.response.y * max(line.b * skin.response.x, mask.g);
     let band = rampValue * max(attenuation, face.y) * extent;
     let hs = hueSaturation(base);
-    let shade = shadowTint(hs);
+    let shade = shadowTint(hs, 0.66);
     let painted = highlights(base, hs.x, red, mask.a, band, nh);
     let dry = painted * mix(shade, vec3f(1.0), band);
     let drops = reflection(wet, dot(n, eye), nl, nh, mask);

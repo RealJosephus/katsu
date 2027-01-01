@@ -1,13 +1,11 @@
-import type { MakerTexture } from '../assets/makerTextures'
 import type { MakerHair, MakerHairSettings } from '../scene/makerHair'
-import { makerAnisotropy } from '../scene/makerEyeLight'
 import type { Point } from '../scene/camera'
 import type { MakerSurface } from './maker'
 import { eyeBlend, makerDepth } from './makerLayers'
 import { checkVector } from './skinInput'
-import { litVertexBuffers } from './makerLit'
+import { createLitTextures, litVertexBuffers } from './makerLit'
 import view from './makerView.wgsl?raw'
-import { makerSampler, uploadMakerTexture } from './texture'
+import { makerSampler } from './texture'
 import shader from './makerHair.wgsl?raw'
 
 const buffers: GPUVertexBufferLayout[] = [
@@ -64,18 +62,8 @@ export function createHairBindings(
   buffer: (data: Float32Array, usage: number) => GPUBuffer,
   own: <T extends { destroy(): void }>(resource: T) => T,
 ) {
-  const images = new Map<MakerTexture, ReturnType<typeof uploadMakerTexture>>()
+  const { texture } = createLitTextures(device, settings.quality, own)
   const neutral = { view: white, sampler: makerSampler(device, false) }
-  function texture(image: MakerTexture | undefined) {
-    if (!image) return neutral
-    let loaded = images.get(image)
-    if (!loaded) {
-      const aniso = makerAnisotropy(image.anisotropy ?? 1, settings.quality)
-      loaded = own(uploadMakerTexture(device, image, aniso))
-      images.set(image, loaded)
-    }
-    return loaded
-  }
   return (surface: MakerSurface, hair: MakerHair, shade: Point, vertices: number) => {
     const { albedo, scaleOffset, tint, layer } = surface
     if (
@@ -127,7 +115,7 @@ export function createHairBindings(
       { binding: 0, resource: { buffer: buffer(params, GPUBufferUsage.UNIFORM) } },
     ]
     for (const [i, image] of [albedo, ...maps.map((m) => m?.image)].entries()) {
-      const { sampler, view } = texture(image)
+      const { sampler, view } = image ? texture(image) : neutral
       entries.push(
         { binding: i * 2 + 1, resource: sampler },
         { binding: i * 2 + 2, resource: view },

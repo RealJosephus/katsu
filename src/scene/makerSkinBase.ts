@@ -1,11 +1,8 @@
-import type { MakerTexture } from '../assets/makerTextures'
+import type { MakerTextureMap } from '../assets/makerTextures'
 
 type Vector = readonly [number, number, number, number]
 
-export interface MakerSkinMap {
-  readonly image: MakerTexture
-  readonly scaleOffset: Vector
-}
+export type MakerSkinMap = MakerTextureMap
 
 export interface SkinOverlay extends MakerSkinMap {
   /** Linear RGB and opacity. */

@@ -32,6 +32,7 @@ export async function createShadowPass(
   device: GPUDevice,
   hair: CasterMaterial | undefined,
   skin: CasterMaterial | undefined,
+  item: CasterMaterial | undefined,
 ) {
   const module = device.createShaderModule({ code: shader, label: 'Maker shadow projection' })
   const projection = device.createBindGroupLayout({
@@ -67,7 +68,11 @@ export async function createShadowPass(
       },
     })
   }
-  const [hairDepth, skinDepth] = await Promise.all([pipeline('hair', hair), pipeline('skin', skin)])
+  const [hairDepth, skinDepth, itemDepth] = await Promise.all([
+    pipeline('hair', hair),
+    pipeline('skin', skin),
+    pipeline('item', item),
+  ])
   // Each cascade needs its own range until all draws have executed.
   const alignment = device.limits.minUniformBufferOffsetAlignment
   const stride = Math.ceil(viewBytes / alignment) * alignment
@@ -139,5 +144,5 @@ export async function createShadowPass(
     pass.end()
     device.queue.submit([encoder.finish()])
   }
-  return { draw, hairDepth, skinDepth, destroy: () => buffer.destroy() }
+  return { draw, hairDepth, skinDepth, itemDepth, destroy: () => buffer.destroy() }
 }

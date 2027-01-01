@@ -20,6 +20,11 @@ export interface MakerTexture {
   readonly anisotropy?: number
 }
 
+export interface MakerTextureMap {
+  readonly image: MakerTexture
+  readonly scaleOffset: readonly [number, number, number, number]
+}
+
 type Expand = (...args: Parameters<TextureDecoder>) => Promise<Uint8Array<ArrayBuffer>>
 
 const formats: Readonly<Partial<Record<number, MakerTexture['format'] | 'rgb24'>>> = {

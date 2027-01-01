@@ -1,3 +1,6 @@
+import type { MakerTexture } from '../assets/makerTextures'
+import { makerAnisotropy } from '../scene/makerEyeLight'
+import { uploadMakerTexture } from './texture'
 import { skinVertexLayout } from './skin'
 
 export const litVertexBuffers: GPUVertexBufferLayout[] = [
@@ -42,4 +45,37 @@ export function createScreenShadows(device: GPUDevice, white: GPUTextureView) {
     return active
   }
   return { layout, bind }
+}
+
+export function createLitTextures(
+  device: GPUDevice,
+  quality: Parameters<typeof makerAnisotropy>[1],
+  own: <T extends { destroy(): void }>(resource: T) => T,
+) {
+  const images = new Map<MakerTexture, ReturnType<typeof uploadMakerTexture>>()
+  function constant(green: number, alpha: number): MakerTexture {
+    return {
+      width: 1,
+      height: 1,
+      srgb: false,
+      format: 'rgba8',
+      repeat: false,
+      anisotropy: 0,
+      pixels: Uint8Array.of(0, green, 0, alpha),
+    }
+  }
+  const black = constant(0, 0)
+  // The missing normal samples AG = 127/255. An exact half changes
+  // which side of a ramp transition a grazing fragment occupies.
+  const bump = constant(127, 127)
+  function texture(image: MakerTexture) {
+    let loaded = images.get(image)
+    if (!loaded) {
+      const aniso = makerAnisotropy(image.anisotropy ?? 1, quality)
+      loaded = own(uploadMakerTexture(device, image, aniso))
+      images.set(image, loaded)
+    }
+    return loaded
+  }
+  return { texture, black, bump }
 }

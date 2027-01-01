@@ -118,7 +118,8 @@ export async function mountMakerPreview(
       : undefined
   let lastPupils: ReadonlyMap<number, PupilTransforms> | undefined
   let materialTime: number | undefined
-  let blendTime = performance.now()
+  const sceneStart = performance.now()
+  let blendTime = sceneStart
   const canvas = document.createElement('canvas')
   canvas.width = 1296
   canvas.height = 1080
@@ -228,8 +229,11 @@ export async function mountMakerPreview(
       if (expression.blink || patterns.active || patterns.eye?.animated) schedule()
     }
     const eye = patterns?.eye
+    const rotating = renderer.hasAnimatedItems(patterns?.hidden, eye)
+    if (rotating) schedule()
     if (
       !skinChanged &&
+      !rotating &&
       !eye?.animated &&
       eye === lastEye &&
       foreground === lastForeground &&
@@ -261,7 +265,7 @@ export async function mountMakerPreview(
         : undefined,
       foreground,
       direct,
-      position && { position },
+      position && { position, seconds: (now - sceneStart) / 1000 },
     )
     lastEye = eye
     lastWorld = world

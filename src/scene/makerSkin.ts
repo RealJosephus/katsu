@@ -1,13 +1,10 @@
 import type { MakerSkinSource, MakerSkinMap, SkinOverlay } from './makerSkinBase'
-import type { makerAnisotropy } from './makerEyeLight'
+import type { MakerLineSettings } from './makerEyeLight'
 
 type Vector = readonly [number, number, number, number]
-export interface MakerSkinSettings {
-  readonly lineWidth: number
-  readonly line: Vector
+export interface MakerSkinSettings extends MakerLineSettings {
   readonly faceNormal: number
   readonly faceShadow: number
-  readonly quality: Parameters<typeof makerAnisotropy>[1]
 }
 
 export interface MakerSkinAttributes {

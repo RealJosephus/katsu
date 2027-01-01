@@ -1,13 +1,10 @@
-import type { MakerTexture } from '../assets/makerTextures'
+import type { MakerTextureMap } from '../assets/makerTextures'
 import type { Point } from './camera'
 import type { MakerSkinSettings } from './makerSkin'
-import { makerAnisotropy, type MakerEyeEnvironment } from './makerEyeLight'
+import type { MakerLineSettings, MakerEyeEnvironment } from './makerEyeLight'
 
 type Vector = readonly [number, number, number, number]
-export interface MakerHairMap {
-  readonly image: MakerTexture
-  readonly scaleOffset: Vector
-}
+export type MakerHairMap = MakerTextureMap
 
 export interface MakerHair {
   readonly castShadows: boolean
@@ -29,19 +26,17 @@ export interface MakerHair {
   readonly viewRamp?: MakerHairMap
 }
 
-export interface MakerHairSettings {
-  readonly lineWidth: number
-  readonly quality: Parameters<typeof makerAnisotropy>[1]
-}
+export type MakerHairSettings = Pick<MakerLineSettings, 'lineWidth' | 'quality'>
 
 export interface MakerEnvironment extends MakerEyeEnvironment {
   readonly hair?: MakerHairSettings
   readonly skin?: MakerSkinSettings
+  readonly item?: MakerLineSettings
 }
 
-/** Hair takes the hue of the global shadow before the signed brightness
+/** Hair and items take the hue of the global shadow before the signed brightness
  * adjustment. Saturation and brightness of the rim are independent of it. */
-export function makerRimColor([r, g, b]: Vector): Point {
+export function makerRimColor([r, g, b]: Vector, material: 'hair' | 'item' = 'hair'): Point {
   const high = Math.max(r, g, b)
   const span = high - Math.min(r, g, b)
   const hue =
@@ -54,7 +49,8 @@ export function makerRimColor([r, g, b]: Vector): Point {
           : 4 + (r - g) / span
   function channel(shift: number) {
     const sector = (hue + shift + 6) % 6
-    return 0.33 * (1 + Math.min(1, Math.max(0, Math.abs(sector - 3) - 1)))
+    const value = Math.min(1, Math.max(0, Math.abs(sector - 3) - 1))
+    return material === 'hair' ? 0.33 * (1 + value) : 0.3 + 0.4 * value
   }
   return [channel(0), channel(4), channel(2)]
 }

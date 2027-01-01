@@ -1,5 +1,7 @@
 import { bindIris, createIrisPipeline, type MakerIris } from './makerIris'
 import { createHairBindings, createHairPipelines, type HairBinding } from './makerHair'
+import { createItemBindings, createItemPipelines, type ItemBinding } from './makerItem'
+import { rotatingLine, type MakerItemMaterial } from '../scene/makerItem'
 import { makerRimColor, type MakerHair, type MakerEnvironment } from '../scene/makerHair'
 import { createMakerLayers, eyeStencil, makerDepthFormat, passFor } from './makerLayers'
 import { createShadowPass, type MakerShadowAtlas } from './makerShadows'
@@ -29,6 +31,8 @@ const surfaceFloats = 32
 
 export interface MakerScene {
   readonly position: Point
+  /** Scene time including editor offset for animated material masks. */
+  readonly seconds?: number
   readonly screenShadow?: GPUTexture
   /** Linear light color active before the first forward pass. Omit when
    * the camera starts with the current directional light already bound. */
@@ -54,6 +58,7 @@ export interface MakerSurface {
   /** Resolved from the material and its renderer, never from queue number alone. */
   readonly layer?: MakerLayer
   readonly hair?: MakerHair
+  readonly item?: MakerItemMaterial
   readonly skinCoverage?: MakerSkinCoverage
   readonly skin?: MakerSkinMaterial
   readonly tint: Color
@@ -101,7 +106,8 @@ interface Part {
 
 interface Command {
   part: Part
-  group: GPUBindGroup | Awaited<ReturnType<typeof bindIris>> | HairBinding | SkinBinding
+  group:
+    GPUBindGroup | Awaited<ReturnType<typeof bindIris>> | HairBinding | SkinBinding | ItemBinding
   indices: GPUBuffer
   count: number
   queue: number
@@ -164,10 +170,12 @@ export async function createMakerRenderer(
   const layers = new Set<MakerLayer>()
   const lighting = environment && createEyeLighting(environment)
   let hasHair = false
+  let hasItem = false
+  const animatedItems = new Set<number>()
   let hasSkin = false
   let litSkin = false
   let paintSkin = false
-  for (const mesh of meshes) {
+  for (const [slot, mesh] of meshes.entries()) {
     if (mesh.surfaces.some((surface) => surface.layer === 'eyelineShadow')) {
       const [line, shadow] = mesh.surfaces
       if (
@@ -183,12 +191,30 @@ export async function createMakerRenderer(
       layer,
       shadowColor,
       hair,
+      item,
       skinCoverage,
       skin: material,
       albedo,
       mask,
       palette,
     } of mesh.surfaces) {
+      if (item) {
+        if (
+          !mesh.basis ||
+          mesh.iris ||
+          mesh.eyeShadow ||
+          !environment?.item ||
+          hair ||
+          material ||
+          skinCoverage ||
+          layer ||
+          palette ||
+          mask
+        )
+          throw new Error('Missing or incompatible Maker item inputs')
+        hasItem = true
+        if (rotatingLine(item)) animatedItems.add(slot)
+      }
       if (material) {
         if (
           !skinCoverage ||
@@ -366,25 +392,37 @@ export async function createMakerRenderer(
     const cameraData = new Float32Array(52)
     const renderClip = cameraData.subarray(0, 16)
     if (environment) cameraData.set(environment.rampST, 24)
-    if (hasHair && environment?.hair) {
-      const { lineWidth } = environment.hair
-      if (!Number.isFinite(Math.fround(lineWidth)) || lineWidth < 0)
-        throw new RangeError('Invalid Maker hair line width')
-      cameraData[31] = lineWidth
-      cameraData.set(makerRimColor(environment.ambientShadow), 32)
-    }
-    if (litSkin && environment?.skin && lighting) {
-      const { lineWidth, quality, line, faceNormal, faceShadow } = environment.skin
+    const hairSettings = hasHair ? environment?.hair : undefined
+    const skinSettings = litSkin ? environment?.skin : undefined
+    const itemSettings = hasItem ? environment?.item : undefined
+    // These are scene globals even when a model uses several programs.
+    const ink = skinSettings ?? itemSettings
+    const settings = ink ?? hairSettings
+    if (settings) {
+      const { lineWidth, quality } = settings
       if (
         lineWidth < 0 ||
         !Number.isFinite(Math.fround(lineWidth)) ||
-        (hasHair &&
-          (environment.hair?.lineWidth !== lineWidth || environment.hair.quality !== quality))
+        [hairSettings, itemSettings].some(
+          (s) => s && (s.lineWidth !== lineWidth || s.quality !== quality),
+        )
       )
-        throw new RangeError('Inconsistent Maker skin settings')
-      const controls = new Float32Array([...line, faceNormal, faceShadow])
-      checkVector(controls, 6, 'skin settings')
+        throw new RangeError('Inconsistent Maker line settings')
       cameraData[31] = lineWidth
+    }
+    if (hairSettings && environment) cameraData.set(makerRimColor(environment.ambientShadow), 32)
+    if (ink && lighting) {
+      if (
+        itemSettings &&
+        (itemSettings.line.length !== 4 || itemSettings.line.some((c, i) => ink.line[i] !== c))
+      )
+        throw new RangeError('Inconsistent Maker line color')
+      const controls = new Float32Array([
+        ...ink.line,
+        skinSettings?.faceNormal ?? 0,
+        skinSettings?.faceShadow ?? 0,
+      ])
+      checkVector(controls, 6, 'line and face settings')
       cameraData.set(lighting.shadow, 40)
       cameraData.set(controls, 44)
     }
@@ -430,8 +468,8 @@ export async function createMakerRenderer(
     const view = bindView(camera)
     let initial: { buffer: GPUBuffer; view: GPUBindGroup } | undefined
     const noShadow = shadowGroup([0, 0, 0, 0], neutral, sampler)
-    const screenShadows = hasHair || litSkin ? createScreenShadows(device, neutral) : undefined
-    const [painter, hairPipelines, skinLighting] = await Promise.all([
+    const screenShadows = settings ? createScreenShadows(device, neutral) : undefined
+    const [painter, hairPipelines, skinLighting, itemPipelines] = await Promise.all([
       paintSkin ? createSkinPainter(device) : undefined,
       hasHair && screenShadows
         ? createHairPipelines(device, pipelines.camera, screenShadows.layout)
@@ -439,24 +477,39 @@ export async function createMakerRenderer(
       litSkin && screenShadows
         ? createSkinLighting(device, pipelines.camera, pipelines.surface, screenShadows.layout)
         : undefined,
+      hasItem && screenShadows
+        ? createItemPipelines(device, pipelines.camera, screenShadows.layout)
+        : undefined,
     ])
     const bindSkin =
-      skinLighting && environment?.skin
-        ? createSkinBindings(device, skinLighting, environment.skin, buffer, own)
+      skinLighting && skinSettings
+        ? createSkinBindings(device, skinLighting, skinSettings, buffer, own)
+        : undefined
+    const bindItem =
+      itemPipelines && itemSettings && environment
+        ? createItemBindings(
+            device,
+            itemPipelines,
+            itemSettings,
+            makerRimColor(environment.ambientShadow, 'item'),
+            buffer,
+            own,
+          )
         : undefined
     const caster =
-      hairPipelines || hasSkin
+      hairPipelines || hasSkin || itemPipelines
         ? own(
             await createShadowPass(
               device,
               hairPipelines,
               hasSkin ? { module, material: pipelines.surface } : undefined,
+              itemPipelines,
             ),
           )
         : undefined
     const bindHair =
-      hairPipelines && environment?.hair
-        ? createHairBindings(device, hairPipelines, environment.hair, neutral, buffer, own)
+      hairPipelines && hairSettings
+        ? createHairBindings(device, hairPipelines, hairSettings, neutral, buffer, own)
         : undefined
     const marks = new Map<string, GPUTextureView>()
     const specials = new Map<string, GPUBindGroup>()
@@ -536,6 +589,8 @@ export async function createMakerRenderer(
       parts.push(part)
       for (const [surfaceIndex, surface] of mesh.surfaces.entries()) {
         const {
+          hair,
+          item,
           queue,
           tint,
           shadowColor,
@@ -559,14 +614,17 @@ export async function createMakerRenderer(
           (!albedo || mask || palette || (layer !== 'nose' && passFor(layer) !== 'eye'))
         )
           throw new Error('Incompatible Maker face sampler')
-        if (surface.hair) {
-          if (!lighting || !bindHair) throw new Error('Missing Maker hair lighting')
-          const group = bindHair(surface, surface.hair, lighting.tint(surface.hair.shadow), count)
+        if (hair || item) {
+          const group =
+            hair && bindHair && lighting
+              ? bindHair(surface, hair, lighting.tint(hair.shadow), count)
+              : item && bindItem?.(surface, item)
+          if (!group) throw new Error('Missing Maker material pipeline')
           commands.push({
             part,
             group,
             ...(group.castShadows && {
-              caster: shadowBinding(caster?.hairDepth, group.group),
+              caster: shadowBinding(item ? caster?.itemDepth : caster?.hairDepth, group.group),
             }),
             indices: buffer(indices, GPUBufferUsage.INDEX),
             count: indices.length,
@@ -734,6 +792,13 @@ export async function createMakerRenderer(
       })
     }
 
+    function hasAnimatedItems(hidden?: ReadonlySet<number>, eyes?: EyeSelection) {
+      for (const slot of animatedItems) {
+        if (!hidden?.has(slot) && !eyes?.hidden.has(slot)) return true
+      }
+      return false
+    }
+
     function draw(
       target: GPUTexture,
       clip: Float32Array,
@@ -790,15 +855,19 @@ export async function createMakerRenderer(
         cameraData.set(frame.gain, 20)
       }
       if (litSkin) cameraData[50] = Number(!!special)
-      if (hasHair || litSkin) {
+      if (hasAnimatedItems(hidden, eye)) {
+        const seconds = scene?.seconds
+        if (seconds === undefined || !Number.isFinite(Math.fround(seconds)))
+          throw new RangeError('Missing Maker item animation time')
+        cameraData[51] = seconds
+      }
+      if (screenShadows) {
         if (
           !cameraPosition ||
           cameraPosition.length !== 3 ||
           cameraPosition.some((v) => !Number.isFinite(Math.fround(v)))
         )
-          throw new Error(
-            litSkin ? 'Missing Maker skin camera position' : 'Missing Maker hair camera position',
-          )
+          throw new Error('Missing Maker camera position for lit material')
         cameraData.set(cameraPosition, 28)
         for (let i = 0; i < 3; i++) cameraData[36 + i] = 0.4 + 0.6 * (light?.color[i] ?? 0)
       }
@@ -885,7 +954,7 @@ export async function createMakerRenderer(
           active = undefined
         } else if ('line' in group) {
           pass.setVertexBuffer(2, stream.basis!)
-          pass.setVertexBuffer(3, group.uv)
+          if ('uv' in group) pass.setVertexBuffer(3, group.uv)
           pass.setPipeline(group.line)
           pass.setBindGroup(0, shellView)
           pass.setBindGroup(1, group.group)
@@ -963,7 +1032,7 @@ export async function createMakerRenderer(
       checkVector(color, 4, 'eyeline shadow color')
       queue.writeBuffer(target, 0, color)
     }
-    return { draw, drawShadows, updateSkin, updateEyelineShadow, destroy }
+    return { draw, drawShadows, updateSkin, updateEyelineShadow, hasAnimatedItems, destroy }
   } catch (error) {
     destroy()
     throw error
