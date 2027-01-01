@@ -3,7 +3,7 @@ import { matchesMakerAssembly, type MakerLiveBindings } from '../document/makerA
 import { readMakerPreset } from '../document/makerPreset'
 import { baseAppearance, extraAppearance, readAppearanceLists } from '../formats/kk/appearance'
 import { readMakerScripts } from '../assets/makerScripts'
-import { changeMakerHead, resetMakerFace } from '../document/makerFacePreset'
+import { changeMakerHead, readMakerFaceFeatures, resetMakerFace } from '../document/makerFacePreset'
 import { readForegroundSettings } from '../formats/kk/foreground'
 import { readAccessorySettings } from '../formats/kk/wardrobeDetail'
 import { readMakerReferences, readWardrobe } from '../formats/kk/wardrobe'
@@ -86,6 +86,7 @@ export type Request =
     }
   | { kind: 'makerCurves'; source: Snapshot; base: Snapshot; head: Snapshot }
   | { kind: 'makerPreset'; source: Snapshot; sex: 0 | 1 }
+  | { kind: 'makerFaceFeatures'; source: Snapshot }
   | { kind: 'makerFaceLines'; source: Snapshot }
   | { kind: 'makerAppearance'; source: Snapshot; additional: Snapshot }
   | { kind: 'makerFaceReset'; source: Snapshot; name: string; list: Snapshot; archive: Snapshot }
@@ -181,6 +182,8 @@ export async function execute(request: Request) {
   }
   const { source } = request
   switch (request.kind) {
+    case 'makerFaceFeatures':
+      return { kind: request.kind, features: await readMakerFaceFeatures(source) }
     case 'makerFaceLines': {
       const base = await readMakerScripts(
         blobSource(source.blob, source.token, source.version),

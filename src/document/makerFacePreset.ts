@@ -5,7 +5,7 @@ import { littleEndian, resizeCardBlock } from '../formats/kk/blockEdits'
 import {
   changeFaceHead,
   facePresetList,
-  readFaceHead,
+  readFaceFeatures,
   readFacePresetList,
   upgradeFacePreset,
 } from '../formats/kk/facePreset'
@@ -18,7 +18,7 @@ import { makerFields } from './maker'
 async function locate(
   source: Snapshot,
   signal: AbortSignal | undefined,
-  operation: 'reset' | 'head',
+  operation: 'reset' | 'head' | 'features',
 ) {
   const input = blobSource(source.blob, source.token, source.version)
   const envelope = await readCardEnvelope(input, await pngEnd(input, signal), signal)
@@ -35,6 +35,12 @@ async function locate(
     for (const { property, category } of plugin.references) {
       if (category === 100 || /(^|\.)headId$/.test(property))
         throw new Error('Unresolved head references in Maker face edit')
+      if (
+        operation === 'features' &&
+        ((category !== undefined && [406, 412, 413, 414].includes(category)) ||
+          /(^|\.)(eyebrowId|noseId|eyelineUpId|eyelineDownId)$/.test(property))
+      )
+        throw new Error('Unresolved Maker face line references')
       if (/^outfit[0-6]\./.test(property)) continue
       if (operation === 'reset' || !category)
         throw new Error('Unresolved character references in Maker face edit')
@@ -46,7 +52,14 @@ async function locate(
   if (length > 4 * 1024 * 1024) throw new RangeError('Oversized Maker face')
   const at = subspan(block, 4, length)
   const face = await input.read(at.offset, at.length, signal)
-  return { input, envelope, block, at, size, face, head: readFaceHead(face) }
+  const features = readFaceFeatures(face)
+  return { input, envelope, block, at, size, face, head: features.headId, features }
+}
+
+export async function readMakerFaceFeatures(source: Snapshot, signal?: AbortSignal) {
+  const { features } = await locate(source, signal, 'features')
+  signal?.throwIfAborted()
+  return features
 }
 
 /** Reset from the current head, independently of the sex-specific slider

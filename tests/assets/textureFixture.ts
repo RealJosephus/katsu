@@ -104,13 +104,14 @@ export function textureArchive(
   },
   name = 'Tint',
   entries?: readonly (readonly [string, bigint])[],
+  other = 'Other',
 ) {
   const { prefix } = sceneRecords()
   const type = textureType(!!entries)
   const objects = [
     name + '_low',
     fault === 'missing' ? 'Else' : name,
-    fault === 'duplicate' ? name : 'Other',
+    fault === 'duplicate' ? name : other,
   ].map((name, i) => {
     const pixels = image?.pixels ?? Buffer.of(255, 0, 0, 0, 0, 0, 0, 0, 0, 248, 0, 0, 0, 0, 0, 0)
     const data = Buffer.concat([

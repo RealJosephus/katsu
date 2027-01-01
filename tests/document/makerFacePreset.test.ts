@@ -3,12 +3,22 @@ import { encode } from '@msgpack/msgpack'
 import { expect, it } from 'vitest'
 import { createBlockDecoder } from '../../src/assets/blocks'
 import { inspectFile, prepareCopy } from '../../src/document/files'
-import { changeMakerHead, resetMakerFace } from '../../src/document/makerFacePreset'
+import {
+  changeMakerHead,
+  readMakerFaceFeatures,
+  resetMakerFace,
+} from '../../src/document/makerFacePreset'
 import { readFacePresetList, upgradeFacePreset } from '../../src/formats/kk/facePreset'
 import { resolverPlugin } from '../../src/formats/kk/resolver'
 import { snapshot } from '../../src/io/patch'
 import { memorySource } from '../../src/io/source'
-import { faceArchives, faceCard, faceListBytes, presetRecord } from '../fixtures/facePreset'
+import {
+  faceArchives,
+  faceCard,
+  faceListBytes,
+  faceRecord,
+  presetRecord,
+} from '../fixtures/facePreset'
 
 const decode = await createBlockDecoder(await readFile('src/assets/generated/blocks.wasm'))
 
@@ -33,23 +43,6 @@ it('resizes only the selected head ID and its enclosing lengths, independently o
 })
 
 it('protects unresolved head slots and leaves known unrelated references byte-identical', async () => {
-  const refs = (property: string, category: number) =>
-    encode({
-      [resolverPlugin]: [
-        0,
-        {
-          info: [
-            encode({
-              Property: property,
-              CategoryNo: category,
-              ModID: 'test',
-              Slot: 0,
-              LocalSlot: 130,
-            }),
-          ],
-        },
-      ],
-    })
   const change = (card: Uint8Array<ArrayBuffer>, head = 200, signal?: AbortSignal) =>
     changeMakerHead(snapshot(new Blob([card])), 'input.png', head, signal)
   for (const plugin of [
@@ -71,6 +64,75 @@ it('protects unresolved head slots and leaves known unrelated references byte-id
   await expect(change(faceCard(0, false), 1)).rejects.toThrow('head ID')
   await expect(change(faceCard(0, false), 200, AbortSignal.abort())).rejects.toThrow()
 })
+function refs(property: string, category: number) {
+  return encode({
+    [resolverPlugin]: [
+      0,
+      {
+        info: [
+          encode({
+            Property: property,
+            CategoryNo: category,
+            ModID: 'test',
+            Slot: 0,
+            LocalSlot: 130,
+          }),
+        ],
+      },
+    ],
+  })
+}
+
+it('reads the staged face as an exact typed record, including non-default colors and teeth', async () => {
+  for (const edition of ['KK', 'KK SP'] as const) {
+    const source = snapshot(
+      new Blob([
+        faceCard(0, false, edition, refs('detailId', 400), {
+          eyebrowId: 7,
+          noseId: 2,
+          eyelineUpId: 51,
+          eyelineDownId: 21,
+          doubleTooth: true,
+          eyebrowColor: [0.5, 0.25, 0.125, 0.875],
+        }),
+      ]),
+    )
+    const { asset } = await changeMakerHead(source, 'sample.png', 201)
+    expect(await readMakerFaceFeatures(asset.source)).toEqual({
+      headId: 201,
+      eyebrowId: 7,
+      noseId: 2,
+      eyelineUpId: 51,
+      eyelineDownId: 21,
+      doubleTooth: true,
+      eyebrowColor: [0.5, 0.25, 0.125, 0.875],
+      eyelineColor: faceRecord(0, false).eyelineColor,
+      eyelineUpWeight: 0.625,
+    })
+  }
+})
+
+it('rejects ambiguous feature references even when only one resolver key matches', async () => {
+  const read = (bytes: Uint8Array<ArrayBuffer>, signal?: AbortSignal) =>
+    readMakerFaceFeatures(snapshot(new Blob([bytes])), signal)
+  for (const [property, category] of [
+    ['eyebrowId', 406],
+    ['noseId', 414],
+    ['eyelineUpId', 412],
+    ['eyelineDownId', 413],
+    ['headId', 100],
+  ] as const) {
+    for (const plugin of [refs('other', category), refs('ChaFileFace.' + property, 400)])
+      await expect(read(faceCard(0, false, 'KK', plugin))).rejects.toThrow('references')
+  }
+  await expect(read(faceCard(0, false, 'KK', extension('Unknown')))).rejects.toThrow('references')
+  await expect(
+    read(faceCard(0, false, 'KK', undefined, { eyebrowColor: [0.125] })),
+  ).rejects.toThrow('color')
+  await expect(read(faceCard(0, false, 'KKS'))).rejects.toThrow()
+  await expect(read(faceCard(0, false), AbortSignal.abort())).rejects.toThrow()
+})
+
 function extension(property: string) {
   const reference = encode({ Property: property, ModID: 'test', Slot: 0, LocalSlot: 130 })
   return encode({ [resolverPlugin]: [0, { info: [reference] }], vendor: [9, { opaque: true }] })

@@ -7,6 +7,9 @@ import {
   selection,
 } from '../tests/assets/headFixture'
 import { faceCard, faceRecord } from '../tests/fixtures/facePreset'
+import { characterLists } from '../tests/assets/patternFixture'
+import { textureArchive } from '../tests/assets/textureFixture'
+import { faceLineLists } from '../tests/fixtures/appearance'
 import { openRuntime } from './browser'
 
 test('keeps the active prefab, expression targets and curve buffers together through the worker', async ({
@@ -247,4 +250,71 @@ test('stages a verified head without dropping edits and rejects stale or cancell
     { shapeValueBody: Array(44).fill(0.5).with(0, 0.625) },
   )
   expect(Uint8Array.from(result.bytes)).toEqual(expected)
+})
+
+test('loads the card-selected face lines, including a separate upper shadow and an empty nose', async ({
+  page,
+}) => {
+  await openRuntime(page)
+  const result = await page.evaluate(
+    async ({ data, base, brow, upper, lower }) => {
+      const path = '/web/legacy/maker.js'
+      const {
+        loadMakerFaceLineLists,
+        loadMakerFaceLines,
+      }: typeof import('../src/web/legacy/maker') = await import(path)
+      const { Workspace, openFiles } = window.runtime
+      const w = new Workspace()
+      const { signal } = new AbortController()
+      const file = (bytes: number[], name: string) => new File([Uint8Array.from(bytes)], name)
+      await openFiles(w, [file(data, 'First.png')], signal)
+      const asset = w.selected!.asset
+      const lists = await loadMakerFaceLineLists(file(base, '00.unity3d'), signal)
+      const archives = new Map(
+        [
+          file(brow, 'mt_eyebrow_00.unity3d'),
+          file(upper, 'mt_eyeline_up_50.unity3d'),
+          file(lower, 'mt_eyeline_down_50.unity3d'),
+        ].map((f) => ['chara/' + f.name, f]),
+      )
+      const load = (s = signal) => loadMakerFaceLines(asset, lists, archives, false, s)
+      const { features, textures } = await load()
+      archives.delete('chara/mt_eyeline_up_50.unity3d')
+      const errors = []
+      for (const action of [() => load(), () => load(AbortSignal.abort())]) {
+        try {
+          await action()
+        } catch (e) {
+          errors.push(String(e))
+        }
+      }
+      return {
+        features,
+        keys: [...lists.nose.keys()],
+        formats: Object.values(textures).map((t) => t?.format ?? null),
+        separate: textures.upper !== textures.shadow,
+        errors,
+      }
+    },
+    {
+      data: [...faceCard(201, false, 'KK', undefined, { eyelineDownId: 21 })],
+      base: [...characterLists([...faceLineLists()])],
+      brow: [...textureArchive(undefined, undefined, 'Main_4')],
+      upper: [...textureArchive(undefined, undefined, 'Main_4_201', undefined, 'Shade_4_201')],
+      lower: [...textureArchive(undefined, undefined, 'Main_21_201')],
+    },
+  )
+  expect(result.features).toMatchObject({
+    headId: 201,
+    noseId: 4,
+    eyelineDownId: 21,
+    doubleTooth: false,
+  })
+  expect(result.keys).toEqual([4, 3, 2, 1, 0])
+  expect(result.formats).toEqual(['rgba8', null, 'rgba8', 'rgba8', 'rgba8'])
+  expect(result.separate).toBe(true)
+  expect(result.errors).toEqual([
+    expect.stringContaining('mt_eyeline_up_50'),
+    expect.stringContaining('AbortError'),
+  ])
 })

@@ -39,8 +39,8 @@ export function readFacePresetList(bytes: Uint8Array) {
 type Read = (reader: PackedReader) => void
 type Schema = Readonly<Record<string, Read>>
 
-const scalar: Read = (r) => r.float()
-const integer: Read = (r) => r.int32()
+const scalar = (r: PackedReader) => r.float()
+const integer = (r: PackedReader) => r.int32()
 const foreground: Read = (r) => {
   if (r.natural() > 2) r.fail('Invalid foreground setting')
 }
@@ -96,7 +96,12 @@ const makeup = record({
   paintLayout: array(2, vector),
 })
 
-const face: Schema = {
+function color(r: PackedReader) {
+  if (r.array() !== 4) r.fail('Unexpected Maker face color length')
+  return [r.float(), r.float(), r.float(), r.float()] as const
+}
+
+const face = {
   version: version('0.0.2'),
   shapeValueFace: array(52, scalar),
   headId: integer,
@@ -105,7 +110,7 @@ const face: Schema = {
   detailPower: scalar,
   cheekGlossPower: scalar,
   eyebrowId: integer,
-  eyebrowColor: vector,
+  eyebrowColor: color,
   noseId: integer,
   pupil: array(2, pupil),
   hlUpId: integer,
@@ -124,7 +129,7 @@ const face: Schema = {
   eyelineUpId: integer,
   eyelineUpWeight: scalar,
   eyelineDownId: integer,
-  eyelineColor: vector,
+  eyelineColor: color,
   moleId: integer,
   moleColor: vector,
   moleLayout: vector,
@@ -135,6 +140,21 @@ const face: Schema = {
   baseMakeup: makeup,
   foregroundEyes: foreground,
   foregroundEyebrow: foreground,
+} satisfies Schema
+
+const featureKeys = [
+  'headId',
+  'eyebrowId',
+  'eyebrowColor',
+  'noseId',
+  'eyelineUpId',
+  'eyelineUpWeight',
+  'eyelineDownId',
+  'eyelineColor',
+  'doubleTooth',
+] as const
+export type FaceFeatures = {
+  readonly [K in (typeof featureKeys)[number]]: ReturnType<(typeof face)[K]>
 }
 
 const preset: Schema = {
@@ -146,31 +166,43 @@ const preset: Schema = {
   hlDownScale: scalar,
 }
 
-function headSlot(bytes: Uint8Array) {
+function faceSlots(bytes: Uint8Array) {
   const reader = new PackedReader(bytes, 0)
-  let head = -1,
-    start = 0,
+  const values: Partial<Record<keyof FaceFeatures, FaceFeatures[keyof FaceFeatures]>> = {}
+  const schema: Record<string, Read> = { ...face }
+  for (const key of featureKeys)
+    schema[key] = (r) => {
+      values[key] = face[key](r)
+    }
+  let start = 0,
     end = 0
-  record({
-    ...face,
-    headId: (r) => {
-      start = r.offset
-      head = r.int32()
-      end = r.offset
-    },
+  record(schema, (key, from, to) => {
+    if (key === 'headId') {
+      start = from
+      end = to
+    }
   })(reader)
   reader.finish()
-  return { head, start, end }
+  // record requires exactly one occurrence of every field.
+  return { values: values as FaceFeatures, start, end }
+}
+
+export function readFaceFeatures(bytes: Uint8Array) {
+  return faceSlots(bytes).values
 }
 
 export function readFaceHead(bytes: Uint8Array) {
-  return headSlot(bytes).head
+  return readFaceFeatures(bytes).headId
 }
 
 /** Choosing a head changes only the ID. In particular it does not apply
  * the separate default-face command, even when the new ID takes more bytes. */
 export function changeFaceHead(bytes: Uint8Array<ArrayBuffer>, value: number) {
-  const { head, start, end } = headSlot(bytes)
+  const {
+    values: { headId: head },
+    start,
+    end,
+  } = faceSlots(bytes)
   for (const id of [head, value])
     if (!makerHeadIds.some((key) => key === id)) throw new Error('Unsupported Maker head ID')
   const previous = encode(head)

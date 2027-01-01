@@ -1,6 +1,7 @@
 import type { MakerPatternCatalog } from '../../assets/makerPatterns'
 import type { MakerHeadSelection } from '../../scene/makerHead'
 import type { MakerTexture } from '../../assets/makerTextures'
+import { selectFaceLines, type FaceLineLists } from '../../formats/kk/faceLines'
 import type { GarmentPattern } from '../../formats/kk/garmentPatterns'
 import type { AppearanceLists, AppearanceResource, DetailChoice } from '../../formats/kk/appearance'
 import type { MakerSkinDetails } from './maker/skinDetails'
@@ -356,6 +357,37 @@ export async function loadMakerAppearanceImages(
     signal,
     'appearance',
   )
+}
+
+/** Read from the staged card. Face reset can change all five texture slots
+ * even if it leaves the head ID untouched. */
+export async function loadMakerFaceLines(
+  asset: Asset,
+  lists: FaceLineLists,
+  archives: ReadonlyMap<string, File>,
+  compressed: boolean,
+  signal: AbortSignal,
+) {
+  if (asset.format !== 'card') throw new Error('Expected a Maker character')
+  const { features } = await run({ kind: 'makerFaceFeatures', source: asset.source }, signal)
+  const refs = selectFaceLines(lists, features)
+  const images = await loadMakerAppearanceImages(
+    archives,
+    Object.values(refs).filter((ref) => ref !== null),
+    compressed,
+    signal,
+  )
+  signal.throwIfAborted()
+  return {
+    features,
+    textures: {
+      eyebrow: images.get(refs.eyebrow)!,
+      nose: refs.nose ? images.get(refs.nose)! : null,
+      upper: images.get(refs.upper)!,
+      shadow: images.get(refs.shadow)!,
+      lower: images.get(refs.lower)!,
+    },
+  }
 }
 
 /** The UI needs decoded thumbnails even when the device accepts native BC textures. */
