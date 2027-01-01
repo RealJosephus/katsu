@@ -107,6 +107,8 @@ export interface MakerSurface {
   /** The eye-white program has its own single-sided alpha caster.
    * Its renderer switch differs between head prefabs. */
   readonly castEyeShadows?: boolean
+  /** The fallback caster covers the complete mesh, even at zero opacity. */
+  readonly castSolidShadows?: boolean
   /** Reuse one binding object for the left and right white of the eye. */
   readonly sclera?: {
     readonly base: MakerScleraSource
@@ -173,10 +175,10 @@ interface Command {
   count: number
   queue: number
   layer: MakerLayer | undefined
-  caster?: { pipeline: GPURenderPipeline; material: GPUBindGroup }
+  caster?: { pipeline: GPURenderPipeline; material: GPUBindGroup | undefined }
 }
 
-function shadowBinding(pipeline: GPURenderPipeline | undefined, material: GPUBindGroup) {
+function shadowBinding(pipeline: GPURenderPipeline | undefined, material?: GPUBindGroup) {
   if (!pipeline) throw new Error('Missing Maker caster pipeline')
   return { pipeline, material }
 }
@@ -234,6 +236,7 @@ export async function createMakerRenderer(
   let hasItem = false
   const animatedItems = new Set<number>()
   let hasCutouts = false
+  let hasSolidCaster = false
   let litEmblem = false
   let litGarment = false
   let litSkin = false
@@ -255,6 +258,7 @@ export async function createMakerRenderer(
     for (const {
       layer,
       castEyeShadows,
+      castSolidShadows,
       sclera,
       shadowColor,
       hair,
@@ -271,6 +275,11 @@ export async function createMakerRenderer(
         if (layer !== 'sclera' || mesh.surfaces.length !== 1 || albedo || mask || palette || hair)
           throw new Error('Invalid Maker sclera surface')
         paintSclera = true
+      }
+      if (castSolidShadows !== undefined) {
+        if (typeof castSolidShadows !== 'boolean' || layer !== 'nose')
+          throw new Error('Invalid Maker solid shadow caster')
+        if (castSolidShadows) hasSolidCaster = true
       }
       if (castEyeShadows !== undefined) {
         if (
@@ -657,13 +666,14 @@ export async function createMakerRenderer(
       ReturnType<NonNullable<typeof scleraPainter>>
     >()
     const caster =
-      hairPipelines || hasCutouts || itemPipelines
+      hairPipelines || hasCutouts || itemPipelines || hasSolidCaster
         ? own(
             await createShadowPass(
               device,
               hairPipelines,
               hasCutouts ? { module, material: pipelines.surface } : undefined,
               itemPipelines,
+              hasSolidCaster,
             ),
           )
         : undefined
@@ -957,6 +967,7 @@ export async function createMakerRenderer(
           ...((cutout?.castShadows || surface.castEyeShadows) && {
             caster: shadowBinding(caster?.surfaceDepth, group),
           }),
+          ...(surface.castSolidShadows && { caster: shadowBinding(caster?.solidDepth) }),
           indices: buffer(indices, GPUBufferUsage.INDEX),
           count: indices.length,
           queue,
@@ -1019,7 +1030,7 @@ export async function createMakerRenderer(
           }
           pass.setVertexBuffer(0, streams.get(part)!)
           pass.setVertexBuffer(1, part.uv)
-          pass.setBindGroup(1, material)
+          if (material) pass.setBindGroup(1, material)
           pass.setIndexBuffer(indices, 'uint32')
           pass.drawIndexed(count)
         }

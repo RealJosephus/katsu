@@ -33,6 +33,7 @@ export async function createShadowPass(
   hair: CasterMaterial | undefined,
   surface: CasterMaterial | undefined,
   item: CasterMaterial | undefined,
+  solid: boolean,
 ) {
   const module = device.createShaderModule({ code: shader, label: 'Maker shadow projection' })
   const projection = device.createBindGroupLayout({
@@ -44,11 +45,12 @@ export async function createShadowPass(
       },
     ],
   })
-  function pipeline(kind: string, input: CasterMaterial | undefined) {
-    if (!input) return
+  function pipeline(kind: string, input?: CasterMaterial) {
+    // The fallback caster has no material inputs or fragment discard.
+    const groups = input ? [projection, input.material] : [projection]
     return device.createRenderPipelineAsync({
       label: 'Maker ' + kind + ' shadow caster',
-      layout: device.createPipelineLayout({ bindGroupLayouts: [projection, input.material] }),
+      layout: device.createPipelineLayout({ bindGroupLayouts: groups }),
       vertex: {
         module,
         entryPoint: 'projectCaster',
@@ -60,7 +62,7 @@ export async function createShadowPass(
       // The light projection keeps the original clockwise winding. Only
       // the camera's intermediate color target flips its vertical axis.
       primitive: { frontFace: 'cw', cullMode: 'none' },
-      fragment: { module: input.module, entryPoint: 'cutout', targets: [] },
+      ...(input && { fragment: { module: input.module, entryPoint: 'cutout', targets: [] } }),
       depthStencil: {
         format: 'depth32float',
         depthWriteEnabled: true,
@@ -70,10 +72,11 @@ export async function createShadowPass(
       },
     })
   }
-  const [hairDepth, surfaceDepth, itemDepth] = await Promise.all([
-    pipeline('hair', hair),
-    pipeline('surface', surface),
-    pipeline('item', item),
+  const [hairDepth, surfaceDepth, itemDepth, solidDepth] = await Promise.all([
+    hair && pipeline('hair', hair),
+    surface && pipeline('surface', surface),
+    item && pipeline('item', item),
+    solid ? pipeline('solid') : undefined,
   ])
   // Each cascade needs its own range until all draws have executed.
   const alignment = device.limits.minUniformBufferOffsetAlignment
@@ -146,5 +149,5 @@ export async function createShadowPass(
     pass.end()
     device.queue.submit([encoder.finish()])
   }
-  return { draw, hairDepth, surfaceDepth, itemDepth, destroy: () => buffer.destroy() }
+  return { draw, hairDepth, surfaceDepth, itemDepth, solidDepth, destroy: () => buffer.destroy() }
 }

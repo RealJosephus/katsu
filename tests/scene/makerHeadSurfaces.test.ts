@@ -581,6 +581,7 @@ it('shares upper geometry but preserves independent maps, queues, tints and cast
   const nose = lines.get(2n)!.surfaces[0]!
   expect(nose.albedo).toBeUndefined()
   expect(nose.castEyeShadows).toBeUndefined()
+  expect(nose.castSolidShadows).toBe(true)
   const changed = bindMakerFaceLines(
     mounted,
     { features: { ...features, noseId: 0 }, textures: { ...lineMaps, nose: lineMaps.eyebrow } },

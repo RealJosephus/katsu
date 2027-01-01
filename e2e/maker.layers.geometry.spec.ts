@@ -110,6 +110,14 @@ for (const level of ['core', 'compatibility'] as const) {
             ),
             pane(0.5, { ...eye, castEyeShadows: true }),
             pane(0.5, { ...eye, castEyeShadows: false }),
+            pane(0.5, { ...nose, castSolidShadows: true }),
+            pane(0.5, {
+              ...base,
+              layer: 'nose',
+              castSolidShadows: true,
+              indices: Uint32Array.of(0, 2, 1),
+            }),
+            pane(0.5, { ...nose, castSolidShadows: false }),
           ]
           const renderer = await createMakerRenderer(device, 'rgba8unorm', parts)
           const target = device.createTexture({
@@ -155,6 +163,7 @@ for (const level of ['core', 'compatibility'] as const) {
           const coverage = []
           for (const slot of [7, 8, 9, 10, 11, -1]) coverage.push(await shadows(slot))
           coverage.push(await shadows(12), await shadows(13))
+          coverage.push(await shadows(14), await shadows(15), await shadows(16))
           async function draw(eyes: boolean, ...visible: number[]) {
             const hidden = new Set(parts.keys())
             for (const i of visible) hidden.delete(i)
@@ -259,6 +268,9 @@ for (const level of ['core', 'compatibility'] as const) {
         Array(4).fill(false),
         Array(4).fill(true),
         Array(4).fill(false),
+        Array(4).fill(true),
+        Array(4).fill(false),
+        Array(4).fill(true),
         Array(4).fill(true),
         Array(4).fill(false),
       ])

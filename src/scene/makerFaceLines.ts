@@ -63,8 +63,10 @@ export function bindMakerFaceLines(
         layer: i === 1 ? 'eyelineShadow' : layer,
         scaleOffset: main.scaleOffset,
         tint,
-        // The nose shader has no caster pass, even on a casting renderer.
-        ...(!nose && { shadowColor: p.rgb('_shadowcolor'), castEyeShadows: shadows.casting === 1 }),
+        // The nose uses the fallback caster. It does not sample the line alpha.
+        ...(nose
+          ? { castSolidShadows: shadows.casting === 1 }
+          : { shadowColor: p.rgb('_shadowcolor'), castEyeShadows: shadows.casting === 1 }),
         ...(albedo && { albedo, maxAnisotropy: makerAnisotropy(albedo.anisotropy ?? 1, quality) }),
       }
     })
