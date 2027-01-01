@@ -3,7 +3,13 @@ import { meshLayout } from '../../src/assets/meshLayout'
 export const meshId = -9007199254740993n
 
 /** A five-point fan with two material ranges and two independent UV channels. */
-export function meshFixture({ colors = true, triangles = 1, skin = true, split = true } = {}) {
+export function meshFixture({
+  colors = true,
+  triangles = 1,
+  skin = true,
+  split = true,
+  half = false,
+} = {}) {
   const b = Buffer.alloc(32768 + triangles * 6)
   let pos = 20
   function raw(text: string) {
@@ -125,33 +131,38 @@ export function meshFixture({ colors = true, triangles = 1, skin = true, split =
   const stream = Number(split)
   const start = split ? 0 : 24
   const uvOffset = start + (colors ? 4 : 0)
+  const uvSize = half ? 4 : 8
   for (const descriptor of [
     [0, 0, 0, 3],
     [0, 12, 0, 3],
     colors ? [stream, start, 2, 4] : [0, 0, 0, 0],
-    [stream, uvOffset, 0, 2],
-    [stream, uvOffset + 8, 0, 2],
+    [stream, uvOffset, Number(half), 2],
+    [stream, uvOffset + uvSize, 0, 2],
     [0, 0, 0, 0],
     [0, 0, 0, 0],
-    [0, split ? 24 : uvOffset + 16, 0, 4],
+    [0, split ? 24 : uvOffset + uvSize + 8, Number(half), 4],
   ]) {
     for (const byte of descriptor) b[pos++] = byte
   }
   const dataSize = pos
-  u32((split ? 208 : 200) + 5 * (colors ? 20 : 16))
+  const first = half ? 160 : split ? 208 : 200
+  u32(first + 5 * (uvSize + 8 + (colors ? 4 : 0)))
   const vertices = pos
   function attributes(i: number) {
     if (colors) u32(0xfe7f0200 + i)
-    f32(i, 0.5, -1, i)
+    if (half) u32(0x38000000 + i)
+    else f32(i, 0.5)
+    f32(-1, i)
   }
   for (let i = 0; i < 5; i++) {
     f32(i, -2, 1, 0, 1, 0)
     if (!split) attributes(i)
-    f32(1, 0, 0, -1)
+    if (half) u32(0x80003c00, 0xbc007bff)
+    else f32(1, 0, 0, -1)
   }
   if (split) {
     // Pad stream zero to 16 bytes relative to the vertex payload.
-    u32(0xffffffff, 0xffffffff)
+    if (!half) u32(0xffffffff, 0xffffffff)
     for (let i = 0; i < 5; i++) attributes(i)
   }
 

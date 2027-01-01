@@ -13,6 +13,20 @@ async function load({ bytes }: Fixture) {
 }
 
 describe('Mesh v8 with an embedded v17 type tree', () => {
+  it('decodes mixed binary16 UVs and tangents with exact strides and finite components', async () => {
+    for (const split of [true, false]) {
+      const fixture = meshFixture({ half: true, colors: false, split })
+      const m = await load(fixture)
+      expect([...m.uv[0]!.slice(-4)]).toEqual([3 * 2 ** -24, 0.5, 4 * 2 ** -24, 0.5])
+      expect([...m.uv[1]!.slice(-2)]).toEqual([-1, 4])
+      expect([...m.tangents.slice(-4)]).toEqual([1, -0, 65504, -1])
+      for (const bits of [0x7c00, 0xfc00, 0x7e01]) {
+        fixture.bytes.writeUInt16LE(bits, fixture.vertices + 24)
+        await expect(load(fixture)).rejects.toThrow('Non-finite component')
+      }
+    }
+  })
+
   it('keeps both streams in source space, including UV data beyond the current mask', async () => {
     const { bytes, body } = meshFixture()
     const source = memorySource(bytes)

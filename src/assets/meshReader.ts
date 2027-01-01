@@ -56,6 +56,15 @@ export class MeshReader {
     return this.view.getUint16(at, true)
   }
 
+  half(at: number) {
+    const bits = this.view.getUint16(at, true)
+    const exponent = (bits >>> 10) & 31
+    if (exponent === 31) this.fail('Non-finite component', at)
+    const fraction = bits & 1023
+    const magnitude = exponent ? (1024 + fraction) * 2 ** (exponent - 25) : fraction * 2 ** -24
+    return bits & 0x8000 ? -magnitude : magnitude
+  }
+
   float(at = this.take(4)) {
     const value = this.view.getFloat32(at, true)
     if (!Number.isFinite(value)) this.fail('Non-finite component', at)

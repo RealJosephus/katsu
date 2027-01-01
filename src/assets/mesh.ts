@@ -213,14 +213,15 @@ function vertexTable(r: MeshReader) {
       continue
     }
     const color = i === 2
-    if (dimension !== dimensions[i] || format !== (color ? 2 : 0))
+    const half = i >= 3 && format === 1
+    if (dimension !== dimensions[i] || (!half && format !== (color ? 2 : 0)))
       r.fail('Unsupported format or dimension for vertex channel ' + i)
     // Static meshes can interleave color and UVs with the geometric attributes.
     // In a split layout all color and UV data share the second stream.
     if (i >= 2 && i <= 6) attributes ??= stream
     if (stream > 1 || stream !== (i < 2 || i === 7 ? 0 : attributes) || offset !== strides[stream])
       r.fail('Unsupported stream or offset for vertex channel ' + i)
-    strides[stream] = offset + dimension * (color ? 1 : 4)
+    strides[stream] = offset + dimension * (color ? 1 : half ? 2 : 4)
   }
   const bytes = r.blob('vertex data')
   const firstLength = vertexCount * strides[0]!
@@ -259,7 +260,8 @@ async function readVertices(
       if (signal && v && v % 32768 === 0) await checkpoint(signal)
       const at = start + v * strides[stream]!
       for (let d = 0; d < dimension; d++) {
-        out[v * dimension + d] = i === 2 ? r.byte(at + d) : r.float(at + d * 4)
+        out[v * dimension + d] =
+          i === 2 ? r.byte(at + d) : channel.format === 1 ? r.half(at + d * 2) : r.float(at + d * 4)
       }
     }
   }
