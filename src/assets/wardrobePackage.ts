@@ -8,6 +8,8 @@ import type { ByteSource, Span } from '../io/source'
 export interface WardrobeTarget {
   readonly bundle: string
   readonly asset: string
+  /** Present for a complete logical locator, including external bundles. */
+  readonly path?: string
   readonly ordinals: readonly number[]
   readonly member?: { readonly ordinal: number; readonly offset: number; readonly record: Span }
   readonly issue?: string
@@ -77,7 +79,7 @@ export async function readWardrobePackage(source: ByteSource, signal?: AbortSign
         return { ...values, issue: 'Invalid wardrobe bundle path' }
       }
       const ordinals = byPath.get(path) ?? []
-      const result = { bundle, asset, ordinals }
+      const result = { bundle, asset, path, ordinals }
       if (!ordinals.length) return { ...result, issue: 'Missing wardrobe bundle in package' }
       if (ordinals.length > 1) return { ...result, issue: 'Ambiguous wardrobe bundle' }
       const ordinal = ordinals[0]!

@@ -21,6 +21,8 @@ export interface ManifestMigration {
   readonly category: string
   readonly idOld: string
   readonly idNew: string
+  readonly optional?: string
+  readonly categoryNew?: string
 }
 
 export interface ZipManifest {
@@ -100,6 +102,8 @@ function parse(bytes: Uint8Array) {
         category: a.category?.trim() ?? '',
         idOld: a.idOld?.trim() ?? '',
         idNew: a.idNew?.trim() ?? '',
+        ...(a.optional !== undefined && { optional: a.optional.trim() }),
+        ...(a.categoryNew !== undefined && { categoryNew: a.categoryNew.trim() }),
       })
     }
     stack.push(name)
