@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   initialMakerCamera as base,
+  makerCameraPosition,
   makerClip,
   makerDrag,
+  makerFrustum,
   makerZoom,
 } from '../../src/scene/makerCamera'
 import type { Point } from '../../src/scene/camera'
@@ -33,6 +35,38 @@ describe('Maker character camera', () => {
     expect(turn).toMatchObject({ pitch: 110, yaw: 225 })
     expect(makerDrag(turn, 5, 40, -60)).toEqual(makerDrag(turn, 1, 40, -60))
     expect(() => makerDrag(base, 1, NaN, 0)).toThrow()
+  })
+  it('keeps contact with all six clip planes, using zero for near depth', () => {
+    const visible = makerFrustum(Float32Array.of(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1))
+    const extent: Point = [0.25, 0.5, 0.125]
+    for (const sign of [-1, 1]) {
+      for (const outside of [0, 0.001]) {
+        const x = sign * (1.25 + outside)
+        const y = sign * (1.5 + outside)
+        const z = (sign > 0 ? 1 : 0) + sign * (0.125 + outside)
+        expect(visible({ center: [x, 0, 0.5], extent })).toBe(!outside)
+        expect(visible({ center: [0, y, 0.5], extent })).toBe(!outside)
+        expect(visible({ center: [0, 0, z], extent })).toBe(!outside)
+      }
+    }
+  })
+  it('tests rotated views and retains boxes spanning the camera', () => {
+    const camera = { ...base, pitch: 37, yaw: -64, near: 0.1, far: 4 }
+    const visible = makerFrustum(makerClip(camera))
+    const center = makerCameraPosition(camera)
+    const point: Point = [0, 0, 0]
+    expect(visible({ center: camera.target, extent: point })).toBe(true)
+    expect(visible({ center, extent: point })).toBe(false)
+    expect(visible({ center, extent: [1, 1, 1] })).toBe(true)
+    expect(visible({ center: [0, 2, 7], extent: [0.2, 0.2, 0.2] })).toBe(false)
+  })
+  it('rejects invalid projections and malformed bounds', () => {
+    const clip = makerClip(base)
+    const visible = makerFrustum(clip)
+    expect(() => makerFrustum(clip.slice(1))).toThrow('clip')
+    expect(() => makerFrustum(clip.with(7, NaN))).toThrow('clip')
+    expect(() => visible({ center: base.target, extent: [0, 0, -1] })).toThrow('bounds')
+    expect(() => visible({ center: [0, Infinity, 0], extent: [0, 0, 0] })).toThrow('bounds')
   })
   it('translates in the oblique camera plane and along the full view direction', () => {
     const turn = makerDrag(base, 1, 225, 250)

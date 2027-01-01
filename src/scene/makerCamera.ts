@@ -1,4 +1,5 @@
 import type { Point } from './camera'
+import type { MeshBounds } from '../assets/mesh'
 
 export interface MakerCamera {
   readonly target: Point
@@ -83,6 +84,40 @@ export function makerClip(camera: MakerCamera) {
 export function makerZoom(camera: MakerCamera, steps: number) {
   if (!Number.isFinite(steps)) throw new Error('Invalid Maker wheel delta')
   return { ...camera, distance: Math.max(0, f(f(camera.distance) + f(steps * 0.2))) }
+}
+
+/** Clip a world-space AABB against the Maker camera. WebGPU's near plane
+ * is z = 0. Keep intersections, including boxes enclosing the camera. */
+export function makerFrustum(clip: Float32Array) {
+  if (clip.length !== 16 || !clip.every(Number.isFinite)) throw new Error('Invalid Maker clip')
+  function plane(axis: number, sign: number, w = 1) {
+    const at = (col: number) => w * clip[col + 3]! + sign * clip[col + axis]!
+    return [at(0), at(4), at(8), at(12)] as const
+  }
+  const planes = [
+    plane(0, 1),
+    plane(0, -1),
+    plane(1, 1),
+    plane(1, -1),
+    plane(2, 1, 0),
+    plane(2, -1),
+  ]
+  return ({ center, extent }: MeshBounds) => {
+    if (
+      center.length !== 3 ||
+      extent.length !== 3 ||
+      !center.every(Number.isFinite) ||
+      !extent.every((v) => Number.isFinite(v) && v >= 0)
+    )
+      throw new Error('Invalid Maker camera bounds')
+    const [x, y, z] = center,
+      [a, b, c] = extent
+    for (const [i, j, k, d] of planes) {
+      const radius = Math.abs(i) * a + Math.abs(j) * b + Math.abs(k) * c
+      if (i * x + j * y + k * z + d < -radius) return false
+    }
+    return true
+  }
 }
 
 /** DOM buttons use bits 1, 2 and 4 for left, right and middle. X and Y

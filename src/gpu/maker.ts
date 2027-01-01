@@ -19,6 +19,8 @@ import {
 } from '../scene/makerEyeLight'
 import { foregroundQueue, type MakerLayer, type MakerForeground } from '../scene/makerForeground'
 import type { Point } from '../scene/camera'
+import { makerFrustum } from '../scene/makerCamera'
+import { wardrobeWorldBounds, type WardrobeBounds } from '../scene/wardrobeBounds'
 import type { PupilTransforms } from '../scene/makerPupils'
 import type { EyeTexture } from '../assets/makerEyes'
 import { eyeTransform, type EyeSelection } from '../scene/makerEyes'
@@ -46,6 +48,9 @@ const surfaceFloats = 32
 
 export interface MakerScene {
   readonly position: Point
+  /** Source transforms for skins whose roots remain local to the prefab.
+   * Mesh slots keep PathIDs from distinct files in separate namespaces. */
+  readonly sourceTransforms?: ReadonlyMap<number, ReadonlyMap<bigint, Float64Array>>
   /** Scene time including editor offset for animated material masks. */
   readonly seconds?: number
   readonly screenShadow?: GPUTexture
@@ -102,6 +107,7 @@ export interface MakerSurface {
 
 export interface MakerMesh extends SkinSource {
   readonly name: string
+  readonly culling?: WardrobeBounds
   readonly iris?: MakerIris
   /** Explicit makeup coordinates for the base pass. A lit face provides this in its third overlay. */
   readonly eyeShadow?: {
@@ -862,6 +868,9 @@ export async function createMakerRenderer(
         })
       }
     }
+    const bounded = parts.flatMap(({ mesh, slot }) =>
+      mesh.culling ? [{ slot, bounds: mesh.culling }] : [],
+    )
     let order = commands.toSorted((a, b) => a.queue - b.queue)
     const casters = commands.flatMap(({ part, caster, indices, count }) =>
       caster ? [{ part, ...caster, indices, count }] : [],
@@ -963,7 +972,22 @@ export async function createMakerRenderer(
         order = commands.toSorted((a, b) => priority(a) - priority(b))
         lastForeground = foreground
       }
-      const isHidden = (slot: number) => hidden?.has(slot) || eye?.hidden.has(slot)
+      // Camera exclusion applies to all surface and highlight passes. Keep
+      // skin streams available for readback and independent shadow views.
+      let culled: Set<number> | undefined
+      if (bounded.length) {
+        const visible = makerFrustum(clip)
+        for (const { bounds, slot } of bounded) {
+          if (hidden?.has(slot) || eye?.hidden.has(slot)) continue
+          const source = scene?.sourceTransforms?.get(slot)
+          if (!visible(wardrobeWorldBounds(bounds, world, source && { source }))) {
+            culled ??= new Set<number>()
+            culled.add(slot)
+          }
+        }
+      }
+      const isHidden = (slot: number) =>
+        hidden?.has(slot) || eye?.hidden.has(slot) || culled?.has(slot)
       let special: GPUBindGroup | undefined
       if (eyes && eye?.pattern.special) {
         const effect = eye.pattern.special
