@@ -3,7 +3,10 @@ import type { MakerIdle } from '../assets/makerIdle'
 import { multiplyRotation, transformMatrix, type Quaternion } from '../assets/transforms'
 import { bindMakerProportions, type MakerProportions } from './makerProportions'
 import { bindMakerIdle, type MakerIdleTime } from './makerIdle'
+import { makerEuler } from './makerRotation'
 import { shapeInterval, shapeSampler, type ShapeFactors, type ShapeValues } from './shapeCurves'
+
+export { makerEuler } from './makerRotation'
 
 /** Parent-first local transforms in position, xyzw rotation, scale order. */
 export interface MakerNode {
@@ -33,22 +36,6 @@ function check(values: Float32Array, size: number) {
   }
 }
 
-/** Unity local Euler angles in degrees, applied in Z, X, Y order. */
-export function makerEuler(x: number, y: number, z: number): Quaternion {
-  const u = Math.PI / 360
-  const a = Math.sin(x * u),
-    b = Math.sin(y * u),
-    c = Math.sin(z * u)
-  const d = Math.cos(x * u),
-    e = Math.cos(y * u),
-    f = Math.cos(z * u)
-  return [
-    e * a * f + b * d * c,
-    b * d * f - e * a * c,
-    e * d * c - b * a * f,
-    e * d * f + b * a * c,
-  ]
-}
 function rotation(local: ShapeValues, start: number): Quaternion {
   return [local[start + 3]!, local[start + 4]!, local[start + 5]!, local[start + 6]!]
 }
@@ -128,7 +115,12 @@ function shift(amount: number) {
   return { key: key + 1, fraction }
 }
 
-function compound(body: ShapeFactors, offsets: ReadonlyMap<string, number>, out: Float64Array) {
+function compound(
+  body: ShapeFactors,
+  offsets: ReadonlyMap<string, number>,
+  out: Float64Array,
+  calibrated: boolean,
+) {
   const axis = (name: string, j: number) => {
     const values = body.get('cf_a_' + name)
     if (!values) throw new Error('Missing Maker source: ' + name)
@@ -137,7 +129,7 @@ function compound(body: ShapeFactors, offsets: ReadonlyMap<string, number>, out:
   for (const side of ['L', 'R']) {
     const at = (name: string) => offsets.get('cf_' + name + '_' + side)
     const arm = at('s_arm03')
-    if (arm !== undefined)
+    if (calibrated && arm !== undefined)
       for (const j of [7, 8])
         out[arm + j + 1] =
           axis('arm03_blend01', j) * axis('arm03_blend02', j) * axis('height_aid', j)
@@ -147,7 +139,7 @@ function compound(body: ShapeFactors, offsets: ReadonlyMap<string, number>, out:
     if (bust !== undefined)
       out.set(makerEuler(axis('bust01_size', 3), axis('bust_' + side + '_ry', 4), 0), bust + 3)
     if (base !== undefined) out.set(makerEuler(axis('bust_rx', 3), 0, 0), base + 3)
-    if (hip !== undefined) out.set(makerEuler(axis('siri', 3), 0, 0), hip + 3)
+    if (calibrated && hip !== undefined) out.set(makerEuler(axis('siri', 3), 0, 0), hip + 3)
     const mid = at('s_bnip025'),
       tip = at('s_bnipacc'),
       start = at('s_bnip015')
@@ -236,7 +228,7 @@ export function createMakerPose(
       if (rotate) local.set(makerEuler(factor[3]!, factor[4]!, factor[5]!), offset + 3)
     }
     source?.apply(body, local)
-    compound(body, offsets, local)
+    compound(body, offsets, local, !source)
     const world: Float64Array[] = []
     for (const [i, node] of nodes.entries()) {
       const k = 10 * i

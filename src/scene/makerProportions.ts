@@ -2,8 +2,9 @@ import type { ShapeTable } from '../assets/makerCurves'
 import type { MakerNode } from './makerPose'
 import type { ShapeFactors } from './shapeCurves'
 import type { MakerBoneList } from './wardrobeBones'
+import { bindMakerBodyShape } from './makerBodyShape'
 
-/** Original high-poly body skeleton. Resolve the five transforms before
+/** Original high-poly body skeleton. Resolve the transforms before
  * attachments can introduce additional nodes with the same names. */
 export interface MakerProportions {
   readonly body: MakerBoneList
@@ -61,6 +62,12 @@ export function bindMakerProportions(
     [2, [6]],
     [3, [2, 8]],
   ])
+  const shape = bindMakerBodyShape((name) => {
+    const k = offset(name)
+    if (targets.has(k)) throw new Error('Duplicate Maker proportion joint: ' + name)
+    targets.add(k)
+    return k
+  }, track)
 
   return {
     targets,
@@ -85,6 +92,7 @@ export function bindMakerProportions(
       local[neck + 1] = 0
       local[neck + 2] = f(collar[2]!)
       local.set([0, 0, 0, 1], neck + 3)
+      shape(factors, local)
     },
   }
 }

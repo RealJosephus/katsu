@@ -22,7 +22,19 @@ function evaluate(binding: ShapeBinding, value: number, factors: Float64Array, t
     const from = keys[left + axis]!
     const distance = keys[right + axis]! - from
     if (axis < 3 || axis > 5) {
-      factors[axis] = from + distance * fraction
+      factors[axis] =
+        time === 'single' && outside
+          ? Math.fround(from + Math.fround(Math.fround(distance) * fraction))
+          : from + distance * fraction
+      continue
+    }
+    if (time === 'single' && !outside) {
+      // LerpAngle first stores the positive remainder, then chooses the
+      // shorter arc. Collapsing the two steps loses the float rounding.
+      const delta = Math.fround(distance)
+      const wrapped = Math.fround(delta - 360 * Math.floor(delta / 360))
+      const step = wrapped > 180 ? Math.fround(wrapped - 360) : wrapped
+      factors[axis] = Math.fround(from + step * fraction)
       continue
     }
     const step = distance - 360 * Math.floor(distance / 360 + 0.5)
@@ -36,7 +48,13 @@ function evaluate(binding: ShapeBinding, value: number, factors: Float64Array, t
       axis === 3 &&
       ((control === 27 && name === 'cf_a_siri') ||
         (control === 24 && /^cf_a_sk_0[15]_01$/.test(name)))
-    factors[axis] = from + step * t - (turn ? 360 * (t < 0 ? t : t - 1) : 0)
+    if (time === 'single') {
+      // Extrapolation unwraps toward the endpoint on the requested side.
+      const arc = Math.fround(step - (turn ? 360 : 0))
+      factors[axis] = Math.fround(t > 1 ? keys[right + axis]! + arc * (t - 1) : from + arc * t)
+    } else {
+      factors[axis] = from + step * t - (turn ? 360 * (t < 0 ? t : t - 1) : 0)
+    }
   }
 }
 
