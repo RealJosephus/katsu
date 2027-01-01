@@ -143,6 +143,34 @@ it('keeps native angle wrapping and extended controls on their original float bo
   expect(low.get('cf_a_siri')![3]).toBe(90)
 })
 
+it('retains the endpoint representation for held angles and rounds the extrapolated delta', () => {
+  const { curves, values } = makerShapeFixture()
+  function endpoints(name: string, axis: number, a: number, b: number) {
+    const keys = curves.body.tracks.get('cf_a_' + name)!
+    keys[axis] = a
+    keys[24 * 9 + axis] = b
+  }
+  endpoints('thigh01_L', 5, 355, 5)
+  endpoints('thigh01_R', 3, 5, 355)
+  endpoints('berry', 3, 4, 358)
+  const sample = shapeSampler(curves.body, 'single')
+  values[28] = 1.25
+  values[29] = 1.25
+  values[21] = -0.108
+  const high = sample(values)
+  expect(high.get('cf_a_thigh01_L')![5]).toBe(5)
+  expect(high.get('cf_a_thigh01_R')![3]).toBe(355)
+  expect(high.get('cf_a_berry')![3]).toBe(4.6479997634887695)
+  values[28] = -0.25
+  values[29] = -0.25
+  endpoints('berry', 3, 356, 7)
+  values[21] = 1.205
+  const low = sample(values)
+  expect(low.get('cf_a_thigh01_L')![5]).toBe(355)
+  expect(low.get('cf_a_thigh01_R')![3]).toBe(5)
+  expect(low.get('cf_a_berry')![3]).toBe(9.255001068115234)
+})
+
 it('rejects incomplete or mismatched body targets before evaluating a pose', () => {
   const { nodes, body, curves, bindings } = makerShapeFixture()
   const profile = { body, sex: 1 as const }

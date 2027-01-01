@@ -39,20 +39,26 @@ function evaluate(binding: ShapeBinding, value: number, factors: Float64Array, t
     }
     const step = distance - 360 * Math.floor(distance / 360 + 0.5)
     // These rotations hold the endpoint outside the normal slider interval.
-    const t =
-      outside && (control === 4 || control === 28 || control === 29)
-        ? Math.max(0, Math.min(1, fraction))
-        : fraction
+    const hold = outside && (control === 4 || control === 28 || control === 29)
     const turn =
       outside &&
       axis === 3 &&
       ((control === 27 && name === 'cf_a_siri') ||
         (control === 24 && /^cf_a_sk_0[15]_01$/.test(name)))
     if (time === 'single') {
+      // Other tracks add these degrees before converting to a quaternion.
+      // Preserve the actual endpoint even if it differs by a full turn.
+      if (hold) {
+        factors[axis] = fraction > 1 ? keys[right + axis]! : from
+        continue
+      }
       // Extrapolation unwraps toward the endpoint on the requested side.
       const arc = Math.fround(step - (turn ? 360 : 0))
-      factors[axis] = Math.fround(t > 1 ? keys[right + axis]! + arc * (t - 1) : from + arc * t)
+      const base = fraction > 1 ? keys[right + axis]! : from
+      const offset = fraction > 1 ? fraction - 1 : fraction
+      factors[axis] = Math.fround(base + Math.fround(arc * offset))
     } else {
+      const t = hold ? Math.max(0, Math.min(1, fraction)) : fraction
       factors[axis] = from + step * t - (turn ? 360 * (t < 0 ? t : t - 1) : 0)
     }
   }
