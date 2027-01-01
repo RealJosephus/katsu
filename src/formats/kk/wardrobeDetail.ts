@@ -25,6 +25,13 @@ function integer(columns: readonly string[], fields: readonly string[], key: str
   return raw && /^[+-]?\d+$/.test(raw) ? Number(raw) : -1
 }
 
+export function accessoryRegistration(columns: readonly string[], fields: readonly string[]) {
+  return {
+    parent: fields[columns.lastIndexOf('Parent')] ?? '',
+    hideHair: integer(columns, fields, 'HideHair') === 1,
+  }
+}
+
 /** KK's top and bra loaders request stock ID zero when the registered
  * model is incompatible. The saved ID and registration do not change. */
 export function wardrobeDefault(

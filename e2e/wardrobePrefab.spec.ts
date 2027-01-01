@@ -44,6 +44,7 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
       WardrobeIndex,
       createMakerWardrobeSources,
       createMakerBoneList,
+      accessoryReferences,
       loadMakerWardrobePackage,
       loadMakerAccessorySettings,
       loadMakerProfile,
@@ -109,6 +110,15 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
       if (enabled) {
         const body = createMakerBoneList([{ name: 'Main', parent: -1 }], 'body', 0, 0)
         const assigned = model.assign({ body })
+        const mounted = model.mount({ body, firstNode: 1, bodyTop: 0 })
+        if (
+          mounted.indices.get(
+            model.scene.hierarchy.nodes.get(model.scene.hierarchy.roots[0]!)!.children[0]!,
+          ) !== 1 ||
+          mounted.root !== 2 ||
+          mounted.nodes[1]?.parent !== 0
+        )
+          throw new Error('Changed implanted wardrobe mount')
         if (
           assigned.kind !== 'body' ||
           assigned.implants.nodes[0]?.parent !== 0 ||
@@ -223,6 +233,28 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
         1,
       )
       const linked = model.assign({ head })
+      const identity = Float64Array.of(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)
+      const row = [
+        [0, 0, 0],
+        [0, 0, 0],
+        [1, 1, 1],
+      ]
+      const mounted = model.mount({
+        head,
+        bodyTop: 0,
+        firstNode: 2,
+        references: accessoryReferences(new Map(), new Map([['a_n_mouth', 1]])),
+        accessory: { parentKey: 'a_n_mouth', addMove: [row, row] },
+      })
+      const pose = mounted.pose([identity, identity.with(12, 5)])
+      if (
+        mounted.parent !== 1 ||
+        !mounted.accessory?.partsOfHead ||
+        mounted.assignment.kind !== linked.kind ||
+        pose.source.get(model.scene.hierarchy.roots[0]!) !== pose.world[mounted.root] ||
+        pose.world.length !== 4
+      )
+        throw new Error('Changed accessory mount')
       if (slot === 1 && (linked.kind !== 'local' || linked.retained !== model.scene.parts))
         throw new Error('Changed local attachment')
       if (

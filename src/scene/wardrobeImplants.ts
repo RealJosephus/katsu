@@ -71,16 +71,22 @@ export function implantWardrobeBones(
   }
   /** Scope the added nodes to this garment. A swap can reuse the same base
    * pose, and a second garment can start at the end of the extended pose. */
-  function extend(world: readonly Float64Array[]) {
-    if (world.length !== firstNode) throw new Error('Mismatched wardrobe pose size')
-    const result = world.slice()
-    for (const node of nodes) {
-      const parent = result[node.parent]
-      if (parent?.length !== 16 || !parent.every(Number.isFinite))
-        throw new Error('Invalid wardrobe bone parent at ' + node.name)
-      result.push(makerMatrix(node, node.local, 0, result))
-    }
-    return result
-  }
+  const extend = (world: readonly Float64Array[]) => extendWardrobePose(world, firstNode, nodes)
   return { moved, implants: { indices, nodes, issues, renderers, extend } }
+}
+
+export function extendWardrobePose(
+  world: readonly Float64Array[],
+  firstNode: number,
+  nodes: readonly MakerNode[],
+) {
+  if (world.length !== firstNode) throw new Error('Mismatched wardrobe pose size')
+  const result = world.slice()
+  for (const node of nodes) {
+    const parent = result[node.parent]
+    if (node.parent !== -1 && (parent?.length !== 16 || !parent.every(Number.isFinite)))
+      throw new Error('Invalid wardrobe bone parent at ' + node.name)
+    result.push(makerMatrix(node, node.local, 0, result))
+  }
+  return result
 }

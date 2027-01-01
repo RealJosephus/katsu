@@ -30,7 +30,8 @@ function check(values: Float32Array, size: number) {
   }
 }
 
-function euler(x: number, y: number, z: number): Quaternion {
+/** Unity local Euler angles in degrees, applied in Z, X, Y order. */
+export function makerEuler(x: number, y: number, z: number): Quaternion {
   const u = Math.PI / 360
   const a = Math.sin(x * u),
     b = Math.sin(y * u),
@@ -141,9 +142,9 @@ function compound(body: ShapeFactors, offsets: ReadonlyMap<string, number>, out:
       base = at('s_bust00'),
       hip = at('s_siri')
     if (bust !== undefined)
-      out.set(euler(axis('bust01_size', 3), axis('bust_' + side + '_ry', 4), 0), bust + 3)
-    if (base !== undefined) out.set(euler(axis('bust_rx', 3), 0, 0), base + 3)
-    if (hip !== undefined) out.set(euler(axis('siri', 3), 0, 0), hip + 3)
+      out.set(makerEuler(axis('bust01_size', 3), axis('bust_' + side + '_ry', 4), 0), bust + 3)
+    if (base !== undefined) out.set(makerEuler(axis('bust_rx', 3), 0, 0), base + 3)
+    if (hip !== undefined) out.set(makerEuler(axis('siri', 3), 0, 0), hip + 3)
     const mid = at('s_bnip025'),
       tip = at('s_bnipacc'),
       start = at('s_bnip015')
@@ -222,7 +223,7 @@ export function createMakerPose(
         if (j >= 3 && j < 6) rotate = true
         else local[offset + (j < 3 ? j : j + 1)] = factor[j]!
       }
-      if (rotate) local.set(euler(factor[3]!, factor[4]!, factor[5]!), offset + 3)
+      if (rotate) local.set(makerEuler(factor[3]!, factor[4]!, factor[5]!), offset + 3)
     }
     compound(body, offsets, local)
     const world: Float64Array[] = []

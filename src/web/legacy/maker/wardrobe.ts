@@ -1,6 +1,7 @@
 import type { WardrobeRegistration } from '../../../assets/wardrobeIndex'
 import { wardrobeWeightTarget } from '../../../formats/kk/wardrobeDetail'
 import type { MakerBoneList } from '../../../scene/wardrobeBones'
+import { mountWardrobe, type WardrobeMount } from '../../../scene/wardrobeMount'
 import { materialTextureRef } from '../../../assets/materialTexture'
 import type { BundleObjectRef } from '../../../assets/bundleObject'
 import {
@@ -276,7 +277,19 @@ export function createMakerWardrobeSources(
       const lines = scene.lines.filter((line) => !result.removed.has(line.rig.transformId))
       return { kind: weights, ...result, lines } as const
     }
-    return { ...resource, scene, materialTexture, bind, weights, assign }
+    function mount(host: WardrobeMount & { body?: MakerBoneList; head?: MakerBoneList }) {
+      const assignment = assign(host, host.firstNode)
+      const instance = mountWardrobe(
+        scene,
+        table.category,
+        table.columns,
+        row.fields,
+        host,
+        assignment.kind === 'local' ? undefined : assignment,
+      )
+      return { ...instance, assignment }
+    }
+    return { ...resource, scene, materialTexture, bind, weights, assign, mount }
   }
   return { resolve: sources.resolve.bind(sources), open, texture, prefab }
 }
