@@ -23,6 +23,18 @@ import { checkVector } from './skinInput'
 import source from './maker.wgsl?raw'
 
 type Color = readonly [number, number, number, number]
+const surfaceFloats = 32
+
+export interface MakerSkinCoverage {
+  readonly castShadows: boolean
+  /** Independent red and green clip controls from the skin material. */
+  readonly channels: readonly [number, number]
+  readonly mask?: {
+    readonly image: MakerTexture
+    readonly scaleOffset: Color
+    readonly maxAnisotropy: number
+  }
+}
 
 /** Resolved material inputs for the base color pass. PNGs have a top-left
  * origin. Palette maps and two-channel clothing coverage are linear data. */
@@ -32,6 +44,7 @@ export interface MakerSurface {
   /** Resolved from the material and its renderer, never from queue number alone. */
   readonly layer?: MakerLayer
   readonly hair?: MakerHair
+  readonly skinCoverage?: MakerSkinCoverage
   readonly tint: Color
   /** Linear shadow color of a lit eye material, independent of face makeup. */
   readonly shadowColor?: Point
@@ -80,6 +93,12 @@ interface Command {
   count: number
   queue: number
   layer: MakerLayer | undefined
+  caster?: { pipeline: GPURenderPipeline; material: GPUBindGroup }
+}
+
+function shadowBinding(pipeline: GPURenderPipeline | undefined, material: GPUBindGroup) {
+  if (!pipeline) throw new Error('Missing Maker caster pipeline')
+  return { pipeline, material }
 }
 
 /** A turn can replace the whole world array while moving only the eyes.
@@ -129,6 +148,7 @@ export async function createMakerRenderer(
   const layers = new Set<MakerLayer>()
   const lighting = environment && createEyeLighting(environment)
   let hasHair = false
+  let hasSkin = false
   for (const mesh of meshes) {
     if (mesh.surfaces.some((surface) => surface.layer === 'eyelineShadow')) {
       const [line, shadow] = mesh.surfaces
@@ -141,7 +161,22 @@ export async function createMakerRenderer(
       )
         throw new Error('Unmatched Maker eyeline shadow')
     }
-    for (const { layer, shadowColor, hair } of mesh.surfaces) {
+    for (const { layer, shadowColor, hair, skinCoverage, mask, palette } of mesh.surfaces) {
+      if (skinCoverage) {
+        const { channels, castShadows, mask: map } = skinCoverage
+        if (
+          layer ||
+          hair ||
+          mesh.iris ||
+          mask ||
+          palette ||
+          typeof castShadows !== 'boolean' ||
+          channels.length !== 2 ||
+          (map && (!map.image || map.image.srgb || map.scaleOffset.length !== 4))
+        )
+          throw new Error('Invalid Maker skin coverage')
+        hasSkin = true
+      }
       if (hair) {
         if (!mesh.basis || mesh.iris || mesh.eyeShadow || !environment?.hair)
           throw new Error('Missing or incompatible Maker hair inputs')
@@ -337,7 +372,16 @@ export async function createMakerRenderer(
     const noShadow = shadowGroup([0, 0, 0, 0], neutral, sampler)
     const hairPipelines = hasHair ? await createHairPipelines(device, pipelines.camera) : undefined
     const hairShadow = hairPipelines && hairShadowBinding(device, hairPipelines.shadow, neutral)
-    const caster = hairPipelines && own(createShadowPass(device, hairPipelines.caster))
+    const caster =
+      hairPipelines || hasSkin
+        ? own(
+            await createShadowPass(
+              device,
+              hairPipelines,
+              hasSkin ? { module, material: pipelines.surface } : undefined,
+            ),
+          )
+        : undefined
     const bindHair =
       hairPipelines && environment?.hair
         ? createHairBindings(device, hairPipelines, environment.hair, neutral, buffer, own)
@@ -347,10 +391,13 @@ export async function createMakerRenderer(
     const motion =
       eyeTextures &&
       own(
-        device.createBuffer({ size: 96, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
+        device.createBuffer({
+          size: surfaceFloats * 4,
+          usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+        }),
       )
     if (motion && eyeTextures) {
-      const params = new Uint32Array(24)
+      const params = new Uint32Array(surfaceFloats)
       params[17] = 1
       queue.writeBuffer(motion, 0, params)
       for (const [name, image] of eyeTextures) {
@@ -366,6 +413,7 @@ export async function createMakerRenderer(
               { binding: 2, resource: loaded.view },
               { binding: 3, resource: neutral },
               { binding: 4, resource: neutral },
+              { binding: 5, resource: sampler },
             ],
           }),
         )
@@ -424,6 +472,7 @@ export async function createMakerRenderer(
           scaleOffset,
           palette,
           mask,
+          skinCoverage,
           indices,
           layer,
         } = surface
@@ -440,9 +489,13 @@ export async function createMakerRenderer(
           throw new Error('Incompatible Maker face sampler')
         if (surface.hair) {
           if (!lighting || !bindHair) throw new Error('Missing Maker hair lighting')
+          const group = bindHair(surface, surface.hair, lighting.tint(surface.hair.shadow), count)
           commands.push({
             part,
-            group: bindHair(surface, surface.hair, lighting.tint(surface.hair.shadow), count),
+            group,
+            ...(group.castShadows && {
+              caster: shadowBinding(caster?.hairDepth, group.group),
+            }),
             indices: buffer(indices, GPUBufferUsage.INDEX),
             count: indices.length,
             queue,
@@ -483,10 +536,15 @@ export async function createMakerRenderer(
           0,
           ...(shade ?? [0, 0, 0]),
           0,
+          ...(skinCoverage?.mask?.scaleOffset ?? [1, 1, 0, 0]),
+          ...(skinCoverage?.channels ?? [1, 1]),
+          0,
+          0,
         ])
-        checkVector(params, 24, 'material parameters')
+        checkVector(params, surfaceFloats, 'material parameters')
         const flags = new Uint32Array(params.buffer)
         flags[16] = palette ? 1 : 0
+        flags[19] = skinCoverage ? 1 : 0
         let color: GPUTextureView
         let filtering = sampler
         if (!albedo || albedo instanceof Uint8Array) {
@@ -500,7 +558,10 @@ export async function createMakerRenderer(
           color = image.view
           filtering = image.sampler
         }
-        const coverage = await texture(mask, true)
+        const skinMask = skinCoverage?.mask
+        const loaded =
+          skinMask && own(uploadMakerTexture(device, skinMask.image, skinMask.maxAnisotropy))
+        const coverage = loaded?.view ?? (await texture(mask, true))
         const colors = await texture(palette?.map, true)
         const group = device.createBindGroup({
           layout: pipelines.surface,
@@ -510,11 +571,15 @@ export async function createMakerRenderer(
             { binding: 2, resource: color },
             { binding: 3, resource: coverage },
             { binding: 4, resource: colors },
+            { binding: 5, resource: loaded?.sampler ?? sampler },
           ],
         })
         commands.push({
           part,
           group,
+          ...(skinCoverage?.castShadows && {
+            caster: shadowBinding(caster?.skinDepth, group),
+          }),
           indices: buffer(indices, GPUBufferUsage.INDEX),
           count: indices.length,
           queue,
@@ -523,10 +588,8 @@ export async function createMakerRenderer(
       }
     }
     let order = commands.toSorted((a, b) => a.queue - b.queue)
-    const casters = commands.flatMap(({ part, group, indices, count }) =>
-      typeof group !== 'function' && 'line' in group && group.castShadows
-        ? [{ part, material: group.group, indices, count }]
-        : [],
+    const casters = commands.flatMap(({ part, caster, indices, count }) =>
+      caster ? [{ part, ...caster, indices, count }] : [],
     )
     let lastForeground: MakerForeground | undefined
     signal?.throwIfAborted()
@@ -553,7 +616,7 @@ export async function createMakerRenderer(
       return stream
     }
 
-    function drawHairShadows(
+    function drawShadows(
       atlas: MakerShadowAtlas,
       world: readonly Float64Array[],
       face?: ReadonlyMap<number, FaceDelta>,
@@ -561,14 +624,19 @@ export async function createMakerRenderer(
     ) {
       signal?.throwIfAborted()
       if (disposed) throw new Error('Inactive Maker renderer')
-      if (!caster) throw new Error('No Maker hair materials')
+      if (!caster) throw new Error('No Maker shadow materials')
       const visible = casters.filter(({ part }) => !hidden?.has(part.slot))
       const streams = new Map<Part, GPUBuffer>()
       for (const { part } of visible) {
         if (!streams.has(part)) streams.set(part, deform(part, world, face).buffer)
       }
       caster.draw(atlas, (pass) => {
-        for (const { part, material, indices, count } of visible) {
+        let active: GPURenderPipeline | undefined
+        for (const { part, pipeline, material, indices, count } of visible) {
+          if (pipeline !== active) {
+            pass.setPipeline(pipeline)
+            active = pipeline
+          }
           pass.setVertexBuffer(0, streams.get(part)!)
           pass.setVertexBuffer(1, part.uv)
           pass.setBindGroup(1, material)
@@ -770,7 +838,7 @@ export async function createMakerRenderer(
       queue.submit([encoder.finish()])
       return parts.map((part) => streams.get(part)!.buffer)
     }
-    return { draw, drawHairShadows, destroy }
+    return { draw, drawShadows, destroy }
   } catch (error) {
     destroy()
     throw error

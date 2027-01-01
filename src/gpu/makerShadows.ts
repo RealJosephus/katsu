@@ -1,3 +1,5 @@
+import shader from './makerShadows.wgsl?raw'
+import { skinVertexLayout } from './skin'
 import { checkVector } from './skinInput'
 
 export interface MakerShadowView {
@@ -19,44 +21,54 @@ export interface MakerShadowAtlas {
 const viewBytes = 80
 const maxCascades = 4
 
-export async function createHairDepthPipeline(
+interface CasterMaterial {
+  module: GPUShaderModule
+  material: GPUBindGroupLayout
+}
+
+/** Use the same light-space vertex transform for every caster. Coverage
+ * stays with the corresponding material and its own texture bindings. */
+export async function createShadowPass(
   device: GPUDevice,
-  module: GPUShaderModule,
-  material: GPUBindGroupLayout,
-  buffers: GPUVertexBufferLayout[],
+  hair: CasterMaterial | undefined,
+  skin: CasterMaterial | undefined,
 ) {
+  const module = device.createShaderModule({ code: shader, label: 'Maker shadow projection' })
   const projection = device.createBindGroupLayout({
     entries: [
       {
-        binding: 1,
+        binding: 0,
         visibility: GPUShaderStage.VERTEX,
         buffer: { hasDynamicOffset: true, minBindingSize: viewBytes },
       },
     ],
   })
-  const pipeline = await device.createRenderPipelineAsync({
-    label: 'Maker hair shadow caster',
-    layout: device.createPipelineLayout({ bindGroupLayouts: [projection, material] }),
-    vertex: { module, entryPoint: 'projectCaster', buffers },
-    primitive: { cullMode: 'none' },
-    fragment: { module, entryPoint: 'cutout', targets: [] },
-    depthStencil: {
-      format: 'depth32float',
-      depthWriteEnabled: true,
-      depthCompare: 'less-equal',
-      depthBias: 1,
-      depthBiasSlopeScale: 1,
-    },
-  })
-  return { projection, pipeline }
-}
-
-/** A directional light uses one projection or up to four atlas regions.
- * Each view needs its own uniform range until all draws have executed. */
-export function createShadowPass(
-  device: GPUDevice,
-  { projection, pipeline }: Awaited<ReturnType<typeof createHairDepthPipeline>>,
-) {
+  function pipeline(kind: string, input: CasterMaterial | undefined) {
+    if (!input) return
+    return device.createRenderPipelineAsync({
+      label: 'Maker ' + kind + ' shadow caster',
+      layout: device.createPipelineLayout({ bindGroupLayouts: [projection, input.material] }),
+      vertex: {
+        module,
+        entryPoint: 'projectCaster',
+        buffers: [
+          skinVertexLayout,
+          { arrayStride: 8, attributes: [{ shaderLocation: 2, offset: 0, format: 'float32x2' }] },
+        ],
+      },
+      primitive: { cullMode: 'none' },
+      fragment: { module: input.module, entryPoint: 'cutout', targets: [] },
+      depthStencil: {
+        format: 'depth32float',
+        depthWriteEnabled: true,
+        depthCompare: 'less-equal',
+        depthBias: 1,
+        depthBiasSlopeScale: 1,
+      },
+    })
+  }
+  const [hairDepth, skinDepth] = await Promise.all([pipeline('hair', hair), pipeline('skin', skin)])
+  // Each cascade needs its own range until all draws have executed.
   const alignment = device.limits.minUniformBufferOffsetAlignment
   const stride = Math.ceil(viewBytes / alignment) * alignment
   const data = new Float32Array((stride * maxCascades) / 4)
@@ -66,7 +78,7 @@ export function createShadowPass(
   })
   const group = device.createBindGroup({
     layout: projection,
-    entries: [{ binding: 1, resource: { buffer, size: viewBytes } }],
+    entries: [{ binding: 0, resource: { buffer, size: viewBytes } }],
   })
   function draw(
     { depth, views, loadOp }: MakerShadowAtlas,
@@ -118,7 +130,6 @@ export function createShadowPass(
         depthClearValue: 1,
       },
     })
-    pass.setPipeline(pipeline)
     for (const [i, { rect }] of views.entries()) {
       pass.setViewport(...rect, 0, 1)
       pass.setScissorRect(...rect)
@@ -128,5 +139,5 @@ export function createShadowPass(
     pass.end()
     device.queue.submit([encoder.finish()])
   }
-  return { draw, destroy: () => buffer.destroy() }
+  return { draw, hairDepth, skinDepth, destroy: () => buffer.destroy() }
 }

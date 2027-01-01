@@ -4,7 +4,6 @@ import { makerAnisotropy } from '../scene/makerEyeLight'
 import type { Point } from '../scene/camera'
 import type { MakerSurface } from './maker'
 import { eyeBlend, makerDepth } from './makerLayers'
-import { createHairDepthPipeline } from './makerShadows'
 import { checkVector } from './skinInput'
 import { skinVertexLayout } from './skin'
 import { makerSampler, uploadMakerTexture } from './texture'
@@ -54,14 +53,13 @@ export async function createHairPipelines(device: GPUDevice, camera: GPUBindGrou
       depthStencil: makerDepth(front ? 'frontHair' : 'opaque'),
     })
   }
-  const [backLine, backFill, frontLine, frontFill, caster] = await Promise.all([
+  const [backLine, backFill, frontLine, frontFill] = await Promise.all([
     pipeline(false, true),
     pipeline(false, false),
     pipeline(true, true),
     pipeline(true, false),
-    createHairDepthPipeline(device, module, material, buffers.slice(0, 2)),
   ])
-  return { material, shadow, backLine, backFill, frontLine, frontFill, caster }
+  return { module, material, shadow, backLine, backFill, frontLine, frontFill }
 }
 
 /** The screen mask is generated in HDR target row order. Never keep

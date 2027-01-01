@@ -12,7 +12,10 @@ struct Surface {
     usePalette: u32,
     specialEye: u32,
     archiveRows: u32,
+    skin: u32,
     shade: vec4f,
+    maskST: vec4f,
+    channels: vec2f,
 }
 
 struct View {
@@ -30,6 +33,7 @@ struct View {
 @group(1) @binding(2) var albedo: texture_2d<f32>;
 @group(1) @binding(3) var coverage: texture_2d<f32>;
 @group(1) @binding(4) var palette: texture_2d<f32>;
+@group(1) @binding(5) var maskSampler: sampler;
 
 @group(2) @binding(0) var<uniform> shadowTint: vec4f;
 @group(2) @binding(1) var shadowSampler: sampler;
@@ -46,6 +50,20 @@ struct Vertex {
 fn project(@location(0) position: vec3f, @location(1) normal: vec3f, @location(2) uv: vec2f,
            @location(3) shadowUV: vec2f) -> Vertex {
     return Vertex(view.clip * vec4f(position, 1.0), uv, shadowUV, normal);
+}
+
+// Skin coverage is independent of the composited base texture's alpha.
+// The two controls apply separately before taking the minimum.
+fn skinCoverage(uv: vec2f) -> f32 {
+    let st = surface.maskST;
+    let mask = textureSample(coverage, maskSampler, uv * st.xy + st.zw).rg;
+    let keep = max(mask, 1.0 - surface.channels);
+    return min(keep.x, keep.y);
+}
+
+@fragment
+fn cutout(@location(0) uv: vec2f) {
+    if skinCoverage(uv) < 0.5 { discard; }
 }
 
 @fragment
@@ -65,18 +83,23 @@ fn baseColor(input: Vertex) -> @location(0) vec4f {
         return vec4f(surface.tint.rgb * (1.0 - color.r) + color.g, surface.tint.a * color.a);
     }
     let uv = vec2f(input.uv.x, 1.0 - input.uv.y);
-    let mask = textureSample(coverage, filtering, uv);
+    var opacity: f32;
+    if surface.skin != 0u {
+        opacity = skinCoverage(input.uv);
+    } else {
+        let mask = textureSample(coverage, filtering, uv);
+        opacity = select(min(color.a, min(mask.r, mask.g)), color.a * mask.r, frontHair);
+    }
     let weights = textureSample(palette, filtering, uv);
     if frontHair {
-        let alpha = color.a * mask.r;
-        if alpha < 0.5 { discard; }
+        if opacity < 0.5 { discard; }
         var tint = surface.tint.rgb;
         if surface.usePalette != 0u {
             tint = mix(vec3f(1.0), tint, weights.r);
             tint = mix(tint, surface.second.rgb, weights.g);
             tint = mix(tint, surface.third.rgb, weights.b);
         }
-        return vec4f(color.rgb * tint, alpha);
+        return vec4f(color.rgb * tint, opacity);
     }
     if eyeLayer {
         var rgb = surface.tint.rgb * color.rgb;
@@ -89,7 +112,7 @@ fn baseColor(input: Vertex) -> @location(0) vec4f {
         if color.a < 0.5 { discard; }
         return vec4f(rgb, color.a);
     }
-    if min(color.a, min(mask.r, mask.g)) < 0.5 { discard; }
+    if opacity < 0.5 { discard; }
     var result = surface.tint * color;
     if surface.usePalette != 0u {
         if weights.a < 0.5 { discard; }

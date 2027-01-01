@@ -45,7 +45,14 @@ export async function createMakerLayers(
     entries: [uniform(vertex | fragment), { ...sampler, binding: 2 }, texture(3)],
   })
   const surface = device.createBindGroupLayout({
-    entries: [uniform(fragment), sampler, texture(2), texture(3), texture(4)],
+    entries: [
+      uniform(fragment),
+      sampler,
+      texture(2),
+      texture(3),
+      texture(4),
+      { ...sampler, binding: 5 },
+    ],
   })
   const shadow = device.createBindGroupLayout({ entries: [uniform(fragment), sampler, texture(2)] })
   const layout = device.createPipelineLayout({ bindGroupLayouts: [camera, surface, shadow] })

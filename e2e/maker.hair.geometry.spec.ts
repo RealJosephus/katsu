@@ -116,6 +116,23 @@ for (const level of ['core', 'compatibility'] as const) {
               },
             ],
           }
+          const skin: MakerMesh = {
+            ...part(),
+            positions: Float32Array.of(-1, -1, 0.25, -1, 3, 0.25, 3, -1, 0.25),
+            surfaces: [
+              {
+                queue: 2350,
+                tint,
+                scaleOffset,
+                indices,
+                skinCoverage: {
+                  castShadows: true,
+                  channels: [1, 0],
+                  mask: { image: ramp, scaleOffset, maxAnisotropy: 1 },
+                },
+              },
+            ],
+          }
           const meshes = [
             part(),
             part(front),
@@ -139,6 +156,7 @@ for (const level of ['core', 'compatibility'] as const) {
             part({}, { normal: { image: pixel(255, 127, 255, 127), scaleOffset } }),
             part({}, { normal: { image: pixel(255, 128, 255, 128), scaleOffset } }),
             part({}, { castShadows: false }),
+            skin,
           ]
           const format = 'rgba32float'
           const environment = {
@@ -276,16 +294,16 @@ for (const level of ['core', 'compatibility'] as const) {
             nearClamp: 0,
           }
           async function capture(
-            slot: number,
+            slot: number | number[],
             views: MakerShadowView[] = [full],
             translation = 0,
             loadOp: GPULoadOp = 'clear',
           ) {
             const hidden = new Set(meshes.keys())
-            hidden.delete(slot)
+            for (const id of typeof slot === 'number' ? [slot] : slot) hidden.delete(id)
             const bone = Float64Array.from(identity)
             bone[14] = translation
-            renderer.drawHairShadows({ depth, views, loadOp }, [bone], undefined, hidden)
+            renderer.drawShadows({ depth, views, loadOp }, [bone], undefined, hidden)
             const cmd = d.createCommandEncoder()
             cmd.copyTextureToBuffer(
               { texture: depth, aspect: 'depth-only' },
@@ -320,6 +338,8 @@ for (const level of ['core', 'compatibility'] as const) {
             await capture(14),
             await capture(21),
             await capture(15),
+            await capture([0, 22]),
+            await capture([0, 22], cascades),
           ]
           try {
             await capture(0, [{ ...full, rect: [1, 0, 2, 2] }])
@@ -342,6 +362,8 @@ for (const level of ['core', 'compatibility'] as const) {
       const depthValues = [
         [0.625, 0.3125, 0, 1],
         ...[0.5, 0.25, 0.25, 0.625, 1, 1, 0.5, 1, 1].map((z) => [z, z, z, z]),
+        [0.5, 0.25, 0.5, 0.25],
+        [0.375, 0.1875, 0, 1],
       ]
       expect(result.depths).toHaveLength(depthValues.length)
       for (const [i, row] of result.depths.entries())
