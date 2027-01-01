@@ -17,6 +17,8 @@ import { createSkinPipeline, skinVertexLayout, type SkinSource, type SkinPart } 
 import { checkVector } from './skinInput'
 import type { MakerSkinMaterial } from '../scene/makerSkin'
 import { createSkinBindings, createSkinLighting, type SkinBinding } from './makerSkin'
+import type { MakerSkinSource } from '../scene/makerSkinBase'
+import { createSkinPainter } from './makerSkinBase'
 import { createScreenShadows } from './makerLit'
 import cameraSource from './makerView.wgsl?raw'
 import surfaceSource from './makerSurface.wgsl?raw'
@@ -84,6 +86,7 @@ export interface MakerMesh extends SkinSource {
 }
 
 interface Part {
+  bases?: Map<number, (source: MakerSkinSource) => void>
   slot: number
   skin: SkinPart
   mesh: MakerMesh
@@ -162,6 +165,7 @@ export async function createMakerRenderer(
   let hasHair = false
   let hasSkin = false
   let litSkin = false
+  let paintSkin = false
   for (const mesh of meshes) {
     if (mesh.surfaces.some((surface) => surface.layer === 'eyelineShadow')) {
       const [line, shadow] = mesh.surfaces
@@ -190,11 +194,12 @@ export async function createMakerRenderer(
           !mesh.basis ||
           mesh.eyeShadow ||
           !environment?.skin ||
-          !albedo ||
+          !!material.base === !!albedo ||
           albedo instanceof Uint8Array
         )
           throw new Error('Missing or incompatible Maker skin inputs')
         litSkin = true
+        if (material.base) paintSkin = true
       }
       if (skinCoverage) {
         const { channels, castShadows, mask: map } = skinCoverage
@@ -425,7 +430,8 @@ export async function createMakerRenderer(
     let initial: { buffer: GPUBuffer; view: GPUBindGroup } | undefined
     const noShadow = shadowGroup([0, 0, 0, 0], neutral, sampler)
     const screenShadows = hasHair || litSkin ? createScreenShadows(device, neutral) : undefined
-    const [hairPipelines, skinLighting] = await Promise.all([
+    const [painter, hairPipelines, skinLighting] = await Promise.all([
+      paintSkin ? createSkinPainter(device) : undefined,
       hasHair && screenShadows
         ? createHairPipelines(device, pipelines.camera, screenShadows.layout)
         : undefined,
@@ -527,7 +533,7 @@ export async function createMakerRenderer(
         part.overlay = { colors, paint: highlightWeights(mesh) }
       }
       parts.push(part)
-      for (const surface of mesh.surfaces) {
+      for (const [surfaceIndex, surface] of mesh.surfaces.entries()) {
         const {
           queue,
           tint,
@@ -612,7 +618,14 @@ export async function createMakerRenderer(
         flags[19] = skinCoverage ? 1 : 0
         let color: GPUTextureView
         let filtering = sampler
-        if (!albedo || albedo instanceof Uint8Array) {
+        if (surface.skin?.base && painter && environment?.skin) {
+          const base = own(painter(surface.skin.base, environment.skin.quality))
+          color = base.texture.createView()
+          filtering = makerSampler(device, false, makerAnisotropy(1, environment.skin.quality))
+          flags[18] = 1
+          part.bases ??= new Map()
+          part.bases.set(surfaceIndex, base.update)
+        } else if (!albedo || albedo instanceof Uint8Array) {
           color = await texture(albedo, false)
           if (maxAnisotropy !== undefined) filtering = makerSampler(device, false, maxAnisotropy)
         } else {
@@ -928,7 +941,14 @@ export async function createMakerRenderer(
       queue.submit([encoder.finish()])
       return parts.map((part) => streams.get(part)!.buffer)
     }
-    return { draw, drawShadows, destroy }
+    function updateSkin(slot: number, source: MakerSkinSource, surfaceIndex = 0) {
+      signal?.throwIfAborted()
+      if (disposed) throw new Error('Inactive Maker renderer')
+      const update = parts[slot]?.bases?.get(surfaceIndex)
+      if (!update) throw new Error('Missing Maker skin base')
+      update(source)
+    }
+    return { draw, drawShadows, updateSkin, destroy }
   } catch (error) {
     destroy()
     throw error

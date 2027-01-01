@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import type { MakerMesh, MakerScene } from '../src/gpu/maker'
 import type { MakerSkinMaterial } from '../src/scene/makerSkin'
+import type { MakerFaceBase } from '../src/scene/makerSkinBase'
 import type { Point } from '../src/scene/camera'
 import { openRuntime } from './browser'
 
@@ -87,7 +88,7 @@ for (const level of ['core', 'compatibility'] as const) {
                   queue: 2350,
                   tint: white,
                   scaleOffset,
-                  albedo: base,
+                  ...(!changes.base && { albedo: base }),
                   indices: back ? Uint32Array.of(0, 2, 1) : Uint32Array.of(0, 1, 2),
                   skin: { ...skin, ...changes },
                   skinCoverage: {
@@ -143,6 +144,19 @@ for (const level of ['core', 'compatibility'] as const) {
             part({ normalMask: blue }),
             part({ overlays: [{ ...green, color: white }, undefined, undefined], firstMask: 1 }),
           ]
+          const recipe: MakerFaceBase = {
+            kind: 'face',
+            main: map(255, 255, 255, 0),
+            mask: red,
+            size: 2,
+            paints: [undefined, undefined],
+            primary: [1, 0, 0, 1],
+            secondary: white,
+          }
+          // Reusing a mesh description must still leave each slot independently editable.
+          const painted = part({ base: recipe })
+          const faceSlot = meshes.length
+          meshes.push(painted, painted)
           const specialSlot = meshes.length
           meshes.push({
             ...part(),
@@ -284,6 +298,11 @@ for (const level of ['core', 'compatibility'] as const) {
             await read(17, 0),
             await read(18),
           ]
+          frames.push(await read(faceSlot))
+          renderer.updateSkin(faceSlot, { ...recipe, primary: [0, 1, 0, 1] })
+          frames.push(await read(faceSlot), await read(faceSlot + 1))
+          renderer.updateSkin(faceSlot, recipe)
+          frames.push(await read(faceSlot))
           const failures: string[] = []
           const incomplete = { ...part() }
           delete incomplete.basis
@@ -306,7 +325,22 @@ for (const level of ['core', 'compatibility'] as const) {
               failures.push(String(e))
             }
           }
+          for (const [slot, index] of [
+            [0, 0],
+            [faceSlot, 1],
+          ] as const) {
+            try {
+              renderer.updateSkin(slot, recipe, index)
+            } catch (e) {
+              failures.push(String(e))
+            }
+          }
           renderer.destroy()
+          try {
+            renderer.updateSkin(faceSlot, recipe)
+          } catch (e) {
+            failures.push(String(e))
+          }
           return { frames, failures, validation: (await d.popErrorScope())?.message }
         } finally {
           d.destroy()
@@ -319,6 +353,9 @@ for (const level of ['core', 'compatibility'] as const) {
       expect(result.failures[0]).toContain('skin inputs')
       expect(result.failures[1]).toContain('skin maps')
       expect(result.failures[2]).toContain('skin material')
+      expect(result.failures[3]).toContain('Missing Maker skin base')
+      expect(result.failures[4]).toContain('Missing Maker skin base')
+      expect(result.failures[5]).toContain('Inactive Maker renderer')
       // Half saturation and a red hue give shadow factors of 0.8 and 0.206.
       const color = (band = 1) => [
         0.8 * (0.8 + 0.2 * band),
@@ -358,6 +395,10 @@ for (const level of ['core', 'compatibility'] as const) {
         [0.85 * 0.925, 0.85 * 0.9, 0.85 * 0.85, 1],
         color(0.75),
         [0, 0, 0, 1],
+        red,
+        [0, 1, 0, 1],
+        red,
+        red,
       ]
       expect(result.frames).toHaveLength(expected.length)
       for (const [i, row] of result.frames.entries())

@@ -1,17 +1,7 @@
-import type { MakerTexture } from '../assets/makerTextures'
+import type { MakerSkinSource, MakerSkinMap, SkinOverlay } from './makerSkinBase'
 import type { makerAnisotropy } from './makerEyeLight'
 
 type Vector = readonly [number, number, number, number]
-interface SkinMap {
-  readonly image: MakerTexture
-  readonly scaleOffset: Vector
-}
-
-interface SkinOverlay extends SkinMap {
-  /** Linear RGB and opacity. */
-  readonly color: Vector
-}
-
 export interface MakerSkinSettings {
   readonly lineWidth: number
   readonly line: Vector
@@ -29,8 +19,10 @@ export interface MakerSkinAttributes {
 }
 
 /** Face and body share the lighting model. The primary map and cutout
- * belong to the surface, so depth and forward rendering cannot diverge. */
+ * are bound together so depth and forward rendering cannot diverge. */
 export interface MakerSkinMaterial extends MakerSkinAttributes {
+  /** Live composite. Omit only when the surface supplies a baked image. */
+  readonly base?: MakerSkinSource
   readonly receiveShadows: boolean
   readonly overlays: readonly [
     SkinOverlay | undefined,
@@ -43,11 +35,11 @@ export interface MakerSkinMaterial extends MakerSkinAttributes {
   readonly resizeFirst: number
   readonly firstMask: number
   readonly firstGloss: number
-  readonly detail?: SkinMap
-  readonly normal?: SkinMap
-  readonly detailNormal?: SkinMap
-  readonly normalMask?: SkinMap
-  readonly line?: SkinMap
+  readonly detail?: MakerSkinMap
+  readonly normal?: MakerSkinMap
+  readonly detailNormal?: MakerSkinMap
+  readonly normalMask?: MakerSkinMap
+  readonly line?: MakerSkinMap
   readonly detailScale: number
   readonly shadowExtend: number
   readonly lineStrength: number
@@ -59,9 +51,9 @@ export interface MakerSkinMaterial extends MakerSkinAttributes {
   readonly rimPower: number
   readonly rimIntensity: number
   readonly liquid?: {
-    readonly color: SkinMap
-    readonly normal: SkinMap
-    readonly regions: SkinMap
+    readonly color: MakerSkinMap
+    readonly normal: MakerSkinMap
+    readonly regions: MakerSkinMap
     /** Offset XY followed by scale ZW, before the two texture transforms. */
     readonly tiling: Vector
     /** Front upper/lower, back upper/lower, face. */
