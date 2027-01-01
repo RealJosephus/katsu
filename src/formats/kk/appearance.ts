@@ -1,4 +1,5 @@
 import { readCharacterList } from './characterList'
+import { skinDetailIds, type SkinPart } from './skinDetails'
 import { facePresetList, readFacePresetList } from './facePreset'
 
 export const baseAppearance = ['bo_head_00', 'mt_face_detail_00', 'mt_body_detail_00'] as const
@@ -99,7 +100,7 @@ function heads(bytes: Uint8Array, distribution: 0 | 50, presets: ReadonlyMap<num
   )
 }
 
-function details(bytes: Uint8Array, part: 'face' | 'body') {
+function details(bytes: Uint8Array, part: SkinPart) {
   const face = part === 'face'
   const script = face ? baseAppearance[1] : baseAppearance[2]
   const archive = 'chara/' + script + '.unity3d'
@@ -110,7 +111,7 @@ function details(bytes: Uint8Array, part: 'face' | 'body') {
       distribution: 0,
       script,
       columns: [...common, 'MainAB', 'NormallMapDetail', 'LineMask', ...thumb],
-      ids: face ? [0, 1, 2, 3, 4, 5] : [0, 1, 2, 3],
+      ids: skinDetailIds[part],
     },
     (id, get): DetailChoice => {
       const row = choice(

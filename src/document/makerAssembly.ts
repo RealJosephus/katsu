@@ -5,6 +5,7 @@ import { garmentFieldIds, garmentKeys, type GarmentSlot } from './makerGarmentCo
 import { readCard } from '../formats/kk'
 import { garmentPatternEdits } from '../formats/kk/garmentEdits'
 import { skinChannels, skinColorKeys } from '../formats/kk/skinColors'
+import type { SkinPart } from '../formats/kk/skinDetails'
 import { pupilKeys } from '../formats/kk/labels'
 import {
   PatchMismatch,
@@ -24,6 +25,7 @@ export interface MakerLiveBindings {
   readonly tracking?: boolean
   readonly skinColors?: boolean
   readonly skinLighting?: boolean
+  readonly skinDetails?: Readonly<Record<SkinPart, readonly number[]>>
   readonly garmentColors?: readonly GarmentSlot[]
   /** IDs resolved by the active garment binding, including zero when available. */
   readonly garmentPatterns?: readonly number[]
@@ -51,6 +53,7 @@ export async function matchesMakerAssembly(
     return false
   if ((live.tracking || live.shaking) && !live.pupils) return false
   if (live.garmentPatterns && !live.garmentColors) return false
+  if (live.skinDetails && !live.skinLighting) return false
   if (reference.size !== candidate.size && !live.garmentPatterns) return false
   const read = (file: Snapshot) => readCard(blobSource(file.blob, file.token, file.version), signal)
   const [original, after] = await Promise.all([read(reference), read(candidate)])
@@ -203,6 +206,23 @@ export async function matchesMakerAssembly(
       const to = after.scalars.find((field) => field.id === id)
       if (!from || !to || from.offset !== to.offset) return false
       if (!Object.is(from.value, to.value)) replaceFloat(from.offset, to.value)
+    }
+  }
+  if (live.skinDetails) {
+    for (const part of ['face', 'body'] as const) {
+      const id = part + '.detailId'
+      const from = before.skinDetails.find((field) => field.id === id)
+      const to = after.skinDetails.find((field) => field.id === id)
+      const choices = live.skinDetails[part]
+      if (
+        !from ||
+        !to ||
+        from.offset !== to.offset ||
+        !choices.includes(from.value) ||
+        !choices.includes(to.value)
+      )
+        return false
+      if (from.value !== to.value) edits.push(...choicePatches(reference, from, to.value))
     }
   }
   // Keep inactive outfits, unbound pattern IDs and other slot data in the identity.

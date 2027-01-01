@@ -2,6 +2,7 @@ import { assertOrigin, span, subspan, type ByteSource, type Span } from '../../i
 import { bodyLabels, faceLabels, pupilKeys, pupilLabels, type PupilKey } from './labels'
 import { browPatterns, eyePatterns, mouthPatterns, tongueState } from './patterns'
 import { skinColorFields } from './skinColors'
+import { skinDetailIds, stockSkinDetail, type SkinPart } from './skinDetails'
 import {
   excludeModPatterns,
   garmentControls,
@@ -50,6 +51,8 @@ export interface CharacterCard {
   readonly scalars: readonly ShapeField[]
   readonly skinLine?: ShapeField & { readonly encoding: 'bool'; readonly unit: 'flag' }
   readonly skinColors: readonly ShapeField[]
+  readonly skinDetails: readonly ChoiceField[]
+  readonly skinDetailIssue?: string
   readonly garmentColors: readonly ShapeField[]
   readonly garmentPatterns: readonly GarmentPatternField[]
   readonly garmentPatternIssue?: string
@@ -277,6 +280,9 @@ function shapeFields(
   const prefix = part === 'Body' ? 'b' : 'f'
   const fields: ShapeField[] = []
   const foreground: ChoiceField[] = []
+  const region: SkinPart = part === 'Face' ? 'face' : 'body'
+  const options = skinDetailIds[region]
+  let detail: ChoiceField | undefined
   let skinLine: CharacterCard['skinLine']
   const pupils = new Map<string, ShapeField>()
   let version = ''
@@ -287,6 +293,15 @@ function shapeFields(
       for (const [i, label] of labels.entries()) {
         const value = reader.float()
         fields.push({ id: prefix + i, label, value, offset: reader.offset - 4 })
+      }
+    } else if (key === 'detailId' && reader.peekTag() < options.length) {
+      detail = {
+        id: region + '.detailId',
+        label: part + ' detail type',
+        offset: reader.offset,
+        value: reader.natural(),
+        encoding: 'fixint',
+        choices: options.map((id) => part + ' detail ' + id),
       }
     } else if (
       part === 'Face' &&
@@ -339,6 +354,7 @@ function shapeFields(
   return {
     fields,
     skinLine,
+    detail: maker || part === 'Body' ? detail : undefined,
     foreground: maker ? foreground : [],
     pupils:
       maker && pupils.size === keys.length && keys.every((key) => pupils.has(key))
@@ -368,6 +384,7 @@ function customFields(bytes: Uint8Array, custom: Span, maker: boolean) {
   check(position === bytes.length, custom.offset + position, 'Unexpected data inside Custom')
   return {
     fields: [...body.fields, ...face.fields],
+    details: maker ? [face.detail, body.detail].filter((f) => f !== undefined) : [],
     scalars,
     ...(maker && body.skinLine && { skinLine: body.skinLine }),
     foreground: face.foreground,
@@ -392,16 +409,19 @@ export async function trailingExtension(source: ByteSource, tail: Span, signal?:
       check(size > 0 && size <= tail.length - 13, tail.offset, 'Invalid KKEx v2 size')
       return subspan(tail, 13, size)
     }
+    // Keep an unknown extension intact and do not claim its slots are stock.
+    return null
   }
 }
 
 export async function cardResolvers(
   source: ByteSource,
   blocks: readonly CardBlock[],
-  trailing: Span | undefined,
+  trailing: Span | null | undefined,
   signal?: AbortSignal,
 ) {
   const result: CharacterResolver[] = []
+  if (trailing === null) throw new Error('Unsupported trailing KKEx version')
   const block = blocks.find((b) => b.name === 'KKEx')
   if (block) {
     assertOrigin(source, block)
@@ -465,33 +485,63 @@ export async function readCardEnvelope(source: ByteSource, start: number, signal
 export async function readGarmentControls(
   source: ByteSource,
   blocks: readonly CardBlock[],
-  trailing: Span | undefined,
+  trailing: Span | null | undefined,
   signal?: AbortSignal,
 ): Promise<GarmentControls | undefined> {
+  return (await readSlotControls(source, blocks, trailing, [], signal)).garments
+}
+
+// Resolve both sets of IDs in one pass over the indexed and trailing plugins.
+async function readSlotControls(
+  source: ByteSource,
+  blocks: readonly CardBlock[],
+  trailing: Span | null | undefined,
+  details: readonly ChoiceField[],
+  signal?: AbortSignal,
+): Promise<{
+  garments: GarmentControls | undefined
+  skinDetails: readonly ChoiceField[]
+  skinDetailIssue?: string
+}> {
   const block = blocks.find((entry) => entry.name === 'Coordinate')!
   assertOrigin(source, block)
-  if (block.formatVersion !== '0.0.0' || block.length > 4 * 1024 * 1024) return
-  const controls = garmentControls(
-    await source.read(block.offset, block.length, signal),
-    block.offset,
-  )
-  if (!controls.patterns.length) return controls
+  const controls =
+    block.formatVersion === '0.0.0' && block.length <= 4 * 1024 * 1024
+      ? garmentControls(await source.read(block.offset, block.length, signal), block.offset)
+      : undefined
+  if (!controls?.patterns.length && !details.length) return { garments: controls, skinDetails: [] }
   try {
     const plugins = await cardResolvers(source, blocks, trailing, signal)
-    return excludeModPatterns(
-      controls,
-      plugins.flatMap((p) => p.references.map((r) => r.property)),
+    const refs = plugins.flatMap((p) => p.references)
+    const skinDetails = details.filter((field) =>
+      stockSkinDetail(field.id === 'face.detailId' ? 'face' : 'body', refs),
     )
+    return {
+      garments: controls?.patterns.length
+        ? excludeModPatterns(
+            controls,
+            refs.map((r) => r.property),
+          )
+        : controls,
+      skinDetails,
+      ...(skinDetails.length !== details.length && {
+        skinDetailIssue: 'Preserved resolver-owned skin details',
+      }),
+    }
   } catch (error) {
     signal?.throwIfAborted()
-    // Unknown plugin data must not expose unverified IDs as base patterns.
-    // Other independently located fields can still be read and edited.
+    const message = error instanceof Error ? error.message : String(error)
     return {
-      colors: controls.colors,
-      patterns: [],
-      outfits: [],
-      patternIssue:
-        'Pattern editing unavailable: ' + (error instanceof Error ? error.message : String(error)),
+      garments: controls?.patterns.length
+        ? {
+            colors: controls.colors,
+            patterns: [],
+            outfits: [],
+            patternIssue: 'Pattern editing unavailable: ' + message,
+          }
+        : controls,
+      skinDetails: [],
+      ...(details.length && { skinDetailIssue: 'Skin detail editing unavailable: ' + message }),
     }
   }
 }
@@ -506,12 +556,14 @@ export async function readCard(source: ByteSource, signal?: AbortSignal): Promis
   const tail = span(source, end, source.size - end)
   const trailing = await trailingExtension(source, tail, signal)
   const maker = (edition === 'KK' || edition === 'KK SP') && version === '0.0.0'
-  const garments = maker ? await readGarmentControls(source, blocks, trailing, signal) : undefined
-  const customData = customFields(
+  const { details, ...customData } = customFields(
     await source.read(custom.offset, custom.length, signal),
     custom,
     maker,
   )
+  const { garments, ...slots } = maker
+    ? await readSlotControls(source, blocks, trailing, details, signal)
+    : { garments: undefined, skinDetails: [] }
   const sex = await makerSex(
     source,
     blocks.find((block) => block.name === 'Parameter')!,
@@ -523,6 +575,7 @@ export async function readCard(source: ByteSource, signal?: AbortSignal): Promis
     garmentPatterns: garments?.patterns ?? [],
     ...(garments?.patternIssue && { garmentPatternIssue: garments.patternIssue }),
     ...customData,
+    ...slots,
     pupils: maker ? customData.pupils : [],
     foreground: maker ? customData.foreground : [],
     ...(maker

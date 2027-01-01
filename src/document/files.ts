@@ -116,6 +116,7 @@ async function parse(
         const sections = card.blocks.map((block) => block.name + ' ' + block.length + ' B')
         if (card.tail.length) sections.push('Preserved tail ' + card.tail.length + ' B')
         if (card.garmentPatternIssue) sections.push(card.garmentPatternIssue)
+        if (card.skinDetailIssue) sections.push(card.skinDetailIssue)
         return {
           format: 'card',
           version: card.version,
@@ -123,6 +124,7 @@ async function parse(
             ...card.fields,
             ...card.scalars,
             ...(card.skinLine ? [card.skinLine] : []),
+            ...card.skinDetails,
             ...card.pupils,
             ...card.foreground,
             ...card.expressions,
