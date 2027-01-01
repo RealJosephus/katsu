@@ -5,7 +5,7 @@ import { makerAnisotropy, type MakerLineSettings } from './makerEyeLight'
 import { headPart, headProperties, linearHeadColor, type MountedHead } from './makerHeadSurface'
 
 interface FaceLines {
-  readonly features: FaceFeatures
+  readonly features: Pick<FaceFeatures, 'headId' | 'noseId' | 'eyebrowColor' | 'eyelineColor'>
   readonly textures: {
     readonly eyebrow: MakerTexture
     readonly upper: MakerTexture

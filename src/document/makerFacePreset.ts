@@ -37,10 +37,10 @@ async function locate(
         throw new Error('Unresolved head references in Maker face edit')
       if (
         operation === 'features' &&
-        ((category !== undefined && [406, 412, 413, 414].includes(category)) ||
-          /(^|\.)(eyebrowId|noseId|eyelineUpId|eyelineDownId)$/.test(property))
+        ((category !== undefined && [406, 407, 412, 413, 414].includes(category)) ||
+          /(^|\.)(eyebrowId|whiteId|noseId|eyelineUpId|eyelineDownId)$/.test(property))
       )
-        throw new Error('Unresolved Maker face line references')
+        throw new Error('Unresolved Maker face layer references')
       if (/^outfit[0-6]\./.test(property)) continue
       if (operation === 'reset' || !category)
         throw new Error('Unresolved character references in Maker face edit')

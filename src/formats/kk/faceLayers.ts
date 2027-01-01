@@ -11,6 +11,13 @@ const definitions = {
     extraCount: 2,
   },
   nose: { name: 'mt_nose', category: 414, column: 'NoseTex', baseCount: 5, extraCount: 2 },
+  sclera: {
+    name: 'mt_eye_white',
+    category: 407,
+    column: 'EyeWhiteTex',
+    baseCount: 5,
+    extraCount: 0,
+  },
   upper: {
     name: 'mt_eyeline_up',
     category: 412,
@@ -27,12 +34,12 @@ const definitions = {
   },
 } as const
 
-export const baseFaceLines = Object.values(definitions).map(({ name }) => name + '_00')
-export const extraFaceLines = Object.values(definitions).flatMap(({ name, extraCount }) =>
+export const baseFaceLayers = Object.values(definitions).map(({ name }) => name + '_00')
+export const extraFaceLayers = Object.values(definitions).flatMap(({ name, extraCount }) =>
   extraCount ? [name + '_50'] : [],
 )
 
-export function readFaceLineLists(
+export function readFaceLayerLists(
   base: ReadonlyMap<string, Uint8Array>,
   extra: ReadonlyMap<string, Uint8Array>,
 ) {
@@ -45,7 +52,7 @@ export function readFaceLineLists(
     const count = additional ? extraCount : baseCount
     const archive = 'chara/' + script + '.unity3d'
     const bytes = records.get(script)
-    if (!bytes) throw new Error('Missing Maker face line list: ' + script)
+    if (!bytes) throw new Error('Missing Maker face layer list: ' + script)
     return readCharacterList(
       bytes,
       {
@@ -75,7 +82,7 @@ export function readFaceLineLists(
           (none && row.thumbnail.name !== 'thumb_none') ||
           (empty && (path !== '0' || get(column) !== '0'))
         )
-          throw new Error('Invalid Maker face line entry: ' + id)
+          throw new Error('Invalid Maker face layer entry: ' + id)
         // The lower line's empty thumbnail still selects a real texture.
         const main = empty ? null : resource(path, get(column), archive)
         const shadow = part === 'upper' ? resource(path, get('EyelineShadowTex'), archive) : null
@@ -93,27 +100,29 @@ export function readFaceLineLists(
   return {
     eyebrow: list('eyebrow'),
     nose: list('nose'),
+    sclera: list('sclera'),
     upper: list('upper'),
     lower: list('lower'),
   }
 }
 
-export type FaceLineLists = ReturnType<typeof readFaceLineLists>
+export type FaceLayerLists = ReturnType<typeof readFaceLayerLists>
 
 interface Selection {
   readonly headId: number
   readonly eyebrowId: number
   readonly noseId: number
+  readonly whiteId: number
   readonly eyelineUpId: number
   readonly eyelineDownId: number
 }
 
 /** Each supported additional head has a complete set of high-detail eye
  * maps. Brow and nose maps stay in the archive selected by their row. */
-export function selectFaceLines(lists: FaceLineLists, selection: Selection) {
+export function selectFaceLayers(lists: FaceLayerLists, selection: Selection) {
   const { headId, eyebrowId, noseId, eyelineUpId, eyelineDownId } = selection
   if (!makerHeadIds.some((id) => id === headId)) throw new Error('Unsupported Maker head ID')
-  function entry(part: keyof FaceLineLists, id: number) {
+  function entry(part: keyof FaceLayerLists, id: number) {
     const row = lists[part].get(id)
     if (!row || row.id !== id || (!row.main && !(part === 'nose' && id === 4)))
       throw new Error('Missing Maker ' + part + ' selection: ' + id)
@@ -132,6 +141,7 @@ export function selectFaceLines(lists: FaceLineLists, selection: Selection) {
   return {
     eyebrow: entry('eyebrow', eyebrowId).main!,
     nose: entry('nose', noseId).main,
+    sclera: entry('sclera', selection.whiteId).main!,
     upper: eye(upper.main),
     shadow: eye(upper.shadow),
     lower: eye(entry('lower', eyelineDownId).main),

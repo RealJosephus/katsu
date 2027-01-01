@@ -9,7 +9,7 @@ import {
 import { faceCard, faceRecord } from '../tests/fixtures/facePreset'
 import { characterLists } from '../tests/assets/patternFixture'
 import { textureArchive } from '../tests/assets/textureFixture'
-import { faceLineLists } from '../tests/fixtures/appearance'
+import { faceLayerLists } from '../tests/fixtures/appearance'
 import { openRuntime } from './browser'
 
 test('keeps the active prefab, expression targets and curve buffers together through the worker', async ({
@@ -260,8 +260,8 @@ test('loads the card-selected face lines, including a separate upper shadow and 
     async ({ data, base, extra, brow, upper, lower }) => {
       const path = '/web/legacy/maker.js'
       const {
-        loadMakerFaceLineLists,
-        loadMakerFaceLines,
+        loadMakerFaceLayerLists,
+        loadMakerFaceLayers,
       }: typeof import('../src/web/legacy/maker') = await import(path)
       const { Workspace, openFiles } = window.runtime
       const w = new Workspace()
@@ -269,7 +269,7 @@ test('loads the card-selected face lines, including a separate upper shadow and 
       const file = (bytes: number[], name: string) => new File([Uint8Array.from(bytes)], name)
       await openFiles(w, [file(data, 'First.png')], signal)
       const asset = w.selected!.asset
-      const lists = await loadMakerFaceLineLists(
+      const lists = await loadMakerFaceLayerLists(
         file(base, '00.unity3d'),
         file(extra, '50.unity3d'),
         signal,
@@ -277,11 +277,12 @@ test('loads the card-selected face lines, including a separate upper shadow and 
       const archives = new Map(
         [
           file(brow, 'mt_eyebrow_00.unity3d'),
+          file(brow, 'mt_eye_white_00.unity3d'),
           file(upper, 'mt_eyeline_up_50.unity3d'),
           file(lower, 'mt_eyeline_down_50.unity3d'),
         ].map((f) => ['chara/' + f.name, f]),
       )
-      const load = (s = signal) => loadMakerFaceLines(asset, lists, archives, false, s)
+      const load = (s = signal) => loadMakerFaceLayers(asset, lists, archives, false, s)
       const { features, textures } = await load()
       archives.delete('chara/mt_eyeline_up_50.unity3d')
       const errors = []
@@ -302,8 +303,8 @@ test('loads the card-selected face lines, including a separate upper shadow and 
     },
     {
       data: [...faceCard(201, false, 'KK', undefined, { eyelineDownId: 21, eyelineUpId: 208 })],
-      base: [...characterLists([...faceLineLists()])],
-      extra: [...characterLists([...faceLineLists(true)])],
+      base: [...characterLists([...faceLayerLists()])],
+      extra: [...characterLists([...faceLayerLists(true)])],
       brow: [...textureArchive(undefined, undefined, 'Main_4')],
       upper: [...textureArchive(undefined, undefined, 'Main_208_201', undefined, 'Shade_208_201')],
       lower: [...textureArchive(undefined, undefined, 'Main_21_201')],
@@ -316,7 +317,7 @@ test('loads the card-selected face lines, including a separate upper shadow and 
     doubleTooth: false,
   })
   expect(result.keys).toEqual([4, 3, 2, 1, 0, 201, 200])
-  expect(result.formats).toEqual(['rgba8', null, 'rgba8', 'rgba8', 'rgba8'])
+  expect(result.formats).toEqual(['rgba8', null, 'rgba8', 'rgba8', 'rgba8', 'rgba8'])
   expect(result.separate).toBe(true)
   expect(result.errors).toEqual([
     expect.stringContaining('mt_eyeline_up_50'),

@@ -107,6 +107,9 @@ it('reads the staged face as an exact typed record, including non-default colors
       doubleTooth: true,
       eyebrowColor: [0.5, 0.25, 0.125, 0.875],
       eyelineColor: faceRecord(0, false).eyelineColor,
+      whiteId: 4,
+      whiteBaseColor: faceRecord(0, false).whiteBaseColor,
+      whiteSubColor: faceRecord(0, false).whiteSubColor,
       eyelineUpWeight: 0.625,
     })
   }
@@ -117,6 +120,7 @@ it('rejects ambiguous feature references even when only one resolver key matches
     readMakerFaceFeatures(snapshot(new Blob([bytes])), signal)
   for (const [property, category] of [
     ['eyebrowId', 406],
+    ['whiteId', 407],
     ['noseId', 414],
     ['eyelineUpId', 412],
     ['eyelineDownId', 413],

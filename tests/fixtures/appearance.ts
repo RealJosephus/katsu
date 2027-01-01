@@ -97,7 +97,7 @@ export function appearanceLists(fault?: Fault) {
   return { base, extra }
 }
 
-export function faceLineLists(
+export function faceLayerLists(
   additional = false,
   fault?: 'nose' | 'shadow' | 'eye' | 'icon' | 'source' | 'id',
 ) {
@@ -142,5 +142,6 @@ export function faceLineLists(
     lines('nose', 414, 'NoseTex', 5, 4),
     lines('eyebrow', 406, 'EyebrowTex', 15),
     lines('eyeline_down', 413, 'EyelineDownTex', 22, 21),
+    lines('eye_white', 407, 'EyeWhiteTex', 5),
   ])
 }

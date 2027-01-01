@@ -1,7 +1,7 @@
 import type { MakerPatternCatalog } from '../../assets/makerPatterns'
 import type { MakerHeadSelection } from '../../scene/makerHead'
 import type { MakerTexture } from '../../assets/makerTextures'
-import { selectFaceLines, type FaceLineLists } from '../../formats/kk/faceLines'
+import { selectFaceLayers, type FaceLayerLists } from '../../formats/kk/faceLayers'
 import type { GarmentPattern } from '../../formats/kk/garmentPatterns'
 import type { AppearanceLists, AppearanceResource, DetailChoice } from '../../formats/kk/appearance'
 import type { MakerSkinDetails } from './maker/skinDetails'
@@ -80,11 +80,11 @@ export async function loadMakerPreset(archive: File, sex: 0 | 1, signal: AbortSi
   return preset
 }
 
-export async function loadMakerFaceLineLists(base: File, additional: File, signal: AbortSignal) {
+export async function loadMakerFaceLayerLists(base: File, additional: File, signal: AbortSignal) {
   if (base.name !== '00.unity3d' || additional.name !== '50.unity3d')
     throw new Error('Select the base and additional Maker character lists')
   const { catalog } = await run(
-    { kind: 'makerFaceLines', source: snapshot(base), additional: snapshot(additional) },
+    { kind: 'makerFaceLayers', source: snapshot(base), additional: snapshot(additional) },
     signal,
   )
   signal.throwIfAborted()
@@ -365,18 +365,18 @@ export async function loadMakerAppearanceImages(
   )
 }
 
-/** Read from the staged card. Face reset can change all five texture slots
+/** Read from the staged card. Face reset can change all six texture slots
  * even if it leaves the head ID untouched. */
-export async function loadMakerFaceLines(
+export async function loadMakerFaceLayers(
   asset: Asset,
-  lists: FaceLineLists,
+  lists: FaceLayerLists,
   archives: ReadonlyMap<string, File>,
   compressed: boolean,
   signal: AbortSignal,
 ) {
   if (asset.format !== 'card') throw new Error('Expected a Maker character')
   const { features } = await run({ kind: 'makerFaceFeatures', source: asset.source }, signal)
-  const refs = selectFaceLines(lists, features)
+  const refs = selectFaceLayers(lists, features)
   const images = await loadMakerAppearanceImages(
     archives,
     Object.values(refs).filter((ref) => ref !== null),
@@ -392,6 +392,7 @@ export async function loadMakerFaceLines(
       upper: images.get(refs.upper)!,
       shadow: images.get(refs.shadow)!,
       lower: images.get(refs.lower)!,
+      sclera: images.get(refs.sclera)!,
     },
   }
 }
