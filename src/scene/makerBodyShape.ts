@@ -1,33 +1,12 @@
 import type { ShapeFactors } from './shapeCurves'
 import { makerEuler } from './makerRotation'
+import { setBodyScale, type MakerBodyTracks } from './makerBodyTracks'
 
-type Channels = readonly (readonly [number, readonly number[]])[]
 const f = Math.fround
 
 /** High-poly body shape targets. Only the marked axes are owned by the
  * shape controller. Other local components retain the animated pose. */
-export function bindMakerBodyShape(
-  joint: (name: string) => number,
-  validate: (name: string, channels: Channels) => void,
-) {
-  function source(suffix: string, ...channels: Channels) {
-    const name = 'cf_a_' + suffix
-    validate(name, channels)
-    return (factors: ShapeFactors) => {
-      const row = factors.get(name)!
-      return {
-        x: f(row[0]!),
-        y: f(row[1]!),
-        z: f(row[2]!),
-        rx: f(row[3]!),
-        rz: f(row[5]!),
-        sx: f(row[6]!),
-        sy: f(row[7]!),
-        sz: f(row[8]!),
-      }
-    }
-  }
-
+export function bindMakerBodyShape({ joint, source }: MakerBodyTracks) {
   const chest = joint('cf_s_spine03')
   const ribs = joint('cf_s_spine02')
   const abdomen = joint('cf_s_spine01')
@@ -84,11 +63,6 @@ export function bindMakerBodyShape(
   })
 
   return (factors: ShapeFactors, out: Float64Array) => {
-    function scale(k: number, x: number, y: number, z: number) {
-      out[k + 7] = f(x)
-      out[k + 8] = f(y)
-      out[k + 9] = f(z)
-    }
     function rotate(k: number, x = 0, z = 0) {
       out.set(makerEuler(x, 0, z), k + 3)
     }
@@ -105,19 +79,19 @@ export function bindMakerBodyShape(
       base = pelvisShape(factors)
     out[chest + 2] = upper.z
     rotate(chest)
-    scale(chest, upper.sx * x, 1, upper.sz * z)
+    setBodyScale(out, chest, upper.sx * x, 1, upper.sz * z)
     out[ribs + 2] = f(middle.z + depth.z)
-    scale(ribs, middle.sx * x, 1, middle.sz * z * depth.sz)
+    setBodyScale(out, ribs, middle.sx * x, 1, middle.sz * z * depth.sz)
     out[abdomen + 1] = f(lower.y + belly.y)
     out[abdomen + 2] = f(lower.z + belly.z)
     rotate(abdomen, belly.rx)
-    scale(abdomen, lower.sx * x * belly.sx, belly.sy, lower.sz * z * belly.sz)
+    setBodyScale(out, abdomen, lower.sx * x * belly.sx, belly.sy, lower.sz * z * belly.sz)
     out[waist + 1] = belly.y
     out[waist + 2] = f(belt.z + belly.z)
     rotate(waist, belly.rx)
-    scale(waist, belt.sx * x * belly.sx, belly.sy, belt.sz * z * belly.sz)
+    setBodyScale(out, waist, belt.sx * x * belly.sx, belly.sy, belt.sz * z * belly.sz)
     out[pelvis + 2] = base.z
-    scale(pelvis, base.sx * x, 1, base.sz * z)
+    setBodyScale(out, pelvis, base.sx * x, 1, base.sz * z)
 
     const shoulder = shoulderShape(factors),
       arm = armShape(factors)
@@ -135,20 +109,20 @@ export function bindMakerBodyShape(
       out[side.shoulder] = f(offset.x + side.sign * shoulder.x)
       out[side.shoulder + 1] = shoulder.y
       out[side.shoulder + 2] = 0
-      scale(side.shoulder, shoulder.sx, shoulder.sy * y, shoulder.sz * offset.sz * z)
+      setBodyScale(out, side.shoulder, shoulder.sx, shoulder.sy * y, shoulder.sz * offset.sz * z)
       out[side.upperArm] = sleeve.x
       out[side.upperArm + 1] = shoulder.y
-      scale(side.upperArm, 1, shoulder.sy * y, shoulder.sz * sleeve.sz * z)
+      setBodyScale(out, side.upperArm, 1, shoulder.sy * y, shoulder.sz * sleeve.sz * z)
       out[side.arm + 1] = arm.y
       out[side.arm + 2] = arm.z
-      scale(side.arm, 1, arm.sy * y, arm.sz * z)
+      setBodyScale(out, side.arm, 1, arm.sy * y, arm.sz * z)
       out[side.elbow + 1] = 0
-      scale(side.elbow, 1, elbowA.sy * elbowB.sy * y, elbowA.sz * elbowB.sz * z)
+      setBodyScale(out, side.elbow, 1, elbowA.sy * elbowB.sy * y, elbowA.sz * elbowB.sz * z)
       out[side.forearm + 1] = 0
-      scale(side.forearm, 1, forearm.sy * y, forearm.sz * z)
+      setBodyScale(out, side.forearm, 1, forearm.sy * y, forearm.sz * z)
       rotate(side.lowerArm)
-      scale(side.lowerArm, 1, wristA.sy * wristB.sy * y, wristA.sz * wristB.sz * z)
-      scale(side.wrist, 1, wrist.sy * y, wrist.sz * z)
+      setBodyScale(out, side.lowerArm, 1, wristA.sy * wristB.sy * y, wristA.sz * wristB.sz * z)
+      setBodyScale(out, side.wrist, 1, wrist.sy * y, wrist.sz * z)
 
       // The hips inherit half of the deviation from neutral on each
       // contributing waist track. Height compensation is absent here.
@@ -156,7 +130,8 @@ export function bindMakerBodyShape(
       out[side.hip + 1] = hip.y
       out[side.hip + 2] = f(hip.z + base.z * f(0.3))
       rotate(side.hip, hip.rx)
-      scale(
+      setBodyScale(
+        out,
         side.hip,
         hip.sx + (base.sx - 1) * 0.5,
         hip.sy,
@@ -173,21 +148,21 @@ export function bindMakerBodyShape(
       out[side.thigh] = f(thigh.x + extra.x)
       out[side.thigh + 2] = thigh.z
       rotate(side.thigh, thigh.rx, thigh.rz)
-      scale(side.thigh, thigh.sx * extra.sx * x, 1, thigh.sz * extra.sz * z)
+      setBodyScale(out, side.thigh, thigh.sx * extra.sx * x, 1, thigh.sz * extra.sz * z)
       out[side.midThigh] = f(start.x + end.x)
       out[side.midThigh + 2] = f(start.z + end.z)
-      scale(side.midThigh, start.sx * end.sx * x, 1, start.sz * end.sz * z)
+      setBodyScale(out, side.midThigh, start.sx * end.sx * x, 1, start.sz * end.sz * z)
       out[side.lowerThigh] = knee.x
       out[side.lowerThigh + 2] = knee.z
       rotate(side.lowerThigh, knee.rx, knee.rz)
-      scale(side.lowerThigh, knee.sx * x, 1, knee.sz * z)
+      setBodyScale(out, side.lowerThigh, knee.sx * x, 1, knee.sz * z)
       out[side.shin] = shin.x
       out[side.shin + 2] = shin.z
-      scale(side.shin, shin.sx * x, 1, shin.sz * z)
+      setBodyScale(out, side.shin, shin.sx * x, 1, shin.sz * z)
       out[side.calf + 1] = calf.y
       out[side.calf + 2] = calf.z
-      scale(side.calf, calf.sx * x, 1, calf.sz * z)
-      scale(side.ankle, ankle.sx, 1, ankle.sz)
+      setBodyScale(out, side.calf, calf.sx * x, 1, calf.sz * z)
+      setBodyScale(out, side.ankle, ankle.sx, 1, ankle.sz)
     }
   }
 }

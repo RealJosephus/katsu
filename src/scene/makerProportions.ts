@@ -2,6 +2,8 @@ import type { ShapeTable } from '../assets/makerCurves'
 import type { MakerNode } from './makerPose'
 import type { ShapeFactors } from './shapeCurves'
 import type { MakerBoneList } from './wardrobeBones'
+import { makerBodyTracks } from './makerBodyTracks'
+import { bindMakerBodyHits } from './makerBodyHits'
 import { bindMakerBodyShape } from './makerBodyShape'
 
 /** Original high-poly body skeleton. Resolve the transforms before
@@ -66,12 +68,14 @@ export function bindMakerProportions(
     [3, [2, 8]],
   ])
   track('cf_a_dan', [[25, [2]]])
-  const shape = bindMakerBodyShape((name) => {
+  const tracks = makerBodyTracks((name) => {
     const k = offset(name)
     if (targets.has(k)) throw new Error('Duplicate Maker proportion joint: ' + name)
     targets.add(k)
     return k
   }, track)
+  const shape = bindMakerBodyShape(tracks)
+  const hits = bindMakerBodyHits(tracks)
 
   return {
     targets,
@@ -97,6 +101,7 @@ export function bindMakerProportions(
       local[neck + 2] = f(collar[2]!)
       local.set([0, 0, 0, 1], neck + 3)
       shape(factors, local)
+      hits(factors, local)
 
       // The high-poly controller restores these three axes after every
       // Animator evaluation, even when no shape control has changed.
