@@ -41,8 +41,19 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
     const source = createMakerWardrobeSources([pkg], [])
     const open = async (slot: number) => {
       const r = index.resolve({ guid: 'closet', category: 105, slot }).candidates[0]!
-      const { scene, binding } = await source.prefab(r, signal)
+      const { scene, binding, materialTexture } = await source.prefab(r, signal)
+      const pixels: number[][] = []
+      for (const id of scene.materials.keys()) {
+        const read = materialTexture(id, 0)
+        for (const compressed of [true, false]) {
+          const part = await read(0, compressed, signal)
+          if (part.nextLevel !== null || part.objectName !== 'Cloth')
+            throw new Error('Unexpected image')
+          pixels.push([...part.texture.pixels])
+        }
+      }
       return {
+        pixels,
         key: binding.key,
         materials: [...scene.materials.values()].map((m) => [
           m.name,
@@ -66,6 +77,7 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
   expect(result).toEqual([
     {
       key: 'items/coat.prefab',
+      pixels: [[0, 248, 0, 0, 0, 0, 0, 0], Array(16).fill([255, 0, 0, 255]).flat()],
       materials: [
         [
           'Weave',
@@ -86,6 +98,6 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
         ['rigid', false, 15, [0, 1, 2, 2, 4, 3], 16, 2],
       ],
     },
-    { key: 'items/empty.prefab', materials: [], names: ['Empty'], parts: [] },
+    { key: 'items/empty.prefab', materials: [], pixels: [], names: ['Empty'], parts: [] },
   ])
 })

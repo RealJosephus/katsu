@@ -1,4 +1,5 @@
 import type { WardrobeRegistration } from '../../../assets/wardrobeIndex'
+import { materialTextureRef } from '../../../assets/materialTexture'
 import type { BundleObjectRef } from '../../../assets/bundleObject'
 import {
   wardrobeTexture,
@@ -227,7 +228,23 @@ export function createMakerWardrobeSources(
       signal,
     )
     signal.throwIfAborted()
-    return { ...resource, scene }
+    const source = resource.bundle.source
+    // Keep subsequent reads on this exact member snapshot. Each request
+    // rechecks the saved slot and texture before decoding the next levels.
+    function materialTexture(materialId: bigint, slot: number) {
+      const material = scene.materials.get(materialId)
+      if (!material) throw new Error('Material is not in this wardrobe prefab')
+      const selection = materialTextureRef(material, slot)
+      return async (firstLevel: number, compressed: boolean, signal: AbortSignal) => {
+        const { object } = await run(
+          { kind: 'makerMaterialTexture', source, selection, firstLevel, compressed },
+          signal,
+        )
+        signal.throwIfAborted()
+        return object
+      }
+    }
+    return { ...resource, scene, materialTexture }
   }
   return { resolve: sources.resolve.bind(sources), open, texture, prefab }
 }

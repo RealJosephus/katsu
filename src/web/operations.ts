@@ -5,6 +5,7 @@ import { readWardrobePackage, type WardrobeMember } from '../assets/wardrobePack
 import { readWardrobeImage } from '../assets/wardrobeImage'
 import { readBundleExports, type BundleObjectRef } from '../assets/bundleObject'
 import { readWardrobePrefab } from '../scene/wardrobePrefab'
+import { readMaterialTexture, type MaterialTextureRef } from '../assets/materialTexture'
 import { readMakerCurves } from '../assets/makerCurves'
 import type { EyePattern } from '../formats/kk/eyePatterns'
 import { readMakerEyes } from '../assets/makerEyes'
@@ -85,6 +86,13 @@ export type Request =
   | { kind: 'makerWardrobePackage'; source: Snapshot }
   | { kind: 'bundleExports'; source: Snapshot }
   | { kind: 'makerWardrobePrefab'; source: Snapshot; name: string; selection: BundleObjectRef }
+  | {
+      kind: 'makerMaterialTexture'
+      source: Snapshot
+      selection: MaterialTextureRef
+      firstLevel: number
+      compressed: boolean
+    }
   | { kind: 'makerWardrobeImage'; source: Snapshot; member: WardrobeMember }
   | {
       kind: 'makerWardrobeTexture'
@@ -204,6 +212,17 @@ export async function execute(request: Request) {
         decodeUnityBlock,
       )
       return { kind: request.kind, scene }
+    }
+    case 'makerMaterialTexture': {
+      const object = await readMaterialTexture(
+        blobSource(source.blob, source.token, source.version),
+        request.selection,
+        request.firstLevel,
+        request.compressed,
+        decodeUnityBlock,
+        decodeTexture,
+      )
+      return { kind: request.kind, object }
     }
     case 'makerWardrobeTexture': {
       const object = await readWardrobeTexture(
