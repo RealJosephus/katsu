@@ -87,6 +87,56 @@ export async function loadMakerAppearanceLists(base: File, additional: File, sig
   return catalog
 }
 
+function captureFaceEdit(workspace: Workspace, signal: AbortSignal, operation: string) {
+  signal.throwIfAborted()
+  const item = workspace.selected
+  if (workspace.preview || item?.asset.format !== 'card')
+    throw new Error('Select a committed Maker character')
+  const intent = workspace.capture()
+  function check() {
+    signal.throwIfAborted()
+    if (workspace.preview || !workspace.accepts(intent))
+      throw new Error('The active Maker character changed during ' + operation)
+  }
+  return { item, intent, check }
+}
+
+/** Stage the new card and the matching rig together. The owner can resolve
+ * the remaining surfaces before replacing a live assembly in one command. */
+export async function prepareMakerHeadChange(
+  workspace: Workspace,
+  masks: File,
+  archive: File,
+  selection: MakerHeadSelection,
+  signal: AbortSignal,
+) {
+  const { item, intent, check } = captureFaceEdit(workspace, signal, 'head change')
+  const rig = await loadMakerHeadRig(masks, archive, selection, signal)
+  check()
+  const result = await run(
+    {
+      kind: 'makerHeadChange',
+      source: item.asset.source,
+      name: item.asset.name,
+      head: rig.id,
+    },
+    signal,
+  )
+  check()
+  const asset = result.changed ? result.asset : item.asset
+  return {
+    rig,
+    asset,
+    writes: item.writes,
+    previous: result.previous,
+    changed: result.changed,
+    commit() {
+      check()
+      if (result.changed) workspace.replace(asset, intent, item.writes)
+    },
+  }
+}
+
 /** Stage a full face replacement so the owner can resolve the new materials
  * before committing. Keep unrelated writes in their original command order. */
 export async function prepareMakerFaceReset(
@@ -97,15 +147,7 @@ export async function prepareMakerFaceReset(
 ) {
   if (list.name !== '50.unity3d' || archive.name !== 'face_preset_50.unity3d')
     throw new Error('Select the matching Maker face preset list and archive')
-  const item = workspace.selected
-  if (workspace.preview || item?.asset.format !== 'card')
-    throw new Error('Select a committed Maker character')
-  const intent = workspace.capture()
-  function check() {
-    signal.throwIfAborted()
-    if (workspace.preview || !workspace.accepts(intent))
-      throw new Error('The active Maker character changed during face reset')
-  }
+  const { item, intent, check } = captureFaceEdit(workspace, signal, 'face reset')
   const result = await run(
     {
       kind: 'makerFaceReset',

@@ -3,6 +3,7 @@ import { readCharacterList } from './characterList'
 import { PackedReader } from './pack'
 
 export const facePresetList = 'face_preset_50'
+export const makerHeadIds = [0, 200, 201] as const
 
 /** The head ID is a category 416 key, not an index into either archive. */
 export function readFacePresetList(bytes: Uint8Array) {
@@ -14,7 +15,7 @@ export function readFacePresetList(bytes: Uint8Array) {
       distribution: 50,
       script: facePresetList,
       columns: ['ID', 'Kind', 'Possess', 'Name', 'MainManifest', 'MainAB', 'MainData'],
-      ids: [0, 200, 201],
+      ids: makerHeadIds,
     },
     (id, get) => {
       const name = get('MainData')
@@ -145,12 +146,43 @@ const preset: Schema = {
   hlDownScale: scalar,
 }
 
-export function readFaceHead(bytes: Uint8Array) {
+function headSlot(bytes: Uint8Array) {
   const reader = new PackedReader(bytes, 0)
-  let head = -1
-  record({ ...face, headId: (r) => (head = r.int32()) })(reader)
+  let head = -1,
+    start = 0,
+    end = 0
+  record({
+    ...face,
+    headId: (r) => {
+      start = r.offset
+      head = r.int32()
+      end = r.offset
+    },
+  })(reader)
   reader.finish()
-  return head
+  return { head, start, end }
+}
+
+export function readFaceHead(bytes: Uint8Array) {
+  return headSlot(bytes).head
+}
+
+/** Choosing a head changes only the ID. In particular it does not apply
+ * the separate default-face command, even when the new ID takes more bytes. */
+export function changeFaceHead(bytes: Uint8Array<ArrayBuffer>, value: number) {
+  const { head, start, end } = headSlot(bytes)
+  for (const id of [head, value])
+    if (!makerHeadIds.some((key) => key === id)) throw new Error('Unsupported Maker head ID')
+  const previous = encode(head)
+  if (end - start !== previous.length || previous.some((byte, i) => bytes[start + i] !== byte))
+    throw new Error('Unsupported Maker head encoding')
+  if (value === head) return bytes
+  const next = encode(value)
+  const result = new Uint8Array(bytes.length + next.length - previous.length)
+  result.set(bytes.subarray(0, start))
+  result.set(next, start)
+  result.set(bytes.subarray(end), start + next.length)
+  return result
 }
 
 /** The player upgrades both vertical highlights to 0.5 even when the

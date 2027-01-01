@@ -3,6 +3,7 @@ import type { UnityDecoder } from '../assets/unity'
 import { cardResolvers, readCardEnvelope, trailingExtension } from '../formats/kk'
 import { littleEndian, resizeCardBlock } from '../formats/kk/blockEdits'
 import {
+  changeFaceHead,
   facePresetList,
   readFaceHead,
   readFacePresetList,
@@ -14,21 +15,31 @@ import { blobSource, span, subspan, type ByteSource } from '../io/source'
 import { inspectFile } from './files'
 import { makerFields } from './maker'
 
-async function locate(source: Snapshot, signal?: AbortSignal) {
+async function locate(
+  source: Snapshot,
+  signal: AbortSignal | undefined,
+  operation: 'reset' | 'head',
+) {
   const input = blobSource(source.blob, source.token, source.version)
   const envelope = await readCardEnvelope(input, await pngEnd(input, signal), signal)
   const { edition, blocks, data } = envelope
   const block = blocks.find((b) => b.name === 'Custom')!
   if ((edition !== 'KK' && edition !== 'KK SP') || block.formatVersion !== '0.0.0')
-    throw new Error('Unsupported Maker face reset')
+    throw new Error('Unsupported Maker face edit')
   const end = data.offset + data.length
   const tail = await trailingExtension(input, span(input, end, input.size - end), signal)
   const plugins = await cardResolvers(input, blocks, tail, signal)
   // Outfit references live outside Custom. Do not retain potentially stale
   // face overrides for a built-in ID with the same numeric value.
-  for (const plugin of plugins)
-    if (plugin.references.some((ref) => !/^outfit[0-6]\./.test(ref.property)))
-      throw new Error('Unresolved character references in Maker face reset')
+  for (const plugin of plugins) {
+    for (const { property, category } of plugin.references) {
+      if (category === 100 || /(^|\.)headId$/.test(property))
+        throw new Error('Unresolved head references in Maker face edit')
+      if (/^outfit[0-6]\./.test(property)) continue
+      if (operation === 'reset' || !category)
+        throw new Error('Unresolved character references in Maker face edit')
+    }
+  }
   const size = subspan(block, 0, 4)
   const bytes = await input.read(size.offset, size.length, signal)
   const length = new DataView(bytes.buffer, bytes.byteOffset).getUint32(0, true)
@@ -50,7 +61,8 @@ export async function resetMakerFace(
 ) {
   const original = await inspectFile(source, name, signal)
   makerFields(original)
-  const { input, envelope, block, at, size, face, head } = await locate(source, signal)
+  const location = await locate(source, signal, 'reset')
+  const { at, head } = location
   const resetFields = original.fields
     .filter((f) => f.offset >= at.offset && f.offset < at.offset + at.length)
     .map((f) => f.id)
@@ -59,20 +71,45 @@ export async function resetMakerFace(
   if (!script) throw new Error('No Maker face preset for head ' + head)
   const scripts = await readMakerScripts(archive, [script], decode, signal)
   const next = upgradeFacePreset(scripts.get(script)!, head)
+  const asset = await replaceFace(original, location, next, 'reset', signal)
+  return { head, resetFields, asset, changed: asset !== original }
+}
+
+export async function changeMakerHead(
+  source: Snapshot,
+  name: string,
+  head: number,
+  signal?: AbortSignal,
+) {
+  const original = await inspectFile(source, name, signal)
+  makerFields(original)
+  const location = await locate(source, signal, 'head')
+  const next = changeFaceHead(location.face, head)
+  const asset = await replaceFace(original, location, next, 'head', signal)
+  return { head, previous: location.head, asset, changed: asset !== original }
+}
+
+async function replaceFace(
+  original: Awaited<ReturnType<typeof inspectFile>>,
+  { input, envelope, block, at, size, face }: Awaited<ReturnType<typeof locate>>,
+  next: Uint8Array<ArrayBuffer>,
+  operation: 'head' | 'reset',
+  signal?: AbortSignal,
+) {
   const same = (bytes: Uint8Array) =>
     bytes.length === next.length && next.every((value, i) => value === bytes[i])
-  if (same(face)) return { head, resetFields, asset: original, changed: false }
+  if (same(face)) return original
   const delta = next.length - at.length
   const edits = resizeCardBlock(input, envelope, block, delta)
   if (delta) edits.push({ at: size, data: littleEndian(next.length, 4) })
   edits.push({ at, data: next })
-  const copy = snapshot(spliceFields(source, edits))
-  const asset = await inspectFile(copy, name, signal)
+  const copy = snapshot(spliceFields(original.source, edits))
+  const asset = await inspectFile(copy, original.name, signal)
   if (
     asset.version !== original.version ||
     asset.makerSex !== original.makerSex ||
-    !same((await locate(copy, signal)).face)
+    !same((await locate(copy, signal, operation)).face)
   )
-    throw new Error('Maker face reset verification failed')
-  return { head, resetFields, asset, changed: true }
+    throw new Error('Maker face edit verification failed')
+  return asset
 }

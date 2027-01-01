@@ -131,13 +131,14 @@ export function faceCard(
   edition: 'KK' | 'KK SP' | 'KKS' = 'KK',
   extension?: Uint8Array,
   extra: Record<string, unknown> = {},
+  body: Record<string, unknown> = {},
 ) {
   const card = sampleCard(
     edition,
     false,
     undefined,
     { ...faceRecord(head, reset), ...extra },
-    { drawAddLine: true, detailPower: 0.375, skinGlossPower: 0.875 },
+    { drawAddLine: true, detailPower: 0.375, skinGlossPower: 0.875, ...body },
     undefined,
     extension,
     0,

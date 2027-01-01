@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { headFixture, headMasks, selection } from '../tests/assets/headFixture'
+import { faceCard, faceRecord } from '../tests/fixtures/facePreset'
 import { openRuntime } from './browser'
 
 test('keeps the active prefab, expression targets and curve buffers together through the worker', async ({
@@ -57,4 +58,116 @@ test('keeps the active prefab, expression targets and curve buffers together thr
     expect.stringContaining('head selection'),
     expect.stringContaining('AbortError'),
   ])
+})
+test('stages a verified head without dropping edits and rejects stale or cancelled commits', async ({
+  page,
+}) => {
+  await openRuntime(page)
+  const result = await page.evaluate(
+    async ({ data, head, masks, choice }) => {
+      const path = '/web/legacy/maker.js'
+      const { prepareMakerHeadChange }: typeof import('../src/web/legacy/maker') = await import(
+        path
+      )
+      const { Workspace, openFiles, changes, run } = window.runtime
+      const w = new Workspace()
+      const { signal } = new AbortController()
+      const file = (bytes: number[], name: string) => new File([Uint8Array.from(bytes)], name)
+      const archive = file(head, 'bo_head_50.unity3d')
+      const axes = file(masks, 'customshape.unity3d')
+      await openFiles(w, [file(data, 'First.png'), file(data, 'Second.png')], signal)
+      const prepare = (s = signal) => prepareMakerHeadChange(w, axes, archive, choice, s)
+      const first = w.selected!
+      const errors = []
+      const stale = await prepare()
+      w.select(w.items[1]!.id)
+      try {
+        stale.commit()
+      } catch (e) {
+        errors.push(String(e))
+      }
+      w.select(first.id)
+      const controller = new AbortController()
+      const cancelled = await prepare(controller.signal)
+      controller.abort()
+      try {
+        cancelled.commit()
+      } catch (e) {
+        errors.push(String(e))
+      }
+      w.commitFields([
+        { field: 'b0', value: 0.625 },
+        { field: 'f0', value: 0.875 },
+        { field: 'face.foregroundEyes', value: 2 },
+      ])
+      const prior = w.selected!
+      const stage = await prepare()
+      const before = w.selected === prior
+      stage.commit()
+      const changed = w.selected!
+      const revision = w.revision
+      const again = await prepare()
+      again.commit()
+      const stable = revision === w.revision
+      const { copy } = await run(
+        { kind: 'copy', source: changed.asset.source, edits: changes(changed) },
+        signal,
+      )
+      const { asset } = await run(
+        { kind: 'open', source: window.runtime.snapshot(copy), name: 'Edited.png' },
+        signal,
+      )
+      w.undo()
+      const restored = w.selected === prior
+      w.redo()
+      return {
+        errors,
+        before,
+        restored,
+        stable,
+        redone: w.selected === changed,
+        previous: stage.previous,
+        head: stage.rig.id,
+        sex: asset.makerSex,
+        writes: changed.writes,
+        bytes: [...new Uint8Array(await copy.arrayBuffer())],
+      }
+    },
+    {
+      data: [...faceCard(0, false)],
+      head: [...headFixture()],
+      masks: [...headMasks()],
+      choice: selection(200),
+    },
+  )
+  expect(result.errors).toEqual([
+    expect.stringContaining('changed'),
+    expect.stringContaining('AbortError'),
+  ])
+  expect(result).toMatchObject({
+    before: true,
+    restored: true,
+    redone: true,
+    stable: true,
+    previous: 0,
+    head: 200,
+    sex: 0,
+  })
+  expect(result.writes).toEqual([
+    { field: 'b0', value: 0.625 },
+    { field: 'f0', value: 0.875 },
+    { field: 'face.foregroundEyes', value: 2 },
+  ])
+  const expected = faceCard(
+    200,
+    false,
+    'KK',
+    undefined,
+    {
+      shapeValueFace: faceRecord(200, false).shapeValueFace.with(0, 0.875),
+      foregroundEyes: 2,
+    },
+    { shapeValueBody: Array(44).fill(0.5).with(0, 0.625) },
+  )
+  expect(Uint8Array.from(result.bytes)).toEqual(expected)
 })

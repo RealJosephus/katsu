@@ -3,7 +3,7 @@ import { encode } from '@msgpack/msgpack'
 import { expect, it } from 'vitest'
 import { createBlockDecoder } from '../../src/assets/blocks'
 import { inspectFile, prepareCopy } from '../../src/document/files'
-import { resetMakerFace } from '../../src/document/makerFacePreset'
+import { changeMakerHead, resetMakerFace } from '../../src/document/makerFacePreset'
 import { readFacePresetList, upgradeFacePreset } from '../../src/formats/kk/facePreset'
 import { resolverPlugin } from '../../src/formats/kk/resolver'
 import { snapshot } from '../../src/io/patch'
@@ -11,6 +11,66 @@ import { memorySource } from '../../src/io/source'
 import { faceArchives, faceCard, faceListBytes, presetRecord } from '../fixtures/facePreset'
 
 const decode = await createBlockDecoder(await readFile('src/assets/generated/blocks.wasm'))
+
+it('resizes only the selected head ID and its enclosing lengths, independently of face reset', async () => {
+  const plugin = extension('outfit0.ChaFileClothes.ClothesTop')
+  for (const edition of ['KK', 'KK SP'] as const) {
+    let previous = 0
+    let source = snapshot(new Blob([faceCard(0, false, edition, plugin)]))
+    for (const head of [200, 201, 201, 0, 0, 201, 200, 0]) {
+      const step = await changeMakerHead(source, 'sample.png', head)
+      expect(step.previous).toBe(previous)
+      expect(step.changed).toBe(head !== previous)
+      expect(new Uint8Array(await step.asset.source.blob.arrayBuffer())).toEqual(
+        faceCard(head, false, edition, plugin),
+      )
+      const resetCard = await reset(faceCard(head, false, edition, plugin), faceArchives(head))
+      expect(resetCard.head).toBe(head)
+      previous = head
+      source = step.asset.source
+    }
+  }
+})
+
+it('protects unresolved head slots and leaves known unrelated references byte-identical', async () => {
+  const refs = (property: string, category: number) =>
+    encode({
+      [resolverPlugin]: [
+        0,
+        {
+          info: [
+            encode({
+              Property: property,
+              CategoryNo: category,
+              ModID: 'test',
+              Slot: 0,
+              LocalSlot: 130,
+            }),
+          ],
+        },
+      ],
+    })
+  const change = (card: Uint8Array<ArrayBuffer>, head = 200, signal?: AbortSignal) =>
+    changeMakerHead(snapshot(new Blob([card])), 'input.png', head, signal)
+  for (const plugin of [
+    extension('headId'),
+    extension('Unknown'),
+    refs('other', 100),
+    refs('headId', 400),
+    refs('ChaFileFace.headId', 0),
+  ]) {
+    await expect(change(faceCard(0, false, 'KK', plugin))).rejects.toThrow('references')
+  }
+  const other = refs('detailId', 400)
+  const result = await change(faceCard(0, false, 'KK', other))
+  expect(new Uint8Array(await result.asset.source.blob.arrayBuffer())).toEqual(
+    faceCard(200, false, 'KK', other),
+  )
+  await expect(change(faceCard(0, false, 'KKS'))).rejects.toThrow()
+  await expect(change(faceCard(500, false))).rejects.toThrow('head ID')
+  await expect(change(faceCard(0, false), 1)).rejects.toThrow('head ID')
+  await expect(change(faceCard(0, false), 200, AbortSignal.abort())).rejects.toThrow()
+})
 function extension(property: string) {
   const reference = encode({ Property: property, ModID: 'test', Slot: 0, LocalSlot: 130 })
   return encode({ [resolverPlugin]: [0, { info: [reference] }], vendor: [9, { opaque: true }] })
