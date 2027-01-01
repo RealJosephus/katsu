@@ -9,6 +9,7 @@ import {
 } from '../../../document/maker'
 import type { Field, Workspace } from '../../../document/workspace'
 import type { SliderLimits } from '../../../formats/kk/sliderUnlocker'
+import { makerDirection } from './navigation'
 
 interface Props {
   workspace: Workspace
@@ -178,11 +179,12 @@ function useSlider(
       }}
       onKeyDown={(event) => {
         if (event.key === 'Escape') cancel()
-        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+        const key = makerDirection(event)
+        if (key !== 'ArrowLeft' && key !== 'ArrowRight') return
         event.preventDefault()
         event.stopPropagation()
         const amount = f(f(maximum - minimum) * f(0.1))
-        step(f(value + (event.key === 'ArrowRight' ? amount : -amount)))
+        step(f(value + (key === 'ArrowRight' ? amount : -amount)))
       }}
     >
       <span className="kk-track" />

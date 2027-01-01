@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from 'react'
 import type { MakerMessages } from '../../i18n/maker'
+import { makerDirection } from './navigation'
 
 export interface MakerBackgrounds {
   /** A dedicated layer behind the 3D viewport in the same 16:9 stage. */
@@ -87,9 +88,10 @@ function Backgrounds({
     if (total) setPosition((value) => ((value < total ? value : 0) + step + total) % total)
   }
   function navigate(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+    const key = makerDirection(event)
+    if (key !== 'ArrowLeft' && key !== 'ArrowRight') return
     const target = event.currentTarget.querySelector<HTMLButtonElement>(
-      event.key === 'ArrowLeft' ? '.kk-previous' : '.kk-next',
+      key === 'ArrowLeft' ? '.kk-previous' : '.kk-next',
     )
     if (target && !target.disabled) {
       event.preventDefault()

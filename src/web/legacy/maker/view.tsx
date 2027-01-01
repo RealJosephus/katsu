@@ -16,6 +16,7 @@ import { lookControls } from '../../../formats/kk/tracking'
 import type { MakerLookFields } from '../../../document/makerTracking'
 import { DisplayPanel, type MakerBackgrounds } from './display'
 import { MakerScroll } from './scroll'
+import { makerDirection } from './navigation'
 import type { MakerSkin } from '../../../assets/makerSkin'
 import {
   expressionFields,
@@ -78,10 +79,11 @@ function navigate(event: KeyboardEvent<HTMLElement>) {
   const grid = node.closest('.kk-menu, .kk-categories, .kk-properties')
   if (!grid) return
   const horizontal = grid.classList.contains('kk-categories')
+  const key = makerDirection(event)
   const direction =
-    event.key === (horizontal ? 'ArrowLeft' : 'ArrowUp')
+    key === (horizontal ? 'ArrowLeft' : 'ArrowUp')
       ? -1
-      : event.key === (horizontal ? 'ArrowRight' : 'ArrowDown')
+      : key === (horizontal ? 'ArrowRight' : 'ArrowDown')
         ? 1
         : 0
   if (!direction) return
@@ -111,6 +113,35 @@ function Foreground({
   const name = useId()
   const item = workspace.selected
   const selected = makerValue(workspace, field)
+  function navigateRadio(event: KeyboardEvent<HTMLInputElement>, index: number) {
+    const key = makerDirection(event)
+    const input = event.currentTarget
+    if (key === 'Enter' || key === ' ') {
+      event.preventDefault()
+      if (key === 'Enter' && !event.repeat) input.click()
+      return
+    }
+    if (!key.startsWith('Arrow')) return
+    // Selectable.OnMove changes focus only. The browser's default radio
+    // navigation would also write to the card and wrap around the group.
+    event.preventDefault()
+    const panel = input.closest('.kk-properties')!
+    const eyes = panel.classList.contains('kk-eye-materials')
+    let target: HTMLElement | undefined | null
+    if (key === 'ArrowUp') {
+      const selector = ['.kk-slider', '.kk-number', '.kk-reset'][index]!
+      if (eyes || index !== 1)
+        target = Array.from(panel.querySelectorAll<HTMLElement>(selector)).at(-1)
+    } else if (key === 'ArrowLeft' && index === 0 && eyes) {
+      target = panel.parentElement?.querySelector<HTMLButtonElement>(
+        '.kk-menu [data-page="faceShapes"]',
+      )
+    } else if (key === 'ArrowLeft' || key === 'ArrowRight') {
+      const options = panel.querySelectorAll<HTMLInputElement>('input[type=radio]')
+      target = options[index + (key === 'ArrowLeft' ? -1 : 1)]
+    }
+    target?.focus({ preventScroll: true })
+  }
   return (
     <div className="kk-foreground" role="radiogroup" aria-label={title}>
       <span>{title}</span>
@@ -121,6 +152,7 @@ function Foreground({
             name={name}
             value={value}
             checked={value === selected}
+            onKeyDown={(event) => navigateRadio(event, value)}
             onChange={() => {
               if (!workspace.preview && workspace.selected === item && value !== selected)
                 workspace.commitFields([{ field: field.id, value }])
@@ -284,6 +316,7 @@ function Maker({
                   <button
                     type="button"
                     key={id}
+                    data-page={id}
                     style={{
                       top:
                         (pages[id].slot -

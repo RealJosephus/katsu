@@ -427,7 +427,15 @@ test('keeps overview scroll positions and applies ordered presets as one edit', 
   await page.mouse.move(222, 223)
   await page.mouse.wheel(0, 100)
   await expect(bar).toHaveAttribute('aria-valuenow', '50')
-  await bar.press('End')
+  for (const key of ['Home', 'End', 'PageUp', 'PageDown']) {
+    await bar.press(key)
+    await expect(bar).toHaveAttribute('aria-valuenow', '50')
+  }
+  await bar.press('ArrowDown')
+  await expect(bar).toHaveAttribute('aria-valuenow', '157')
+  await bar.press('w')
+  await expect(bar).toHaveAttribute('aria-valuenow', '50')
+  for (let i = 0; i < 10; ++i) await bar.press('ArrowDown')
   await expect(bar).toHaveAttribute('aria-valuenow', '1066')
   expect(await sliders.last().boundingBox()).toEqual({ x: 324, y: 1020, width: 144, height: 20 })
   await button('Chin').click()
@@ -647,7 +655,13 @@ test('uses the measured lower waist range on both pages with extended numeric en
   const input = page.getByRole('textbox', { name: 'Lower waist width (%)' })
   for (const menu of ['Lower body', 'All shapes']) {
     await button(menu).click()
-    if (menu === 'All shapes') await page.getByRole('scrollbar').press('End')
+    if (menu === 'All shapes') {
+      const bar = page.getByRole('scrollbar')
+      await bar.press('s')
+      await expect(bar).toHaveAttribute('aria-valuenow', '87')
+      for (let i = 1; i < 10; ++i) await bar.press('ArrowDown')
+      await expect(bar).toHaveAttribute('aria-valuenow', '866')
+    }
     await expect(width).toHaveAttribute('aria-valuemin', '0')
     await expect(width).toHaveAttribute('aria-valuemax', '100')
     await expect(hip).toHaveAttribute('aria-valuemin', '-100')
@@ -932,6 +946,11 @@ test('binds eye and eyebrow controls to independent foreground settings and shap
     if (label === 'Eyebrows') {
       await bounds('Brows in front of hair', 390)
       await expect(radio('On')).toBeChecked()
+      const saved = await value()
+      await radio('On').press('a')
+      await expect(radio('Off')).toBeFocused()
+      await expect(radio('On')).toBeChecked()
+      expect(await value()).toBe(saved)
       await group.getByText('Off', { exact: true }).click()
       await expect(radio('Off')).toBeChecked()
     }
@@ -942,8 +961,20 @@ test('binds eye and eyebrow controls to independent foreground settings and shap
   await radio('Use configuration').click()
   expect(await value()).toBe(before)
   await radio('Use configuration').press('ArrowRight')
+  await expect(radio('Off')).toBeFocused()
+  await expect(radio('Use configuration')).toBeChecked()
+  expect(await value()).toBe(before)
+  await page.keyboard.press('Enter')
   await expect(radio('Off')).toBeChecked()
   await radio('Off').press('ArrowDown')
+  await expect(radio('Off')).toBeChecked()
+  expect(await value()).toBe(before + 1)
+  await radio('Off').press('d')
+  await expect(radio('On')).toBeFocused()
+  await page.keyboard.press('Space')
+  await expect(radio('Off')).toBeChecked()
+  expect(await value()).toBe(before + 1)
+  await page.keyboard.press('Enter')
   await expect(radio('On')).toBeChecked()
   expect(await value()).toBe(before + 2)
   await page.evaluate(() => window.makerDocument.undo())
@@ -1009,6 +1040,13 @@ for (const unlock of [false, true]) {
     async ({ page }) => {
       await openMaker(page, unlock, false, 'empty', 'foreground', true)
       await page.getByRole('button', { name: 'Eyes', exact: true }).click()
+      const radio = (name: string) => page.getByRole('radio', { name, exact: true })
+      await radio('Use configuration').press('ArrowUp')
+      await expect(page.getByRole('slider', { name: 'Pupil height' })).toBeFocused()
+      await radio('Off').press('ArrowUp')
+      await expect(page.getByRole('textbox', { name: 'Pupil height (%)' })).toBeFocused()
+      await radio('On').press('ArrowUp')
+      await expect(page.getByRole('button', { name: 'Reset' }).last()).toBeFocused()
       const rows = [
         'Upper highlight Y',
         'Lower highlight Y',

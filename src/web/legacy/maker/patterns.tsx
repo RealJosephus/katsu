@@ -3,6 +3,7 @@ import { makerValue } from '../../../document/maker'
 import type { Field, Workspace } from '../../../document/workspace'
 import type { MakerMessages } from '../../i18n/maker'
 import { MakerScroll } from './scroll'
+import { makerDirection } from './navigation'
 
 type Pattern = keyof MakerMessages['patterns']
 
@@ -119,8 +120,9 @@ export function PatternDropdown({
       dismiss()
       return
     }
-    const next = event.key === 'ArrowRight' || (open && event.key === 'ArrowDown')
-    const previous = event.key === 'ArrowLeft' || (open && event.key === 'ArrowUp')
+    const key = makerDirection(event)
+    const next = key === 'ArrowRight' || (open && key === 'ArrowDown')
+    const previous = key === 'ArrowLeft' || (open && key === 'ArrowUp')
     if (!previous && !next) return
     if (open && target.getAttribute('role') !== 'option') return
     event.preventDefault()

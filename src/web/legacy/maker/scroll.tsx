@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useId, type ReactNode } from 'react'
+import { makerDirection } from './navigation'
 
 const overview = {
   height: 952,
@@ -183,20 +184,14 @@ function bind(
     }
   }
   function keys(e: KeyboardEvent) {
-    const step: Record<string, number> = {
-      ArrowDown: maximum * 0.1,
-      ArrowUp: -maximum * 0.1,
-      PageDown: (maximum * height) / length,
-      PageUp: (-maximum * height) / length,
-      Home: -maximum,
-      End: maximum,
-    }
-    const n = step[e.key]
-    if (typeof n !== 'number') return
+    const key = makerDirection(e)
+    if (key !== 'ArrowDown' && key !== 'ArrowUp') return
     e.preventDefault()
     e.stopPropagation()
     stop()
-    show(clamp(offset + n, maximum))
+    // Both vertical scrollbars have numberOfSteps = 0. Each move traverses
+    // one tenth of the normalized range, independent of the handle size.
+    show(clamp(offset + (key === 'ArrowDown' ? 1 : -1) * maximum * 0.1, maximum))
   }
   const events = new AbortController()
   const options = { signal: events.signal }
