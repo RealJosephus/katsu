@@ -240,6 +240,11 @@ export function characterList(name = 'cha_eyeset_00', bytes: Uint8Array = eyeLis
 
 export function characterLists(records: readonly (readonly [string, Uint8Array])[]) {
   const { prefix } = sceneRecords()
+  const { type, objects } = textAssets(records)
+  return assembleScene({ prefix, classes: [type], objects }).bundle
+}
+
+export function textAssets(records: readonly (readonly [string, Uint8Array])[]) {
   const { field, string, build } = treeBuilder()
   field(0, 'TextAsset', 'Base')
   string(1, 'm_Name')
@@ -255,5 +260,5 @@ export function characterLists(records: readonly (readonly [string, Uint8Array])
       Buffer.alloc((4 - (bytes.length % 4)) % 4),
     ]),
   }))
-  return assembleScene({ prefix, classes: [type], objects }).bundle
+  return { type, objects }
 }

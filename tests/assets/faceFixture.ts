@@ -20,7 +20,7 @@ export function controllerScript(name: string, malformedHash = false) {
   }
 }
 
-function controller(fault?: Fault) {
+export function faceController(fault?: Fault, root = 1n, firstTarget = root) {
   const { field, build } = treeBuilder()
   function link(level: number, type: string, name: string) {
     field(level, 'PPtr<' + type + '>', name, 12)
@@ -35,7 +35,7 @@ function controller(fault?: Fault) {
   field(2, 'UInt8', 'BlinkFrequency', 1, true)
   field(2, 'float', 'BaseSpeed', 4)
   const parts = [
-    pointer(1n),
+    pointer(root),
     pointer(115n),
     words(fault === 'disabled' ? 0 : 1, fault === 'frequency' ? 0 : 24),
     floats(0.125),
@@ -54,7 +54,7 @@ function controller(fault?: Fault) {
     field(8, 'int', 'Close', 4)
     field(8, 'int', 'Open', 4)
     for (const k of ['OpenMin', 'OpenMax', 'FixedRate']) field(2, 'float', k, 4)
-    const target = fault === 'pointer' ? 8n : fault === 'overlap' ? 1n : BigInt(i + 1)
+    const target = fault === 'pointer' ? 8n : fault === 'overlap' ? root : firstTarget + BigInt(i)
     parts.push(
       words(1),
       pointer(target),
@@ -79,7 +79,7 @@ function controller(fault?: Fault) {
 export function faceFixture(fault?: Fault) {
   const scene = sceneRecords()
   const a = controllerScript(fault === 'script' ? 'Other' : 'FaceBlendShape', fault === 'hash'),
-    b = controller(fault)
+    b = faceController(fault)
   scene.objects = [
     { id: 115n, index: scene.classes.length, data: a.data },
     { id: 114n, index: scene.classes.length + 1, data: b.data },

@@ -21,6 +21,11 @@ worker.onmessage = async ({ data }) => {
       )
       return
     }
+    if (response.kind === 'makerHeadRig') {
+      const tracks = Array.from(response.head.curves.tracks.values(), (keys) => keys.buffer)
+      worker.postMessage(response, [...faceTransfers(response.head.face), ...tracks])
+      return
+    }
     if (response.kind === 'makerFace') {
       worker.postMessage(response, faceTransfers(response.face))
       return

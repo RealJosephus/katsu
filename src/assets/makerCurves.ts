@@ -80,6 +80,29 @@ export function readShapeTable(part: ShapePart, data: Uint8Array, mask: Uint8Arr
   return { tracks, bindings }
 }
 
+/** A different head can carry additional unbound tracks. Keep those tracks
+ * intact without changing the controls or the axes addressed by the mask. */
+export function readMakerShapeProfile(
+  part: ShapePart,
+  keys: Uint8Array,
+  mask: Uint8Array,
+  headTracks: 89 | 94 | 95 = 89,
+) {
+  const t = readShapeTable(part, keys, mask)
+  const channels = new Set(t.bindings.flatMap((b) => b.axes.map((axis) => b.name + '\0' + axis)))
+  const sizes = [
+    new Set(t.bindings.map((b) => b.control)).size,
+    t.bindings.length,
+    t.tracks.size,
+    new Set(t.bindings.map((b) => b.name)).size,
+    channels.size,
+  ]
+  const profile = part === 'body' ? [44, 157, 119, 111, 398] : [52, 89, headTracks, 59, 113]
+  if (!sizes.every((n, i) => n === profile[i]))
+    throw new Error('Unsupported Maker ' + part + ' curve layout: ' + sizes.join('/'))
+  return t
+}
+
 export async function readMakerCurves(
   masks: ByteSource,
   base: ByteSource,
@@ -90,23 +113,16 @@ export async function readMakerCurves(
   const axes = await readMakerScripts(masks, ['cf_custombody', 'cf_customhead'], decode, signal)
   const bodyKeys = await readMakerScripts(base, ['cf_anmShapeBody'], decode, signal)
   const headKeys = await readMakerScripts(head, ['cf_anmShapeHead_00'], decode, signal)
-  function table(part: ShapePart, keys: Uint8Array) {
-    const t = readShapeTable(part, keys, axes.get('cf_custom' + part)!)
-    const channels = new Set(t.bindings.flatMap((b) => b.axes.map((axis) => b.name + '\0' + axis)))
-    const sizes = [
-      new Set(t.bindings.map((b) => b.control)).size,
-      t.bindings.length,
-      t.tracks.size,
-      new Set(t.bindings.map((b) => b.name)).size,
-      channels.size,
-    ]
-    const profile = part === 'body' ? [44, 157, 119, 111, 398] : [52, 89, 89, 59, 113]
-    if (!sizes.every((n, i) => n === profile[i]))
-      throw new Error('Unsupported Maker ' + part + ' curve layout: ' + sizes.join('/'))
-    return t
-  }
   return {
-    body: table('body', bodyKeys.get('cf_anmShapeBody')!),
-    head: table('head', headKeys.get('cf_anmShapeHead_00')!),
+    body: readMakerShapeProfile(
+      'body',
+      bodyKeys.get('cf_anmShapeBody')!,
+      axes.get('cf_custombody')!,
+    ),
+    head: readMakerShapeProfile(
+      'head',
+      headKeys.get('cf_anmShapeHead_00')!,
+      axes.get('cf_customhead')!,
+    ),
   }
 }

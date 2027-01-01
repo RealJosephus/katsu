@@ -22,6 +22,7 @@ import { readMakerDetailTitles } from '../assets/makerMenus'
 import { readMakerNeck } from '../assets/makerNeck'
 import { readMakerGaze } from '../assets/makerGaze'
 import { readMakerFace } from '../assets/makerFace'
+import { readMakerHeadRig, type MakerHeadSelection } from '../assets/makerHead'
 import { readKKProfile, type PluginHost } from '../assets/kkProfile'
 import type { PackageInput } from '../assets/catalog'
 import { inspectFile, inspectMember, prepareCopy } from '../document/files'
@@ -89,6 +90,7 @@ export type Request =
   | { kind: 'makerEyes'; source: Snapshot; eyes: readonly EyePattern[]; compressed: boolean }
   | { kind: 'makerTextures'; source: Snapshot; names: readonly string[]; compressed: boolean }
   | { kind: 'makerFace'; source: Snapshot }
+  | { kind: 'makerHeadRig'; source: Snapshot; masks: Snapshot; selection: MakerHeadSelection }
   | { kind: 'makerPatterns'; source: Snapshot; characters: Snapshot }
   | { kind: 'makerGarmentPatterns'; source: Snapshot; distribution: number }
   | { kind: 'makerWardrobe'; source: Snapshot; format: 'card' | 'outfit' }
@@ -350,6 +352,16 @@ export async function execute(request: Request) {
         request.compressed ? undefined : decodeTexture,
       )
       return { kind: request.kind, textures }
+    }
+    case 'makerHeadRig': {
+      const { masks, selection } = request
+      const head = await readMakerHeadRig(
+        blobSource(source.blob, source.token, source.version),
+        blobSource(masks.blob, masks.token, masks.version),
+        selection,
+        decodeUnityBlock,
+      )
+      return { kind: request.kind, head }
     }
     case 'makerFace': {
       const face = await readMakerFace(

@@ -1,4 +1,5 @@
 import type { MakerPatternCatalog } from '../../assets/makerPatterns'
+import type { MakerHeadSelection } from '../../assets/makerHead'
 import type { MakerTexture } from '../../assets/makerTextures'
 import type { GarmentPattern } from '../../formats/kk/garmentPatterns'
 import type { AppearanceLists, AppearanceResource, DetailChoice } from '../../formats/kk/appearance'
@@ -377,6 +378,23 @@ export async function loadMakerEyes(
   )
   signal.throwIfAborted()
   return textures
+}
+
+export async function loadMakerHeadRig(
+  masks: File,
+  head: File,
+  selection: MakerHeadSelection,
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted()
+  if (masks.name !== 'customshape.unity3d' || 'chara/' + head.name !== selection.prefab.archive)
+    throw new Error('Select the Maker shape masks and the matching head archive')
+  const result = await run(
+    { kind: 'makerHeadRig', source: snapshot(head), masks: snapshot(masks), selection },
+    signal,
+  )
+  signal.throwIfAborted()
+  return result.head
 }
 
 export async function loadMakerFace(head: File, signal: AbortSignal) {

@@ -39,6 +39,10 @@ function record(id: number, name: string) {
   return Buffer.concat([words(id), Buffer.of(0, 255, 255), Buffer.alloc(16), build()])
 }
 
+export function gameObjectType() {
+  return record(1, 'GameObject')
+}
+
 type Fault =
   | 'filter'
   | 'owner'
@@ -58,7 +62,7 @@ export function prefabFixture(
 ) {
   const scene = sceneRecords()
   const { classes, objects } = scene
-  classes[0] = record(1, 'GameObject')
+  classes[0] = gameObjectType()
   const filter = classes.push(record(33, 'MeshFilter')) - 1
   const rigid = classes.push(record(23, 'MeshRenderer')) - 1
   // The preload hint omits some required components, repeats one and

@@ -1,6 +1,12 @@
-import type { ByteSource } from '../io/source'
+import { assertOrigin, type ByteSource } from '../io/source'
 import { readMesh, type BlendShapes } from './mesh'
-import { makerController, readControllerArchive } from './makerController'
+import {
+  controllerCandidates,
+  makerController,
+  readController,
+  readControllerArchive,
+} from './makerController'
+import type { PrefabHierarchy } from './rig'
 import type { SerializedFile } from './serialized'
 import type { UnityDecoder } from './unity'
 
@@ -27,17 +33,28 @@ export interface MakerFace {
 
 /** Resolve only the controller and its target meshes. A head can also refer
  * to external materials, which must be resolved separately by the assembler. */
-async function resolveFace(
+export async function resolveFace(
   stream: ByteSource,
   file: SerializedFile,
   signal?: AbortSignal,
+  prefab?: PrefabHierarchy,
 ): Promise<MakerFace> {
-  const { fields, local, rig } = await makerController(
-    stream,
-    file,
-    { field: 'EyesCtrl', type: 'FBSCtrlEyes', script: 'FaceBlendShape' },
-    signal,
-  )
+  const signature = { field: 'EyesCtrl', type: 'FBSCtrlEyes', script: 'FaceBlendShape' }
+  const root = prefab?.nodes.get(prefab.roots[0]!)
+  async function controller() {
+    if (!prefab) return makerController(stream, file, signature, signal)
+    assertOrigin(stream, prefab.origin)
+    if (!root || prefab.roots.length !== 1) throw new Error('Missing Maker head root')
+    const candidates = controllerCandidates(file, signature).filter((id) =>
+      root.components.some((component) => component?.pathId === id),
+    )
+    if (candidates.length !== 1) throw new Error('Expected one Maker head face controller')
+    const found = await readController(stream, file, signature, candidates[0]!, signal)
+    if (found.ownerId !== root.gameObjectId) throw new Error('Invalid Maker face controller owner')
+    return found
+  }
+  const { fields, local, rig } = await controller()
+  const owners = prefab && new Set(Array.from(prefab.nodes.values(), (node) => node.gameObjectId))
 
   const frequency = fields.byte('BlinkCtrl.BlinkFrequency')
   const speed = fields.float('BlinkCtrl.BaseSpeed')
@@ -72,6 +89,8 @@ async function resolveFace(
     for (let i = 0; i < count; i++) {
       const target = path + '[' + i + ']'
       const objectId = local(target + '.ObjTarget', '$GameObject', 1)
+      if (owners && !owners.has(objectId))
+        throw new Error('Face target outside the selected Maker head')
       const bindings = groups.get(objectId) ?? []
       if (bindings.some((b) => b.control === control) || fields.count(target + '.PtnSet') !== size)
         throw new Error('Duplicate or inconsistent Maker face target: ' + target)
