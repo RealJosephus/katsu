@@ -13,6 +13,7 @@ import { mountCameraSlots, type MakerCamOptions } from './slots'
 import { makerClip, makerCameraPosition, type MakerCamera } from '../../../scene/makerCamera'
 import { bindMakerCamera } from './camera'
 import { bindPreviewSkin } from './skinColors'
+import { bindPreviewSkinLighting } from './skinLighting'
 import { bindPreviewGarments, type GarmentBinding } from './garmentColors'
 import { bindPreviewLook, type MakerTracking } from './look'
 import type { SliderHighlight } from '../../../formats/kk/sliderHighlight'
@@ -44,6 +45,8 @@ export type MakerModel = (
   readonly face?: MakerFaceRig
   /** Enable when both live skin bases and the upper eyeline pair are bound. */
   readonly skinColors?: boolean
+  /** Resolve detail, gloss and body lines from the selected character. */
+  readonly skinLighting?: boolean
   /** Map the active outfit's clothing parts to their assembled materials. */
   readonly garmentColors?: readonly GarmentBinding[]
   /** Resolved main images keyed by card ID. The empty pattern maps to null. */
@@ -146,7 +149,11 @@ export async function mountMakerPreview(
   const skinColors = model.skinColors
     ? bindPreviewSkin(model.asset, workspace, model.meshes)
     : undefined
-  const meshes = skinColors?.meshes ?? model.meshes
+  const painted = skinColors?.meshes ?? model.meshes
+  const skinLighting = model.skinLighting
+    ? bindPreviewSkinLighting(model.asset, workspace, painted)
+    : undefined
+  const meshes = skinLighting?.meshes ?? painted
   const garmentColors = model.garmentColors
     ? bindPreviewGarments(
         model.asset,
@@ -213,6 +220,7 @@ export async function mountMakerPreview(
       return
     }
     const skinChanged = (dirty || !previous) && skinColors?.apply(renderer)
+    const lightingChanged = (dirty || !previous) && skinLighting?.apply(renderer)
     const garmentChanged = (dirty || !previous) && garmentColors?.apply(renderer)
     const next = dirty || !previous ? makerShapeState(workspace) : previous
     dirty = false
@@ -252,6 +260,7 @@ export async function mountMakerPreview(
     if (rotating) schedule()
     if (
       !skinChanged &&
+      !lightingChanged &&
       !garmentChanged &&
       !rotating &&
       !eye?.animated &&
@@ -348,6 +357,7 @@ export async function mountMakerPreview(
     return {
       eyeLight,
       skinColors: skinColors?.fields,
+      skinLighting: skinLighting?.fields,
       garmentColors: garmentColors?.fields,
       garmentPatterns: garmentColors?.patterns,
       eyeMenu: model.eyes?.catalog.eyes,

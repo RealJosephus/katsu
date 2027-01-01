@@ -36,3 +36,8 @@ export interface MakerSkinMaterial extends MakerSkinAttributes, MakerSurfaceLigh
   readonly detailScale: number
   readonly lineStrength: number
 }
+
+export type MakerSkinResponse = Pick<
+  MakerSkinMaterial,
+  'specularPower' | 'detailScale' | 'lineStrength'
+>

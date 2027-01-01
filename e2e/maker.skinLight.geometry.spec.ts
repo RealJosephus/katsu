@@ -157,6 +157,9 @@ for (const level of ['core', 'compatibility'] as const) {
           const painted = part({ base: recipe })
           const faceSlot = meshes.length
           meshes.push(painted, painted)
+          const detailSlot = meshes.length
+          const detail = part({ line: blue, shadowExtend: 0.5 })
+          meshes.push(detail, detail)
           const specialSlot = meshes.length
           meshes.push({
             ...part(),
@@ -303,6 +306,20 @@ for (const level of ['core', 'compatibility'] as const) {
           frames.push(await read(faceSlot), await read(faceSlot + 1))
           renderer.updateSkin(faceSlot, recipe)
           frames.push(await read(faceSlot))
+          const neutral = { specularPower: 0, detailScale: 0, lineStrength: 0 }
+          renderer.updateSkinLighting(11, neutral)
+          renderer.updateSkinLighting(14, neutral)
+          renderer.updateSkinLighting(detailSlot, { ...neutral, detailScale: 1 })
+          frames.push(
+            await read(11),
+            await read(14),
+            await read(detailSlot),
+            await read(detailSlot + 1),
+          )
+          renderer.updateSkinLighting(11, { ...neutral, lineStrength: 1 })
+          renderer.updateSkinLighting(14, { ...neutral, specularPower: 0.5 })
+          renderer.updateSkinLighting(detailSlot, neutral)
+          frames.push(await read(11), await read(14), await read(detailSlot))
           const failures: string[] = []
           const incomplete = { ...part() }
           delete incomplete.basis
@@ -335,13 +352,33 @@ for (const level of ['core', 'compatibility'] as const) {
               failures.push(String(e))
             }
           }
-          renderer.destroy()
+          const responseFailures: string[] = []
+          for (const action of [
+            () => renderer.updateSkinLighting(specialSlot, neutral),
+            () => renderer.updateSkinLighting(14, neutral, 1),
+            () => renderer.updateSkinLighting(14, { ...neutral, detailScale: NaN }),
+            () => {
+              renderer.destroy()
+              renderer.updateSkinLighting(14, neutral)
+            },
+          ]) {
+            try {
+              action()
+            } catch (e) {
+              responseFailures.push(String(e))
+            }
+          }
           try {
             renderer.updateSkin(faceSlot, recipe)
           } catch (e) {
             failures.push(String(e))
           }
-          return { frames, failures, validation: (await d.popErrorScope())?.message }
+          return {
+            frames,
+            failures,
+            responseFailures,
+            validation: (await d.popErrorScope())?.message,
+          }
         } finally {
           d.destroy()
         }
@@ -356,6 +393,12 @@ for (const level of ['core', 'compatibility'] as const) {
       expect(result.failures[3]).toContain('Missing Maker skin base')
       expect(result.failures[4]).toContain('Missing Maker skin base')
       expect(result.failures[5]).toContain('Inactive Maker renderer')
+      expect(result.responseFailures).toEqual([
+        expect.stringContaining('Missing Maker skin lighting'),
+        expect.stringContaining('Missing Maker skin lighting'),
+        expect.stringContaining('Non-finite skin response'),
+        expect.stringContaining('Inactive Maker renderer'),
+      ])
       // Half saturation and a red hue give shadow factors of 0.8 and 0.206.
       const color = (band = 1) => [
         0.8 * (0.8 + 0.2 * band),
@@ -399,6 +442,13 @@ for (const level of ['core', 'compatibility'] as const) {
         [0, 1, 0, 1],
         red,
         red,
+        lit,
+        lit,
+        color(0.4).map((v, i) => (i === 3 ? 1 : (v * v) / lit[i]!)),
+        lit,
+        [0.608, 0.27296, 0.24824, 1],
+        [0.8, 0.4 + 0.5 * (1 - 2 / 255 ** 2) ** 64, 0.4, 1],
+        lit,
       ]
       expect(result.frames).toHaveLength(expected.length)
       for (const [i, row] of result.frames.entries())

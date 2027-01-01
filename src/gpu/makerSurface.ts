@@ -84,12 +84,11 @@ export function createSurfaceBindings(
   const flat = { image: bump, scaleOffset: [1, 1, 0, 0] as const }
   function bind(
     group: GPUBindGroup,
-    params: Float32Array,
+    params: Float32Array | GPUBuffer,
     maps: readonly (MakerTextureMap | undefined)[],
   ) {
-    const entries: GPUBindGroupEntry[] = [
-      { binding: 0, resource: { buffer: buffer(params, GPUBufferUsage.UNIFORM) } },
-    ]
+    const uniform = params instanceof Float32Array ? buffer(params, GPUBufferUsage.UNIFORM) : params
+    const entries: GPUBindGroupEntry[] = [{ binding: 0, resource: { buffer: uniform } }]
     for (const [i, map] of maps.entries()) {
       const { sampler, view } = texture(map?.image ?? black)
       entries.push(

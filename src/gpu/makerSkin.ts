@@ -1,4 +1,4 @@
-import type { MakerSkinMaterial, MakerSkinSettings } from '../scene/makerSkin'
+import type { MakerSkinMaterial, MakerSkinResponse, MakerSkinSettings } from '../scene/makerSkin'
 import { litVertexBuffers } from './makerLit'
 import { createSurfaceBindings, createSurfacePipelines, validSurfaceLighting } from './makerSurface'
 import { checkVector } from './skinInput'
@@ -63,21 +63,31 @@ export function createSkinBindings(
     )
       throw new Error('Invalid Maker skin maps')
     const uv = buffer(packSkinAttributes(skin, vertices), GPUBufferUsage.VERTEX)
-    const params = new Float32Array([
+    // Skin.shine and Skin.response are adjacent vec4s. Keep the other
+    // properties of this particular material intact across card edits.
+    function response(values: MakerSkinResponse) {
+      return [
+        skin.specularHeight,
+        values.specularPower,
+        skin.nailPower,
+        skin.directSpecular,
+        values.detailScale,
+        skin.shadowExtend,
+        values.lineStrength,
+        Number(skin.receiveShadows),
+      ]
+    }
+    const header = [
       ...overlays.flatMap((map) => map?.color ?? [0, 0, 0, 0]),
       skin.firstSize,
       skin.resizeFirst,
       skin.firstMask,
       skin.firstGloss,
       ...skin.specular,
-      skin.specularHeight,
-      skin.specularPower,
-      skin.nailPower,
-      skin.directSpecular,
-      skin.detailScale,
-      skin.shadowExtend,
-      skin.lineStrength,
-      Number(skin.receiveShadows),
+    ]
+    const params = new Float32Array([
+      ...header,
+      ...response(skin),
       skin.rimPower,
       skin.rimIntensity,
       Number(skin.eyeMakeup),
@@ -87,7 +97,14 @@ export function createSkinBindings(
       ...maps.flatMap((m) => m?.scaleOffset ?? [1, 1, 0, 0]),
     ])
     checkVector(params, 84, 'skin material')
-    return { ...bind(group, params, maps), uv }
+    const uniform = buffer(params, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST)
+    const offset = header.length * Float32Array.BYTES_PER_ELEMENT
+    function update(values: MakerSkinResponse) {
+      const data = Float32Array.from(response(values))
+      checkVector(data, 8, 'skin response')
+      device.queue.writeBuffer(uniform, offset, data)
+    }
+    return { ...bind(group, uniform, maps), uv, update }
   }
 }
 
