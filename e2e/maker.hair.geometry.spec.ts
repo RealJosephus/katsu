@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import type { MakerMesh, MakerSurface } from '../src/gpu/maker'
+import type { MakerShadowView } from '../src/gpu/makerShadows'
 import type { MakerHair } from '../src/scene/makerHair'
 import type { Point } from '../src/scene/camera'
 import { openRuntime } from './browser'
@@ -62,6 +63,7 @@ for (const level of ['core', 'compatibility'] as const) {
             rimPower: 0,
             rimIntensity: 0,
             shadowExtend: 0.8,
+            castShadows: true,
             receiveShadows: true,
           }
           function part(
@@ -136,6 +138,7 @@ for (const level of ['core', 'compatibility'] as const) {
             part({}, { rimIntensity: 1 }),
             part({}, { normal: { image: pixel(255, 127, 255, 127), scaleOffset } }),
             part({}, { normal: { image: pixel(255, 128, 255, 128), scaleOffset } }),
+            part({}, { castShadows: false }),
           ]
           const format = 'rgba32float'
           const environment = {
@@ -257,8 +260,74 @@ for (const level of ['core', 'compatibility'] as const) {
             return ''
           }
           const failures = [error(), error(target)]
+          const depth = d.createTexture({
+            size: [2, 2],
+            format: 'depth32float',
+            usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+          })
+          const zBuffer = d.createBuffer({
+            size: 512,
+            usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+          })
+          const full: MakerShadowView = {
+            clip: identity,
+            rect: [0, 0, 2, 2],
+            bias: 0,
+            nearClamp: 0,
+          }
+          async function capture(
+            slot: number,
+            views: MakerShadowView[] = [full],
+            translation = 0,
+            loadOp: GPULoadOp = 'clear',
+          ) {
+            const hidden = new Set(meshes.keys())
+            hidden.delete(slot)
+            const bone = Float64Array.from(identity)
+            bone[14] = translation
+            renderer.drawHairShadows({ depth, views, loadOp }, [bone], undefined, hidden)
+            const cmd = d.createCommandEncoder()
+            cmd.copyTextureToBuffer(
+              { texture: depth, aspect: 'depth-only' },
+              { buffer: zBuffer, bytesPerRow: 256 },
+              [2, 2],
+            )
+            d.queue.submit([cmd.finish()])
+            await zBuffer.mapAsync(GPUMapMode.READ)
+            const z = new Float32Array(zBuffer.getMappedRange())
+            const result = [z[0]!, z[1]!, z[64]!, z[65]!]
+            zBuffer.unmap()
+            return result
+          }
+          const wide = identity.slice()
+          wide[0] = wide[5] = wide[15] = 2
+          const near = identity.slice()
+          near[14] = -0.75
+          const cascades: MakerShadowView[] = [
+            { ...full, rect: [0, 0, 1, 1], bias: 0.125 },
+            { ...full, rect: [1, 0, 1, 1], bias: 0.25, clip: wide },
+            { ...full, rect: [0, 1, 1, 1], clip: near, nearClamp: 1 },
+            { ...full, rect: [1, 1, 1, 1], clip: near },
+          ]
+          const depths = [
+            await capture(0, cascades),
+            await capture(3),
+            await capture(5, [full], -0.25),
+            await capture(2, [full], 0.125, 'load'),
+            await capture(2, [full], 0.125),
+            await capture(6),
+            await capture(7),
+            await capture(14),
+            await capture(21),
+            await capture(15),
+          ]
+          try {
+            await capture(0, [{ ...full, rect: [1, 0, 2, 2] }])
+          } catch (e) {
+            failures.push(String(e))
+          }
           renderer.destroy()
-          return { frames, failures, validation: (await d.popErrorScope())?.message }
+          return { frames, depths, failures, validation: (await d.popErrorScope())?.message }
         } finally {
           d.destroy()
         }
@@ -269,6 +338,18 @@ for (const level of ['core', 'compatibility'] as const) {
       expect(result.validation).toBeUndefined()
       expect(result.failures[0]).toContain('camera position')
       expect(result.failures[1]).toContain('shadow mask')
+      expect(result.failures[2]).toContain('shadow view')
+      const depthValues = [
+        [0.625, 0.3125, 0, 1],
+        ...[0.5, 0.25, 0.25, 0.625, 1, 1, 0.5, 1, 1].map((z) => [z, z, z, z]),
+      ]
+      expect(result.depths).toHaveLength(depthValues.length)
+      for (const [i, row] of result.depths.entries())
+        for (const [k, v] of row.entries())
+          expect(
+            Math.abs(v - depthValues[i]![k]!),
+            'depth ' + i + ', pixel ' + k + ' got ' + v,
+          ).toBeLessThan(1e-6)
       const dye = (k = 1, a = 1) => [0.5 * k, 0.25 * k, 0.125 * k, a]
       const ink = [0.25, 0.625, 0.125, 0],
         clear = [0, 0, 0, 0]

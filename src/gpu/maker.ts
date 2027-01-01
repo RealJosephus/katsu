@@ -7,6 +7,7 @@ import {
 } from './makerHair'
 import { makerRimColor, type MakerHair, type MakerEnvironment } from '../scene/makerHair'
 import { createMakerLayers, eyeStencil, makerDepthFormat, passFor } from './makerLayers'
+import { createShadowPass, type MakerShadowAtlas } from './makerShadows'
 import { createEyeLighting, type MakerDirectLight } from '../scene/makerEyeLight'
 import { foregroundQueue, type MakerLayer, type MakerForeground } from '../scene/makerForeground'
 import type { Point } from '../scene/camera'
@@ -336,6 +337,7 @@ export async function createMakerRenderer(
     const noShadow = shadowGroup([0, 0, 0, 0], neutral, sampler)
     const hairPipelines = hasHair ? await createHairPipelines(device, pipelines.camera) : undefined
     const hairShadow = hairPipelines && hairShadowBinding(device, hairPipelines.shadow, neutral)
+    const caster = hairPipelines && own(createShadowPass(device, hairPipelines.caster))
     const bindHair =
       hairPipelines && environment?.hair
         ? createHairBindings(device, hairPipelines, environment.hair, neutral, buffer, own)
@@ -521,8 +523,61 @@ export async function createMakerRenderer(
       }
     }
     let order = commands.toSorted((a, b) => a.queue - b.queue)
+    const casters = commands.flatMap(({ part, group, indices, count }) =>
+      typeof group !== 'function' && 'line' in group && group.castShadows
+        ? [{ part, material: group.group, indices, count }]
+        : [],
+    )
     let lastForeground: MakerForeground | undefined
     signal?.throwIfAborted()
+    function deform(
+      part: Part,
+      world: readonly Float64Array[],
+      face?: ReadonlyMap<number, FaceDelta>,
+    ) {
+      // The live channels replace the captured expression on this mesh.
+      // Unaffected parts retain their compute streams through a blink.
+      const morph = face?.get(part.slot) ?? part.mesh
+      const { delta, normalDelta } = morph
+      const revision = updatePose(part, world, morph) ?? ++version
+      const stream = part.skin.deform(
+        {
+          revision,
+          world: part.joints,
+          ...(delta && { delta }),
+          ...(normalDelta && { normalDelta }),
+        },
+        signal,
+      )
+      part.pose = { world, morph, revision }
+      return stream
+    }
+
+    function drawHairShadows(
+      atlas: MakerShadowAtlas,
+      world: readonly Float64Array[],
+      face?: ReadonlyMap<number, FaceDelta>,
+      hidden?: ReadonlySet<number>,
+    ) {
+      signal?.throwIfAborted()
+      if (disposed) throw new Error('Inactive Maker renderer')
+      if (!caster) throw new Error('No Maker hair materials')
+      const visible = casters.filter(({ part }) => !hidden?.has(part.slot))
+      const streams = new Map<Part, GPUBuffer>()
+      for (const { part } of visible) {
+        if (!streams.has(part)) streams.set(part, deform(part, world, face).buffer)
+      }
+      caster.draw(atlas, (pass) => {
+        for (const { part, material, indices, count } of visible) {
+          pass.setVertexBuffer(0, streams.get(part)!)
+          pass.setVertexBuffer(1, part.uv)
+          pass.setBindGroup(1, material)
+          pass.setIndexBuffer(indices, 'uint32')
+          pass.drawIndexed(count)
+        }
+      })
+    }
+
     function draw(
       target: GPUTexture,
       clip: Float32Array,
@@ -590,24 +645,7 @@ export async function createMakerRenderer(
       }
       queue.writeBuffer(camera, 0, cameraData)
       const streams = new Map<Part, ReturnType<SkinPart['deform']>>()
-      for (const [slotIndex, part] of parts.entries()) {
-        // The live channels replace the captured expression on this mesh.
-        // Unaffected parts retain their compute streams through a blink.
-        const morph = face?.get(slotIndex) ?? part.mesh
-        const { delta, normalDelta } = morph
-        const revision = updatePose(part, world, morph) ?? ++version
-        const stream = part.skin.deform(
-          {
-            revision,
-            world: part.joints,
-            ...(delta && { delta }),
-            ...(normalDelta && { normalDelta }),
-          },
-          signal,
-        )
-        part.pose = { world, morph, revision }
-        streams.set(part, stream)
-      }
+      for (const part of parts) streams.set(part, deform(part, world, face))
       if (
         !linear ||
         !result ||
@@ -732,7 +770,7 @@ export async function createMakerRenderer(
       queue.submit([encoder.finish()])
       return parts.map((part) => streams.get(part)!.buffer)
     }
-    return { draw, destroy }
+    return { draw, drawHairShadows, destroy }
   } catch (error) {
     destroy()
     throw error

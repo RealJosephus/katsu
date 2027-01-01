@@ -4,6 +4,7 @@ import { makerAnisotropy } from '../scene/makerEyeLight'
 import type { Point } from '../scene/camera'
 import type { MakerSurface } from './maker'
 import { eyeBlend, makerDepth } from './makerLayers'
+import { createHairDepthPipeline } from './makerShadows'
 import { checkVector } from './skinInput'
 import { skinVertexLayout } from './skin'
 import { makerSampler, uploadMakerTexture } from './texture'
@@ -53,13 +54,14 @@ export async function createHairPipelines(device: GPUDevice, camera: GPUBindGrou
       depthStencil: makerDepth(front ? 'frontHair' : 'opaque'),
     })
   }
-  const [backLine, backFill, frontLine, frontFill] = await Promise.all([
+  const [backLine, backFill, frontLine, frontFill, caster] = await Promise.all([
     pipeline(false, true),
     pipeline(false, false),
     pipeline(true, true),
     pipeline(true, false),
+    createHairDepthPipeline(device, module, material, buffers.slice(0, 2)),
   ])
-  return { material, shadow, backLine, backFill, frontLine, frontFill }
+  return { material, shadow, backLine, backFill, frontLine, frontFill, caster }
 }
 
 /** The screen mask is generated in HDR target row order. Never keep
@@ -124,6 +126,7 @@ export function createHairBindings(
     )
       throw new Error('Incompatible Maker hair material')
     if (
+      typeof hair.castShadows !== 'boolean' ||
       typeof hair.receiveShadows !== 'boolean' ||
       !hair.colors?.image ||
       !hair.detail?.image ||
@@ -171,6 +174,7 @@ export function createHairBindings(
       )
     }
     return {
+      castShadows: hair.castShadows,
       line: layer ? pipelines.frontLine : pipelines.backLine,
       fill: layer ? pipelines.frontFill : pipelines.backFill,
       uv,

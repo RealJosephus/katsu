@@ -9,6 +9,7 @@ export interface MakerHairMap {
 }
 
 export interface MakerHair {
+  readonly castShadows: boolean
   readonly receiveShadows: boolean
   readonly glossUV: Float32Array
   readonly second: Point
