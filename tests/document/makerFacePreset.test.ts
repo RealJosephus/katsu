@@ -110,6 +110,11 @@ it('reads the staged face as an exact typed record, including non-default colors
       whiteId: 4,
       whiteBaseColor: faceRecord(0, false).whiteBaseColor,
       whiteSubColor: faceRecord(0, false).whiteSubColor,
+      pupil: faceRecord(0, false).pupil,
+      hlUpId: 4,
+      hlUpColor: faceRecord(0, false).hlUpColor,
+      hlDownId: 4,
+      hlDownColor: faceRecord(0, false).hlDownColor,
       eyelineUpWeight: 0.625,
     })
   }
@@ -121,6 +126,12 @@ it('rejects ambiguous feature references even when only one resolver key matches
   for (const [property, category] of [
     ['eyebrowId', 406],
     ['whiteId', 407],
+    ['Pupil1', 408],
+    ['Pupil2', 408],
+    ['PupilGradient1', 409],
+    ['PupilGradient2', 409],
+    ['hlUpId', 410],
+    ['hlDownId', 411],
     ['noseId', 414],
     ['eyelineUpId', 412],
     ['eyelineDownId', 413],
@@ -135,6 +146,31 @@ it('rejects ambiguous feature references even when only one resolver key matches
   ).rejects.toThrow('color')
   await expect(read(faceCard(0, false, 'KKS'))).rejects.toThrow()
   await expect(read(faceCard(0, false), AbortSignal.abort())).rejects.toThrow()
+})
+
+it('preserves independent pupil values and requires two complete records', async () => {
+  const [first, second] = faceRecord(0, false).pupil
+  const left = { ...first, gradMaskId: 1, gradScale: -0.5 }
+  const right = {
+    ...second,
+    id: 217,
+    gradMaskId: 3,
+    subColor: [0.25, 0.75, 0.5, 0.375],
+    gradBlend: 1.25,
+  }
+  const read = (pupil: unknown[]) =>
+    readMakerFaceFeatures(snapshot(new Blob([faceCard(0, false, 'KK SP', undefined, { pupil })])))
+  expect((await read([left, right])).pupil).toEqual([left, right])
+  for (const pair of [
+    [left],
+    [right, left, right],
+    [left, { ...right, subColor: [1, 0, 0] }],
+    // The fixture encoder writes integral numbers as integers, even in colors.
+    [left, { ...right, subColor: [0.25, 0.75, 0.5, 0] }],
+    [left, { ...right, extra: 1 }],
+  ]) {
+    await expect(read(pair)).rejects.toThrow()
+  }
 })
 
 function extension(property: string) {

@@ -1,7 +1,11 @@
 import type { MakerPatternCatalog } from '../../assets/makerPatterns'
 import type { MakerHeadSelection } from '../../scene/makerHead'
 import type { MakerTexture } from '../../assets/makerTextures'
-import { selectFaceLayers, type FaceLayerLists } from '../../formats/kk/faceLayers'
+import {
+  selectFaceLayers,
+  selectIrisLayers,
+  type FaceLayerLists,
+} from '../../formats/kk/faceLayers'
 import type { GarmentPattern } from '../../formats/kk/garmentPatterns'
 import type { AppearanceLists, AppearanceResource, DetailChoice } from '../../formats/kk/appearance'
 import type { MakerSkinDetails } from './maker/skinDetails'
@@ -381,7 +385,7 @@ export async function loadMakerAppearanceImages(
   )
 }
 
-/** Read from the staged card. Face reset can change all six texture slots
+/** Read from the staged card. Face reset can change all selected layers
  * even if it leaves the head ID untouched. */
 export async function loadMakerFaceLayers(
   asset: Asset,
@@ -393,25 +397,38 @@ export async function loadMakerFaceLayers(
   if (asset.format !== 'card') throw new Error('Expected a Maker character')
   const { features } = await run({ kind: 'makerFaceFeatures', source: asset.source }, signal)
   const { sclera, ...refs } = selectFaceLayers(lists, features)
+  const iris = selectIrisLayers(lists, features)
   const images = await loadMakerAppearanceImages(
     archives,
-    Object.values(refs).filter((ref) => ref !== null),
+    [...Object.values(refs).filter((ref) => ref !== null), iris.upper, iris.lower],
     compressed,
     signal,
   )
-  // The white-of-the-eye source is a blend mask. A single BC1 palette
-  // step near white can change the complementary tint by several levels.
+  // The compositors sample red as a scalar. A single BC palette step
+  // near white can change the complementary tint by several levels.
   const masks = await loadImages(
     archives,
-    new Map([['sclera', sclera]]),
+    new Map([
+      ['sclera', sclera],
+      ['left', iris.left.main],
+      ['right', iris.right.main],
+      ['leftGradient', iris.left.gradient],
+      ['rightGradient', iris.right.gradient],
+    ]),
     compressed,
     signal,
-    'sclera',
+    'eye mask',
     'kkMask',
   )
   signal.throwIfAborted()
   return {
     features,
+    iris: {
+      left: { main: masks.get('left')!, gradient: masks.get('leftGradient')! },
+      right: { main: masks.get('right')!, gradient: masks.get('rightGradient')! },
+      upper: images.get(iris.upper)!,
+      lower: images.get(iris.lower)!,
+    },
     textures: {
       eyebrow: images.get(refs.eyebrow)!,
       nose: refs.nose ? images.get(refs.nose)! : null,

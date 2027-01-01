@@ -1,6 +1,6 @@
 import { choice, common, resource, thumb, type AppearanceResource } from './appearanceRow'
 import { readCharacterList } from './characterList'
-import { makerHeadIds } from './facePreset'
+import { makerHeadIds, type FaceFeatures } from './facePreset'
 
 const definitions = {
   eyebrow: {
@@ -17,6 +17,28 @@ const definitions = {
     column: 'EyeWhiteTex',
     baseCount: 5,
     extraCount: 0,
+  },
+  iris: { name: 'mt_eye', category: 408, column: 'EyeTex', baseCount: 77, extraCount: 18 },
+  gradient: {
+    name: 'mt_eye_gradation',
+    category: 409,
+    column: 'ColorMaskTex',
+    baseCount: 4,
+    extraCount: 0,
+  },
+  highlightUp: {
+    name: 'mt_eye_hi_up',
+    category: 410,
+    column: 'EyeHiUpTex',
+    baseCount: 41,
+    extraCount: 12,
+  },
+  highlightDown: {
+    name: 'mt_eye_hi_down',
+    category: 411,
+    column: 'EyeHiDownTex',
+    baseCount: 26,
+    extraCount: 9,
   },
   upper: {
     name: 'mt_eyeline_up',
@@ -51,6 +73,7 @@ export function readFaceLayerLists(
     const records = additional ? extra : base
     const count = additional ? extraCount : baseCount
     const archive = 'chara/' + script + '.unity3d'
+    const source = part === 'gradient' ? 'ColorMaskAB' : 'MainAB'
     const bytes = records.get(script)
     if (!bytes) throw new Error('Missing Maker face layer list: ' + script)
     return readCharacterList(
@@ -61,7 +84,7 @@ export function readFaceLayerLists(
         script,
         columns: [
           ...common,
-          'MainAB',
+          source,
           column,
           ...(part === 'upper' ? ['EyelineShadowTex' as const] : []),
           ...thumb,
@@ -76,7 +99,7 @@ export function readFaceLayerLists(
           get,
           none ? 'chara/etc.unity3d' : 'chara/thumb/' + script + '.unity3d',
         )
-        const path = get('MainAB')
+        const path = get(source)
         if (
           get('Possess') !== String(possess) ||
           (none && row.thumbnail.name !== 'thumb_none') ||
@@ -101,12 +124,38 @@ export function readFaceLayerLists(
     eyebrow: list('eyebrow'),
     nose: list('nose'),
     sclera: list('sclera'),
+    iris: list('iris'),
+    gradient: list('gradient'),
+    highlightUp: list('highlightUp'),
+    highlightDown: list('highlightDown'),
     upper: list('upper'),
     lower: list('lower'),
   }
 }
 
 export type FaceLayerLists = ReturnType<typeof readFaceLayerLists>
+
+/** Pupil indices 0 and 1 belong to the character's left and right eyes.
+ * The two highlight maps are shared, regardless of the head prefab. */
+export function selectIrisLayers(
+  lists: FaceLayerLists,
+  { pupil, hlUpId, hlDownId }: Pick<FaceFeatures, 'pupil' | 'hlUpId' | 'hlDownId'>,
+) {
+  function image(part: 'iris' | 'gradient' | 'highlightUp' | 'highlightDown', id: number) {
+    const row = lists[part].get(id)
+    if (!row?.main || row.id !== id) throw new Error('Missing Maker ' + part + ' selection: ' + id)
+    return row.main
+  }
+  function eye({ id, gradMaskId }: FaceFeatures['pupil'][number]) {
+    return { main: image('iris', id), gradient: image('gradient', gradMaskId) }
+  }
+  return {
+    left: eye(pupil[0]),
+    right: eye(pupil[1]),
+    upper: image('highlightUp', hlUpId),
+    lower: image('highlightDown', hlDownId),
+  }
+}
 
 interface Selection {
   readonly headId: number

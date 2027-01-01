@@ -112,7 +112,7 @@ export function faceLayerLists(
         Name: 'Line ' + id,
         Kind: '0',
         Possess: additional ? '2' : '1',
-        MainAB: empty
+        [category === 409 ? 'ColorMaskAB' : 'MainAB']: empty
           ? '0'
           : 'chara/' +
             (fault === 'source' && category === 412 ? 'mt_eyeline_up_50' : script) +
@@ -133,6 +133,9 @@ export function faceLayerLists(
   }
   if (additional)
     return new Map([
+      lines('eye', 408, 'EyeTex', 18),
+      lines('eye_hi_up', 410, 'EyeHiUpTex', 12),
+      lines('eye_hi_down', 411, 'EyeHiDownTex', 9),
       lines('eyeline_up', 412, 'EyelineUpTex', 9),
       lines('nose', 414, 'NoseTex', 2),
       lines('eyebrow', 406, 'EyebrowTex', 2),
@@ -143,5 +146,9 @@ export function faceLayerLists(
     lines('eyebrow', 406, 'EyebrowTex', 15),
     lines('eyeline_down', 413, 'EyelineDownTex', 22, 21),
     lines('eye_white', 407, 'EyeWhiteTex', 5),
+    lines('eye', 408, 'EyeTex', 77),
+    lines('eye_gradation', 409, 'ColorMaskTex', 4),
+    lines('eye_hi_up', 410, 'EyeHiUpTex', 41),
+    lines('eye_hi_down', 411, 'EyeHiDownTex', 26),
   ])
 }

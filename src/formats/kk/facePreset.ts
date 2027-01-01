@@ -36,7 +36,7 @@ export function readFacePresetList(bytes: Uint8Array) {
   )
 }
 
-type Read = (reader: PackedReader) => void
+type Read = (reader: PackedReader) => unknown
 type Schema = Readonly<Record<string, Read>>
 
 const scalar = (r: PackedReader) => r.float()
@@ -60,29 +60,38 @@ function array(count: number, read: Read): Read {
 
 // A reset replaces the entire face. Refuse an unrecognized member at any
 // depth rather than silently discarding data from a different schema.
-function record(schema: Schema, save?: (key: string, start: number, end: number) => void): Read {
-  return (r) => {
+function record<T extends Schema>(
+  schema: T,
+  save?: (key: string, start: number, end: number) => void,
+) {
+  return (r: PackedReader) => {
     const pending = new Set(Object.keys(schema))
+    const values: Record<string, unknown> = {}
     r.map((key) => {
       if (!pending.delete(key)) r.fail('Unexpected Maker face field: ' + key)
       const start = r.offset
-      schema[key]!(r)
+      values[key] = schema[key]!(r)
       save?.(key, start, r.offset)
     })
     if (pending.size) r.fail('Missing Maker face field: ' + pending.values().next().value)
+    return values as { readonly [K in keyof T]: ReturnType<T[K]> }
   }
 }
 
 const vector = array(4, scalar)
 const pupil = record({
   id: integer,
-  baseColor: vector,
-  subColor: vector,
+  baseColor: color,
+  subColor: color,
   gradMaskId: integer,
   gradBlend: scalar,
   gradOffsetY: scalar,
   gradScale: scalar,
 })
+function pupils(r: PackedReader) {
+  if (r.array() !== 2) r.fail('Unexpected Maker pupil count')
+  return [pupil(r), pupil(r)] as const
+}
 const makeup = record({
   version: version('0.0.0'),
   eyeshadowId: integer,
@@ -112,11 +121,11 @@ const face = {
   eyebrowId: integer,
   eyebrowColor: color,
   noseId: integer,
-  pupil: array(2, pupil),
+  pupil: pupils,
   hlUpId: integer,
-  hlUpColor: vector,
+  hlUpColor: color,
   hlDownId: integer,
-  hlDownColor: vector,
+  hlDownColor: color,
   whiteId: integer,
   whiteBaseColor: color,
   whiteSubColor: color,
@@ -147,6 +156,11 @@ const featureKeys = [
   'eyebrowId',
   'eyebrowColor',
   'noseId',
+  'pupil',
+  'hlUpId',
+  'hlUpColor',
+  'hlDownId',
+  'hlDownColor',
   'whiteId',
   'whiteBaseColor',
   'whiteSubColor',
@@ -171,23 +185,17 @@ const preset: Schema = {
 
 function faceSlots(bytes: Uint8Array) {
   const reader = new PackedReader(bytes, 0)
-  const values: Partial<Record<keyof FaceFeatures, FaceFeatures[keyof FaceFeatures]>> = {}
-  const schema: Record<string, Read> = { ...face }
-  for (const key of featureKeys)
-    schema[key] = (r) => {
-      values[key] = face[key](r)
-    }
   let start = 0,
     end = 0
-  record(schema, (key, from, to) => {
+  const parsed = record(face, (key, from, to) => {
     if (key === 'headId') {
       start = from
       end = to
     }
   })(reader)
   reader.finish()
-  // record requires exactly one occurrence of every field.
-  return { values: values as FaceFeatures, start, end }
+  const values = Object.fromEntries(featureKeys.map((key) => [key, parsed[key]])) as FaceFeatures
+  return { values, start, end }
 }
 
 export function readFaceFeatures(bytes: Uint8Array) {

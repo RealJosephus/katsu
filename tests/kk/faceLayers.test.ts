@@ -1,5 +1,9 @@
 import { expect, it } from 'vitest'
-import { readFaceLayerLists, selectFaceLayers } from '../../src/formats/kk/faceLayers'
+import {
+  readFaceLayerLists,
+  selectFaceLayers,
+  selectIrisLayers,
+} from '../../src/formats/kk/faceLayers'
 import { faceLayerLists } from '../fixtures/appearance'
 
 const selected = {
@@ -10,6 +14,48 @@ const selected = {
   eyelineDownId: 21,
   whiteId: 3,
 }
+
+it('selects separate irises and gradients and shared highlights without head suffixes', () => {
+  const lists = readFaceLayerLists(faceLayerLists(), faceLayerLists(true))
+  const colors = [0, 0, 0, 1] as const
+  const left = {
+    id: 76,
+    gradMaskId: 0,
+    baseColor: colors,
+    subColor: colors,
+    gradOffsetY: 0,
+    gradBlend: 0,
+    gradScale: 1,
+  }
+  const right = { ...left, id: 217, gradMaskId: 3 }
+  const pair = { pupil: [left, right], hlUpId: 211, hlDownId: 208 } as const
+  expect([
+    lists.iris.size,
+    lists.gradient.size,
+    lists.highlightUp.size,
+    lists.highlightDown.size,
+  ]).toEqual([95, 4, 53, 35])
+  expect(selectIrisLayers(lists, pair)).toEqual({
+    left: {
+      main: { archive: 'chara/mt_eye_00.unity3d', name: 'Main_76' },
+      gradient: { archive: 'chara/mt_eye_gradation_00.unity3d', name: 'Main_0' },
+    },
+    right: {
+      main: { archive: 'chara/mt_eye_50.unity3d', name: 'Main_217' },
+      gradient: { archive: 'chara/mt_eye_gradation_00.unity3d', name: 'Main_3' },
+    },
+    upper: { archive: 'chara/mt_eye_hi_up_50.unity3d', name: 'Main_211' },
+    lower: { archive: 'chara/mt_eye_hi_down_50.unity3d', name: 'Main_208' },
+  })
+  expect(() => selectIrisLayers(lists, { ...pair, hlUpId: 212 })).toThrow('highlightUp')
+  expect(() => selectIrisLayers(lists, { ...pair, hlDownId: 26 })).toThrow('highlightDown')
+  expect(() => selectIrisLayers(lists, { ...pair, pupil: [left, { ...right, id: 77 }] })).toThrow(
+    'iris',
+  )
+  expect(() =>
+    selectIrisLayers(lists, { ...pair, pupil: [{ ...left, gradMaskId: 4 }, right] }),
+  ).toThrow('gradient')
+})
 
 it('retains the source order and distinguishes the two empty face line choices', () => {
   const lists = readFaceLayerLists(faceLayerLists(), faceLayerLists(true))

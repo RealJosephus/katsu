@@ -257,7 +257,7 @@ test('loads selected face layers with a separate shadow, empty nose and calibrat
 }) => {
   await openRuntime(page)
   const result = await page.evaluate(
-    async ({ data, base, extra, brow, upper, lower }) => {
+    async ({ data, base, extra, brow, upper, lower, right, gradient }) => {
       const path = '/web/legacy/maker.js'
       const {
         loadMakerFaceLayerLists,
@@ -278,12 +278,17 @@ test('loads selected face layers with a separate shadow, empty nose and calibrat
         [
           file(brow, 'mt_eyebrow_00.unity3d'),
           file(brow, 'mt_eye_white_00.unity3d'),
+          file(brow, 'mt_eye_00.unity3d'),
+          file(right, 'mt_eye_50.unity3d'),
+          file(gradient, 'mt_eye_gradation_00.unity3d'),
+          file(brow, 'mt_eye_hi_up_00.unity3d'),
+          file(brow, 'mt_eye_hi_down_00.unity3d'),
           file(upper, 'mt_eyeline_up_50.unity3d'),
           file(lower, 'mt_eyeline_down_50.unity3d'),
         ].map((f) => ['chara/' + f.name, f]),
       )
       const load = (s = signal) => loadMakerFaceLayers(asset, lists, archives, false, s)
-      const { features, textures } = await load()
+      const { features, textures, iris } = await load()
       archives.delete('chara/mt_eyeline_up_50.unity3d')
       const errors = []
       for (const action of [() => load(), () => load(AbortSignal.abort())]) {
@@ -299,11 +304,25 @@ test('loads selected face layers with a separate shadow, empty nose and calibrat
         formats: Object.values(textures).map((t) => t?.format ?? null),
         red: [textures.eyebrow.pixels[0], textures.sclera.pixels[0]],
         separate: textures.upper !== textures.shadow,
+        sharedGradient: iris.left.gradient === iris.right.gradient,
+        pupils: [iris.left.main, iris.right.main, iris.upper, iris.lower].map((t) => t.pixels[0]),
         errors,
       }
     },
     {
-      data: [...faceCard(201, false, 'KK', undefined, { eyelineDownId: 21, eyelineUpId: 208 })],
+      data: [
+        ...faceCard(201, false, 'KK', undefined, {
+          eyelineDownId: 21,
+          eyelineUpId: 208,
+          pupil: faceRecord(201, false).pupil.map((p, i) => ({
+            ...p,
+            id: i ? 217 : 4,
+            gradMaskId: 2,
+          })),
+        }),
+      ],
+      right: [...textureArchive(undefined, undefined, 'Main_217')],
+      gradient: [...textureArchive(undefined, undefined, 'Main_2')],
       base: [...characterLists([...faceLayerLists()])],
       extra: [...characterLists([...faceLayerLists(true)])],
       // The same BC1 block is used as color in one bundle and as a blend mask in the other.
@@ -332,6 +351,8 @@ test('loads selected face layers with a separate shadow, empty nose and calibrat
   expect(result.keys).toEqual([4, 3, 2, 1, 0, 201, 200])
   expect(result.formats).toEqual(['rgba8', null, 'rgba8', 'rgba8', 'rgba8', 'rgba8'])
   expect(result.red).toEqual([252, 253])
+  expect(result.sharedGradient).toBe(true)
+  expect(result.pupils).toEqual([253, 255, 252, 252])
   expect(result.separate).toBe(true)
   expect(result.errors).toEqual([
     expect.stringContaining('mt_eyeline_up_50'),
