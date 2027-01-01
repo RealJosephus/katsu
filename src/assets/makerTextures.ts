@@ -1,10 +1,9 @@
 import { assertOrigin, maxWindow, type ByteSource } from '../io/source'
 import type { TextureDecoder, TextureFormat } from './blocks'
-import { resolveBundleObject } from './bundleObject'
+import { openSerializedBundle, resolveBundleObject } from './bundleObject'
 import { readObjectFields, type ObjectFields } from './objectFields'
 import { readObjectLinks } from './objectLinks'
-import { readSerializedFile } from './serialized'
-import { cachedUnityFile, readUnityDirectory, type UnityDecoder } from './unity'
+import type { UnityDecoder } from './unity'
 
 export interface MakerTexture {
   readonly width: number
@@ -199,19 +198,6 @@ async function unpack(
   return { ...info, format: 'rgba8', pixels: all! }
 }
 
-async function textureFile(source: ByteSource, decode: UnityDecoder, signal?: AbortSignal) {
-  const tree = await readUnityDirectory(source, decode, signal)
-  const files = tree.files.filter((f) => (f.flags & 4) !== 0)
-  if (files.length !== 1) throw new Error('Expected one serialized Maker texture file')
-  const stream = cachedUnityFile(source, tree, files[0]!.ordinal, decode)
-  try {
-    return { stream, file: await readSerializedFile(stream, signal) }
-  } catch (error) {
-    stream.clearCache()
-    throw error
-  }
-}
-
 async function pixelsFor(
   stream: ByteSource,
   name: string,
@@ -237,7 +223,7 @@ export async function readWardrobeTexture(
   compressed: boolean,
   signal?: AbortSignal,
 ) {
-  const { stream, file } = await textureFile(source, decode, signal)
+  const { stream, file } = await openSerializedBundle(source, decode, signal)
   try {
     const binding = await resolveBundleObject(stream, file, name, 28, signal)
     const fields = await readObjectFields(stream, file, binding.pathId, signal, 'image data')
@@ -268,7 +254,7 @@ export async function readMakerTextures(
   singleBC = false,
 ): Promise<ReadonlyMap<string, MakerTexture>> {
   if (!names.size || names.size > 66 || names.has('')) throw new Error('Invalid Maker texture list')
-  const { stream, file } = await textureFile(source, decode, signal)
+  const { stream, file } = await openSerializedBundle(source, decode, signal)
   const textures = new Map<string, MakerTexture>()
   try {
     let budget = maxWindow
