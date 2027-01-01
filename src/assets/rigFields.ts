@@ -4,7 +4,13 @@ import { locateObject, type SerializedFile } from './serialized'
 
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 const maxEntries = 65536
-const classes = { GameObject: 1, Transform: 4, SkinnedMeshRenderer: 137 }
+const classes = {
+  GameObject: 1,
+  Transform: 4,
+  MeshRenderer: 23,
+  MeshFilter: 33,
+  SkinnedMeshRenderer: 137,
+}
 const targets = { GameObject: 1, Transform: 4, Material: 21, Mesh: 43, Component: null }
 
 interface Section {
@@ -104,6 +110,20 @@ function fields(
     return value
   }
   return {
+    flag(field: string) {
+      const { start } = section(field, 'bool')
+      const n = view.getUint8(start)
+      if (n > 1) fail(field, 'Invalid flag')
+      return n === 1
+    },
+    layer() {
+      const layer = view.getUint32(section('m_Layer', 'unsigned int').start, little)
+      if (layer > 31) fail('m_Layer', 'Invalid layer')
+      return layer
+    },
+    has(field: string) {
+      return offsets.has(field)
+    },
     pointer(field: string, type: keyof typeof targets) {
       return pointer(section(field, 'PPtr<' + type + '>').start, field, type)
     },

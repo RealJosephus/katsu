@@ -1,7 +1,7 @@
 import { jointPalette, type TransformNode, type Quaternion, type Vector } from './transforms'
 import { assertOrigin, type ByteSource, type Origin } from '../io/source'
 import { rigFields } from './rigFields'
-import { locateObject, type SerializedFile } from './serialized'
+import { locateObject, type SerializedFile, type SerializedObject } from './serialized'
 
 export interface RigNode extends TransformNode {
   readonly gameObjectId: bigint
@@ -14,6 +14,18 @@ export interface UnityHierarchy {
   readonly roots: readonly bigint[]
   /** Preorder with the original child order, including nodes with no skin weights. */
   readonly nodes: ReadonlyMap<bigint, RigNode>
+}
+
+export interface PrefabNode extends RigNode {
+  readonly activeSelf: boolean
+  readonly activeInHierarchy: boolean
+  readonly layer: number
+  /** Component order and null references belong to the owning GameObject. */
+  readonly components: readonly (SerializedObject | null)[]
+}
+
+export interface PrefabHierarchy extends UnityHierarchy {
+  readonly nodes: ReadonlyMap<bigint, PrefabNode>
 }
 
 export interface UnityRig {
@@ -80,7 +92,9 @@ function required(id: bigint | null, label: string, owner: bigint) {
 interface GameObject {
   readonly name: string
   readonly transform: bigint
-  readonly components: ReadonlySet<bigint>
+  readonly components: readonly (bigint | null)[]
+  readonly activeSelf: boolean | undefined
+  readonly layer: number | undefined
 }
 
 /** Cache completed, immutable records within one serialized file only. */
@@ -115,12 +129,13 @@ export function createRigReader(source: ByteSource, file: SerializedFile) {
     const known = objects.get(id)
     if (known) return known
     const record = await fields(id, 'GameObject', signal)
-    const components = new Set<bigint>()
+    const components = record.pointers('m_Component', 'Component')
+    const seen = new Set<bigint>()
     let transform: bigint | null = null
-    for (const component of record.pointers('m_Component', 'Component')) {
+    for (const component of components) {
       if (component === null) continue
-      if (components.has(component)) throw new Error('Duplicate component at GameObject ' + id)
-      components.add(component)
+      if (seen.has(component)) throw new Error('Duplicate component at GameObject ' + id)
+      seen.add(component)
       if (file.objects.get(component)!.classId === 4) {
         if (transform !== null) throw new Error('Multiple Transforms on GameObject ' + id)
         transform = component
@@ -129,6 +144,8 @@ export function createRigReader(source: ByteSource, file: SerializedFile) {
     return cache(objects, id, {
       name: record.name(),
       components,
+      activeSelf: record.has('m_IsActive') ? record.flag('m_IsActive') : undefined,
+      layer: record.has('m_Layer') ? record.layer() : undefined,
       transform: required(transform, 'Transform', id),
     })
   }
@@ -189,7 +206,7 @@ export function createRigReader(source: ByteSource, file: SerializedFile) {
     return nodes
   }
 
-  async function read(rendererId: bigint, signal?: AbortSignal): Promise<UnityRig> {
+  async function skinned(rendererId: bigint, signal?: AbortSignal) {
     signal?.throwIfAborted()
     check()
     const renderer = await fields(rendererId, 'SkinnedMeshRenderer', signal)
@@ -204,7 +221,7 @@ export function createRigReader(source: ByteSource, file: SerializedFile) {
     const materials = renderer.pointers('m_Materials', 'Material')
     const blendShapeWeights = renderer.weights()
     const owner = await gameObject(gameObjectId, signal)
-    if (!owner.components.has(rendererId))
+    if (!owner.components.includes(rendererId))
       throw new Error('Renderer missing from GameObject ' + gameObjectId)
     const transformId = owner.transform
     const nodes = await ancestors([transformId, rootBone, ...bones], signal)
@@ -212,7 +229,7 @@ export function createRigReader(source: ByteSource, file: SerializedFile) {
       throw new Error('Mismatched renderer Transform at GameObject ' + gameObjectId)
     check()
     signal?.throwIfAborted()
-    return evaluate(
+    const rig = evaluate(
       {
         origin,
         rendererId,
@@ -227,6 +244,110 @@ export function createRigReader(source: ByteSource, file: SerializedFile) {
       },
       matrices,
     )
+    return { rig, enabled: renderer.flag('m_Enabled') }
+  }
+  async function read(rendererId: bigint, signal?: AbortSignal): Promise<UnityRig> {
+    return (await skinned(rendererId, signal)).rig
+  }
+
+  async function rigid(rendererId: bigint, signal?: AbortSignal) {
+    signal?.throwIfAborted()
+    check()
+    const renderer = await fields(rendererId, 'MeshRenderer', signal)
+    const gameObjectId = required(
+      renderer.pointer('m_GameObject', 'GameObject'),
+      'GameObject',
+      rendererId,
+    )
+    const owner = await gameObject(gameObjectId, signal)
+    if (!owner.components.includes(rendererId))
+      throw new Error('Renderer missing from GameObject ' + gameObjectId)
+    const filters = owner.components.filter(
+      (id): id is bigint => id !== null && file.objects.get(id)!.classId === 33,
+    )
+    if (filters.length !== 1)
+      throw new Error('Expected one MeshFilter on GameObject ' + gameObjectId)
+    const filterId = filters[0]!
+    const filter = await fields(filterId, 'MeshFilter', signal)
+    if (filter.pointer('m_GameObject', 'GameObject') !== gameObjectId)
+      throw new Error('Mismatched MeshFilter owner ' + filterId)
+    if (
+      renderer.has('m_AdditionalVertexStreams') &&
+      renderer.pointer('m_AdditionalVertexStreams', 'Mesh') !== null
+    )
+      throw new Error('Unsupported additional vertex streams on renderer ' + rendererId)
+    const meshId = required(filter.pointer('m_Mesh', 'Mesh'), 'Mesh', filterId)
+    const materials = renderer.pointers('m_Materials', 'Material')
+    const transformId = owner.transform
+    const nodes = await ancestors([transformId], signal)
+    if (nodes.get(transformId)!.gameObjectId !== gameObjectId)
+      throw new Error('Mismatched renderer Transform at GameObject ' + gameObjectId)
+    const rendererWorld = jointPalette(nodes, [transformId], matrices)
+    return {
+      enabled: renderer.flag('m_Enabled'),
+      rig: {
+        origin,
+        rendererId,
+        gameObjectId,
+        meshId,
+        transformId,
+        filterId,
+        materials,
+        nodes,
+        rendererWorld,
+      },
+    }
+  }
+
+  /** Walk only one exported root. Never acquire siblings by scanning the
+   * whole serialized file, which can contain many unrelated prefabs. */
+  async function prefab(gameObjectId: bigint, signal?: AbortSignal): Promise<PrefabHierarchy> {
+    signal?.throwIfAborted()
+    check()
+    const root = await gameObject(gameObjectId, signal)
+    const stack: { id: bigint; parent: bigint | null }[] = [{ id: root.transform, parent: null }]
+    const nodes = new Map<bigint, PrefabNode>()
+    const claimed = new Set<bigint>()
+    let count = 0
+    while (stack.length) {
+      if (signal && nodes.size && nodes.size % 256 === 0)
+        await new Promise<void>((resume) => setTimeout(resume, 0))
+      signal?.throwIfAborted()
+      const { id, parent } = stack.pop()!
+      if (nodes.has(id)) throw new Error('Repeated prefab Transform ' + id)
+      const node = await transform(id, signal)
+      if (node.parent !== parent || (parent === null && node.gameObjectId !== gameObjectId))
+        throw new Error('Mismatched prefab parent or root at Transform ' + id)
+      const owner = objects.get(node.gameObjectId)!
+      const { activeSelf, layer } = owner
+      if (activeSelf === undefined || layer === undefined)
+        throw new Error('Missing GameObject state at Transform ' + id)
+      const activeInHierarchy =
+        activeSelf && (parent === null || nodes.get(parent)!.activeInHierarchy)
+      count += owner.components.length
+      if (count > 262144) throw new RangeError('Too many prefab components')
+      const components = owner.components.map((component) => {
+        if (component === null) return null
+        if (claimed.has(component)) throw new Error('Shared prefab component ' + component)
+        claimed.add(component)
+        return file.objects.get(component)!
+      })
+      nodes.set(
+        id,
+        Object.freeze({
+          ...node,
+          activeSelf,
+          activeInHierarchy,
+          layer,
+          components: Object.freeze(components),
+        }),
+      )
+      for (let i = node.children.length - 1; i >= 0; i--)
+        stack.push({ id: node.children[i]!, parent: id })
+    }
+    check()
+    signal?.throwIfAborted()
+    return { origin, roots: Object.freeze([root.transform]), nodes }
   }
 
   /** Read every Transform in a prefab file, including control objects outside renderer chains. */
@@ -267,7 +388,7 @@ export function createRigReader(source: ByteSource, file: SerializedFile) {
     signal?.throwIfAborted()
     return { origin, roots: Object.freeze(roots), nodes }
   }
-  return { read, hierarchy, ancestors }
+  return { read, hierarchy, ancestors, prefab, skinned, rigid }
 }
 
 export async function readRig(

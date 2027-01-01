@@ -2,7 +2,7 @@ import { words } from './archive'
 import { treeBuilder } from './linkedBundle'
 import { assembleScene, label, pointer, sceneRecords } from './sceneFixture'
 
-function directory(entries: readonly (readonly [string, bigint])[]) {
+export function bundleDirectory(entries: readonly (readonly [string, bigint])[]) {
   const { field, string, build } = treeBuilder()
   field(0, 'AssetBundle', 'Base')
   field(1, 'map', 'm_Container')
@@ -115,7 +115,7 @@ export function textureArchive(
   })
   const classes = [type]
   if (entries) {
-    const root = directory(entries)
+    const root = bundleDirectory(entries)
     classes.push(root.type)
     objects.push({ id: 4n, index: 1, data: root.data })
   }

@@ -2,7 +2,7 @@ import type { ByteSource } from '../io/source'
 import { assertOrigin } from '../io/source'
 import type { SerializedFile } from '../assets/serialized'
 import { readMesh, type UnityMesh } from '../assets/mesh'
-import { createRigReader, type UnityRig } from '../assets/rig'
+import { createRigReader, type UnityRig, type PrefabHierarchy } from '../assets/rig'
 
 export interface RiggedPart {
   readonly mesh: UnityMesh
@@ -41,25 +41,27 @@ export function linkPart(mesh: UnityMesh, rig: UnityRig): RiggedPart {
   return { mesh, rig, slots: [...used].sort((a, b) => a - b) }
 }
 
-/** One inspection resolves only local references in one immutable serialized file. */
-export async function readRiggedScene(
-  source: ByteSource,
-  file: SerializedFile,
-  signal?: AbortSignal,
-): Promise<RiggedScene> {
-  signal?.throwIfAborted()
-  assertOrigin(source, file.metadata)
-  const reader = createRigReader(source, file)
+type Reader = ReturnType<typeof createRigReader>
+type RigidRig = Awaited<ReturnType<Reader['rigid']>>['rig']
+
+export type PrefabPart = { readonly enabled: boolean } & (
+  | { readonly kind: 'rigid'; readonly mesh: UnityMesh; readonly rig: RigidRig }
+  | ({ readonly kind: 'skinned' } & RiggedPart)
+)
+export interface PrefabScene {
+  readonly hierarchy: PrefabHierarchy
+  readonly parts: readonly PrefabPart[]
+}
+
+function meshReader(source: ByteSource, file: SerializedFile, signal?: AbortSignal) {
   const meshes = new Map<bigint, UnityMesh>()
-  const parts: RiggedPart[] = []
   let bytes = 0,
     vertices = 0,
     indexBytes = 0,
     nodes = 0,
-    sections = 0
-  for (const record of file.objects.values()) {
-    if (record.classId !== 137) continue
-    const rig = await reader.read(record.pathId, signal)
+    sections = 0,
+    parts = 0
+  return async (rig: UnityRig | RigidRig) => {
     let mesh = meshes.get(rig.meshId)
     if (!mesh) {
       bytes += file.objects.get(rig.meshId)!.range.length
@@ -70,32 +72,90 @@ export async function readRiggedScene(
     }
     vertices += mesh.vertexCount
     indexBytes += mesh.indices.byteLength
-    nodes += rig.nodes.size + rig.bones.length
+    nodes += rig.nodes.size + ('bones' in rig ? rig.bones.length : 0)
     sections += mesh.submeshes.length
     if (
       vertices > 1_000_000 ||
       indexBytes > 64 * 1024 * 1024 ||
       nodes > 262144 ||
       sections > 65536 ||
-      parts.length >= 4096
+      ++parts > 4096
     )
       throw new RangeError('Geometry exceeds the inspection budget')
-    parts.push(linkPart(mesh, rig))
+
+    return mesh
+  }
+}
+
+/** One inspection resolves only local references in one immutable serialized file. */
+export async function readRiggedScene(
+  source: ByteSource,
+  file: SerializedFile,
+  signal?: AbortSignal,
+): Promise<RiggedScene> {
+  signal?.throwIfAborted()
+  assertOrigin(source, file.metadata)
+  const reader = createRigReader(source, file)
+  const parts: RiggedPart[] = []
+  const mesh = meshReader(source, file, signal)
+  for (const record of file.objects.values()) {
+    if (record.classId !== 137) continue
+    const rig = await reader.read(record.pathId, signal)
+    parts.push(linkPart(await mesh(rig), rig))
   }
   signal?.throwIfAborted()
   if (!parts.length) throw new Error('No SkinnedMeshRenderer objects in this file.')
   return { parts }
 }
 
+/** Keep all components, including inactive objects and script references.
+ * A valid empty prefab still owns its hierarchy and has no drawable parts. */
+export async function readPrefabScene(
+  source: ByteSource,
+  file: SerializedFile,
+  gameObjectId: bigint,
+  signal?: AbortSignal,
+): Promise<PrefabScene> {
+  const reader = createRigReader(source, file)
+  const hierarchy = await reader.prefab(gameObjectId, signal)
+  const parts: PrefabPart[] = []
+  const mesh = meshReader(source, file, signal)
+  for (const node of hierarchy.nodes.values()) {
+    for (const component of node.components) {
+      if (!component || (component.classId !== 137 && component.classId !== 23)) continue
+      const { pathId: id } = component
+      const renderer =
+        component.classId === 137
+          ? await reader.skinned(id, signal)
+          : await reader.rigid(id, signal)
+      const { rig, enabled } = renderer
+      if (rig.transformId !== node.id || rig.gameObjectId !== node.gameObjectId)
+        throw new Error('Mismatched prefab renderer ' + id)
+      for (const transform of rig.nodes.keys()) {
+        if (!hierarchy.nodes.has(transform))
+          throw new Error('Renderer ' + id + ' references a Transform outside its prefab')
+      }
+      const data = await mesh(rig)
+      if ('bones' in rig) parts.push({ kind: 'skinned', enabled, ...linkPart(data, rig) })
+      else {
+        if (!data.indices.length || !data.vertexCount)
+          throw new Error('Missing rigid geometry at Mesh ' + data.pathId)
+        parts.push({ kind: 'rigid', enabled, mesh: data, rig })
+      }
+    }
+  }
+  signal?.throwIfAborted()
+  return { hierarchy, parts }
+}
+
 /** Deduplicate shared mesh buffers before the worker gives up ownership. */
-export function sceneTransfers(scene: RiggedScene) {
+export function sceneTransfers(scene: RiggedScene | PrefabScene) {
   const transfers = new Set<ArrayBuffer>()
   for (const { mesh, rig } of scene.parts) {
     const shapes = mesh.blendShapes
     const fields = [
-      rig.world,
+      ...('world' in rig ? [rig.world, rig.blendShapeWeights] : []),
       rig.rendererWorld,
-      rig.blendShapeWeights,
       mesh.positions,
       mesh.normals,
       mesh.tangents,
