@@ -1,7 +1,7 @@
 import { linearMakerChannel } from '../scene/makerColor'
 import { skinChannels, skinColorKeys, type SkinColorKey } from '../formats/kk/skinColors'
-import { makerFields, makerValue } from './maker'
-import type { Asset, Workspace } from './workspace'
+import { makerFields, makerValue, type MakerSelection } from './maker'
+import type { Asset } from './workspace'
 
 type Tint = readonly [number, number, number, number]
 type Colors = Readonly<Record<SkinColorKey, Tint>>
@@ -22,7 +22,7 @@ export function bindSkinColors(asset: Asset) {
   let previous: Colors | undefined
   return {
     fields: fields.flat(),
-    select(workspace: Workspace): Colors {
+    select(workspace: MakerSelection): Colors {
       if (workspace.selected?.asset !== asset) throw new Error('Unbound Maker skin colors')
       const next = {} as Record<SkinColorKey, Tint>
       let changed = false

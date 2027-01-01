@@ -52,7 +52,10 @@ export function makerDefaults(asset: Asset) {
   }
 }
 
-export function makerValue(workspace: Workspace, field: Field) {
+/** A live selection or a validated replacement awaiting publication. */
+export type MakerSelection = Pick<Workspace, 'selected' | 'preview'>
+
+export function makerValue(workspace: MakerSelection, field: Field) {
   const { preview, selected } = workspace
   if (!selected) throw new Error('Missing Maker selection')
   const value = preview?.field === field ? preview.value : currentValue(selected, field)
@@ -82,7 +85,7 @@ export function expressionFields(fields: ReadonlyMap<string, Field>) {
     }
 }
 
-export function makerExpressionState(workspace: Workspace): MakerExpression {
+export function makerExpressionState(workspace: MakerSelection): MakerExpression {
   const item = workspace.selected
   const fields = item && expressionFields(makerFields(item.asset))
   if (!item || !fields) throw new Error('Missing Maker expression controls')
@@ -219,7 +222,7 @@ export function makerGesture(workspace: Workspace, field: Field, range: SliderLi
 
 /** Include live edits before release. A neutral press does not claim a
  * shared axis. A reopened card starts in the file's normal evaluation order. */
-export function makerShapeState(workspace: Workspace) {
+export function makerShapeState(workspace: MakerSelection) {
   const item = workspace.selected
   if (!item) throw new Error('Missing Maker selection')
   const fields = makerFields(item.asset)

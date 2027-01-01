@@ -304,6 +304,12 @@ export class Workspace {
     if (item.name !== name.trim()) this.update({ ...item, name: name.trim() })
   }
   replace(asset: Asset, intent: Intent, initial: readonly Edit[] = []) {
+    this.prepareReplacement(asset, intent, initial).commit()
+  }
+
+  /** Resolve offsets and normalize ordered edits against the new source
+   * before building any resources that depend on the effective values. */
+  prepareReplacement(asset: Asset, intent: Intent, initial: readonly Edit[] = []) {
     this.assertCurrent(intent)
     const item = this.selected
     if (!item || item.asset.format !== asset.format)
@@ -312,7 +318,14 @@ export class Workspace {
     const writes = initial.map(({ field, value }) => {
       return { field, value: checkedValue(asset.format, value, resolve(field)) }
     })
-    this.update({ id: item.id, name: item.name, asset, writes })
+    const selected: Instance = { id: item.id, name: item.name, asset, writes }
+    return {
+      selected,
+      commit: () => {
+        this.assertCurrent(intent)
+        this.update(selected)
+      },
+    }
   }
 
   /** A verified route revision can move field offsets but cannot replace

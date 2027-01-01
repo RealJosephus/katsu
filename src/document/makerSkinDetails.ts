@@ -1,6 +1,6 @@
 import { skinDetailIds, type SkinPart } from '../formats/kk/skinDetails'
-import { makerFields, makerValue } from './maker'
-import type { Asset, Workspace } from './workspace'
+import { makerFields, makerValue, type MakerSelection } from './maker'
+import type { Asset } from './workspace'
 
 export function bindSkinDetails(asset: Asset) {
   const available = makerFields(asset)
@@ -13,7 +13,7 @@ export function bindSkinDetails(asset: Asset) {
   const fields = { face: detail('face'), body: detail('body') }
   return {
     fields,
-    select(workspace: Workspace) {
+    select(workspace: MakerSelection) {
       if (workspace.selected?.asset !== asset) throw new Error('Unbound Maker skin details')
       return {
         face: makerValue(workspace, fields.face),

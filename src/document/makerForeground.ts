@@ -1,8 +1,8 @@
 import type { EyePattern } from '../formats/kk/eyePatterns'
 import type { ForegroundSettings } from '../formats/kk/foreground'
 import { makerForeground, type MakerForeground } from '../scene/makerForeground'
-import { makerFields, makerValue } from './maker'
-import type { Asset, Instance, Workspace } from './workspace'
+import { makerFields, makerValue, type MakerSelection } from './maker'
+import type { Asset, Instance } from './workspace'
 
 /** Queue history belongs to immutable edits, not a render frame. A duplicate
  * inherits the same starting snapshot and diverges on its first edit. */
@@ -23,7 +23,7 @@ export function bindForegroundControls(asset: Asset, settings: ForegroundSetting
   let owner: string | undefined
   return {
     fields: { eyes, brows },
-    select(workspace: Workspace, pattern: EyePattern) {
+    select(workspace: MakerSelection, pattern: EyePattern) {
       const item = workspace.selected
       if (item?.asset !== asset) throw new Error('Unbound Maker foreground controls')
       const previous = history.get(item.writes) ?? (owner === item.id ? last : undefined)

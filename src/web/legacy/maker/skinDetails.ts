@@ -1,6 +1,7 @@
 import { makerMipLayout, type MakerTexture } from '../../../assets/makerTextures'
 import { bindSkinDetails } from '../../../document/makerSkinDetails'
-import type { Asset, Workspace } from '../../../document/workspace'
+import type { MakerSelection } from '../../../document/maker'
+import type { Asset } from '../../../document/workspace'
 import { skinDetailIds, type SkinPart } from '../../../formats/kk/skinDetails'
 import type { MakerSkinDetail } from '../../../scene/makerSkin'
 
@@ -23,7 +24,11 @@ function checkImage(image: MakerTexture, thumbnail: boolean) {
     throw new Error('Invalid Maker skin detail image')
 }
 
-export function bindDetailOptions(asset: Asset, workspace: Workspace, options: MakerSkinDetails) {
+export function bindDetailOptions(
+  asset: Asset,
+  workspace: MakerSelection,
+  options: MakerSkinDetails,
+) {
   const { fields, select } = bindSkinDetails(asset)
   for (const part of ['face', 'body'] as const) {
     const ids = skinDetailIds[part]

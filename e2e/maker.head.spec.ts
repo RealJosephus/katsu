@@ -171,9 +171,10 @@ test('stages a verified head without dropping edits and rejects stale or cancell
   const result = await page.evaluate(
     async ({ data, head, masks, choice }) => {
       const path = '/web/legacy/maker.js'
-      const { prepareMakerHeadChange }: typeof import('../src/web/legacy/maker') = await import(
-        path
-      )
+      const {
+        prepareMakerHeadChange,
+        prepareMakerHeadView,
+      }: typeof import('../src/web/legacy/maker') = await import(path)
       const { Workspace, openFiles, changes, run } = window.runtime
       const w = new Workspace()
       const { signal } = new AbortController()
@@ -206,14 +207,27 @@ test('stages a verified head without dropping edits and rejects stale or cancell
         { field: 'face.foregroundEyes', value: 2 },
       ])
       const prior = w.selected!
+      const view = prepareMakerHeadView(w, signal)
+      const read = (item: typeof prior) =>
+        ['b0', 'f0', 'face.foregroundEyes'].map((key) =>
+          window.runtime.currentValue(item, window.runtime.fieldIndex(item.asset).get(key)!),
+        )
+      view.commit()
       const stage = await prepare()
       const before = w.selected === prior
+      const staged = read(stage.selection.selected)
       stage.commit()
       const changed = w.selected!
       const revision = w.revision
       const again = await prepare()
       again.commit()
       const stable = revision === w.revision
+      let invalidated = false
+      try {
+        view.check()
+      } catch {
+        invalidated = true
+      }
       const { copy } = await run(
         { kind: 'copy', source: changed.asset.source, edits: changes(changed) },
         signal,
@@ -228,6 +242,10 @@ test('stages a verified head without dropping edits and rejects stale or cancell
       return {
         errors,
         before,
+        staged,
+        invalidated,
+        reused: view.selection.selected === prior && again.selection.selected === changed,
+        published: stage.selection.selected === changed,
         restored,
         stable,
         redone: w.selected === changed,
@@ -251,6 +269,10 @@ test('stages a verified head without dropping edits and rejects stale or cancell
   ])
   expect(result).toMatchObject({
     before: true,
+    staged: [0.625, 0.875, 2],
+    invalidated: true,
+    reused: true,
+    published: true,
     restored: true,
     redone: true,
     stable: true,

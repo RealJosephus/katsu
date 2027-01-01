@@ -18,6 +18,39 @@ async function motion(): Promise<Asset> {
   }
 }
 
+it('prepares an independent replacement and publishes exactly the validated instance once', async () => {
+  const w = new Workspace()
+  const original = await motion()
+  const next = await motion()
+  w.add([original])
+  const before = w.selected
+  const intent = w.capture()
+  const field = next.fields[0]!
+  const edits = [{ field: field.id, value: 31 }]
+  const seen: unknown[] = []
+  w.subscribe(() => seen.push(w.selected))
+  expect(() => w.prepareReplacement(next, intent, [...edits, ...edits])).toThrow('duplicate')
+  expect(() => w.prepareReplacement(next, intent, [{ field: field.id, value: -1 }])).toThrow(
+    'unsigned',
+  )
+  const a = w.prepareReplacement(next, intent, edits)
+  edits[0]!.value = 33
+  const b = w.prepareReplacement(next, intent, edits)
+  expect(currentValue(a.selected, field)).toBe(31)
+  expect(currentValue(b.selected, field)).toBe(33)
+  expect(a.selected.asset).toBe(next)
+  expect(w.selected).toBe(before)
+  expect(seen).toEqual([])
+  a.commit()
+  expect(w.selected).toBe(a.selected)
+  expect(a.commit).toThrow('changed')
+  expect(b.commit).toThrow('changed')
+  expect(seen).toEqual([a.selected])
+  w.undo()
+  expect(w.selected).toBe(before)
+  expect(b.commit).toThrow('changed')
+})
+
 it('publishes coherent selections, previews and commits to independent views', async () => {
   const w = new Workspace()
   const asset = await motion()

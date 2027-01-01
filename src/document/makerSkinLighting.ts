@@ -1,5 +1,5 @@
-import { makerFields, makerValue } from './maker'
-import type { Asset, Workspace } from './workspace'
+import { makerFields, makerValue, type MakerSelection } from './maker'
+import type { Asset } from './workspace'
 
 export const skinPowerKeys = [
   'face.detailPower',
@@ -27,7 +27,7 @@ export function bindSkinLighting(asset: Asset) {
     throw new Error('Missing Maker skin line switch')
   return {
     fields: { faceDetail, cheekGloss, bodyDetail, bodyGloss, lines },
-    select(workspace: Workspace) {
+    select(workspace: MakerSelection) {
       if (workspace.selected?.asset !== asset) throw new Error('Unbound Maker skin lighting')
       return {
         face: {

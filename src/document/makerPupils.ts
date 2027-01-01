@@ -8,8 +8,8 @@ import {
   type PupilTransforms,
 } from '../scene/makerPupils'
 import type { EyeRates } from '../scene/makerGaze'
-import { makerFields, makerValue } from './maker'
-import type { Asset, Workspace } from './workspace'
+import { makerFields, makerValue, type MakerSelection } from './maker'
+import type { Asset } from './workspace'
 
 /** Animated highlights require a host that advances both iris clocks.
  * Slots are ordered by anatomical side. */
@@ -50,7 +50,7 @@ export function bindPupilControls(asset: Asset, slots: readonly number[], animat
   return {
     fields,
     shaking,
-    select(workspace: Workspace, rates: EyeRates, seconds?: number) {
+    select(workspace: MakerSelection, rates: EyeRates, seconds?: number) {
       if (workspace.selected?.asset !== asset) throw new Error('Unbound Maker pupil controls')
       if (owner !== workspace.selected.id) {
         owner = workspace.selected.id

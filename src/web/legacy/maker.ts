@@ -16,7 +16,7 @@ import type {
 } from '../../formats/kk/appearance'
 import type { MakerSkinDetails } from './maker/skinDetails'
 import type { PackageInput } from '../../assets/catalog'
-import { changes, type Asset, type Workspace } from '../../document/workspace'
+import { changes, type Asset, type Edit, type Workspace } from '../../document/workspace'
 import { makerPresets } from '../../document/maker'
 import type { MakerLiveBindings } from '../../document/makerAssembly'
 import { snapshot } from '../../io/patch'
@@ -130,7 +130,23 @@ function captureFaceEdit(workspace: Workspace, signal: AbortSignal, operation: s
     if (workspace.preview || !workspace.accepts(intent))
       throw new Error('The active Maker character changed during ' + operation)
   }
-  return { item, intent, check }
+  const stage = (asset: Asset, writes: readonly Edit[], changed: boolean) => {
+    check()
+    const replacement = changed ? workspace.prepareReplacement(asset, intent, writes) : undefined
+    const selected = replacement?.selected ?? item
+    return {
+      asset,
+      writes: selected.writes,
+      changed,
+      selection: { selected, preview: undefined },
+      check,
+      commit() {
+        check()
+        replacement?.commit()
+      },
+    }
+  }
+  return { item, stage, check }
 }
 
 export interface MakerHeadMaterials {
@@ -148,7 +164,7 @@ export async function prepareMakerHeadChange(
   signal: AbortSignal,
   materials?: MakerHeadMaterials,
 ) {
-  const { item, intent, check } = captureFaceEdit(workspace, signal, 'head change')
+  const { item, stage, check } = captureFaceEdit(workspace, signal, 'head change')
   const rig = await loadMakerHeadRig(masks, archive, selection, signal, materials)
   check()
   const result = await run(
@@ -160,18 +176,11 @@ export async function prepareMakerHeadChange(
     },
     signal,
   )
-  check()
   const asset = result.changed ? result.asset : item.asset
   return {
+    ...stage(asset, item.writes, result.changed),
     rig,
-    asset,
-    writes: item.writes,
     previous: result.previous,
-    changed: result.changed,
-    commit() {
-      check()
-      if (result.changed) workspace.replace(asset, intent, item.writes)
-    },
   }
 }
 
@@ -185,7 +194,7 @@ export async function prepareMakerFaceReset(
 ) {
   if (list.name !== '50.unity3d' || archive.name !== 'face_preset_50.unity3d')
     throw new Error('Select the matching Maker face preset list and archive')
-  const { item, intent, check } = captureFaceEdit(workspace, signal, 'face reset')
+  const { item, stage } = captureFaceEdit(workspace, signal, 'face reset')
   const result = await run(
     {
       kind: 'makerFaceReset',
@@ -196,21 +205,16 @@ export async function prepareMakerFaceReset(
     },
     signal,
   )
-  check()
   const face = new Set(result.resetFields)
   const changed = result.changed || changes(item).some(({ field }) => face.has(field))
   const writes = item.writes.filter(({ field }) => !face.has(field))
   const asset = result.changed ? result.asset : item.asset
-  return {
-    asset,
-    writes,
-    head: result.head,
-    changed,
-    commit() {
-      check()
-      if (changed) workspace.replace(asset, intent, writes)
-    },
-  }
+  return { ...stage(asset, writes, changed), head: result.head }
+}
+
+export function prepareMakerHeadView(workspace: Workspace, signal: AbortSignal) {
+  const { item, stage } = captureFaceEdit(workspace, signal, 'head assembly')
+  return stage(item.asset, item.writes, false)
 }
 
 export async function loadMakerHeadState(asset: Asset, config: File, signal: AbortSignal) {

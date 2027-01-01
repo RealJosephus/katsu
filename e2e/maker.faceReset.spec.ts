@@ -21,8 +21,7 @@ test('stages a head-specific reset through the worker and keeps unrelated edits 
     const prepare = (abort = signal) => prepareMakerFaceReset(w, list, archive, abort)
     await openFiles(w, [file('First.png', data.card), file('Other.png', data.card)], signal)
     const original = w.selected!
-    const state = () => {
-      const item = w.selected!
+    const state = (item = w.selected!) => {
       const fields = fieldIndex(item.asset)
       return ['f0', 'face.hlUpY', 'face.foregroundEyes', 'body.drawAddLine', 'b0'].map((key) =>
         currentValue(item, fields.get(key)!),
@@ -55,7 +54,9 @@ test('stages a head-specific reset through the worker and keeps unrelated edits 
     const pending = await prepare()
     const prior = state()
     const writes = pending.writes.map((e) => e.field)
+    const staged = state(pending.selection.selected)
     pending.commit()
+    const published = pending.selection.selected === w.selected
     const reset = state()
     const revision = w.revision
     const repeated = await prepare()
@@ -82,6 +83,8 @@ test('stages a head-specific reset through the worker and keeps unrelated edits 
       prior,
       other,
       writes,
+      published,
+      staged,
       reset,
       same,
       undone,
@@ -101,6 +104,8 @@ test('stages a head-specific reset through the worker and keeps unrelated edits 
   expect(result.writes).toEqual(['body.drawAddLine', 'b0'])
   expect(result.prior).toEqual([0.875, 0.25, 2, 0, 0.25])
   expect(result.reset).toEqual([0.125, 0.5, 1, 0, 0.25])
+  expect(result.staged).toEqual(result.reset)
+  expect(result.published).toBe(true)
   expect(result.same).toBe(true)
   expect(result.undone).toEqual(result.prior)
   expect(result.redone).toEqual(result.reset)
