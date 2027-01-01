@@ -6,7 +6,7 @@ import {
   readAnimatorRig,
   readAnimatorState,
 } from '../../src/assets/animator'
-import { makerAnimationPaths } from '../../src/assets/makerIdle'
+import { makerAnimationPaths, makerIdleWrites } from '../../src/assets/makerIdle'
 import { readSerializedFile } from '../../src/assets/serialized'
 import { crc32 } from '../../src/io/crc32'
 import { memorySource } from '../../src/io/source'
@@ -38,7 +38,12 @@ async function motion() {
     range: fields.links.range,
   }
   const clip = await readTransformClip(poses, file, { ...state, paths: rig.paths })
-  return { state, clip, body: { avatarId: rig.avatarId, range: rig.range } }
+  return {
+    state,
+    clip,
+    writes: makerIdleWrites(clip).finish(),
+    body: { avatarId: rig.avatarId, range: rig.range },
+  }
 }
 
 it('selects the default state independently of the clip slot and keeps single-state readers strict', async () => {
@@ -98,6 +103,53 @@ it('animates only the relative body path, preserving sibling transforms across s
   apply(out, { elapsed: { numerator: 1n, denominator: 1n } })
   expect(out).toEqual(middle)
   expect(() => apply(out.subarray(1), { normalized: 0 })).toThrow('buffer')
+})
+
+it('preserves constant channels only while continuing the same bound character', async () => {
+  const idle = await motion()
+  expect(idle.writes).toEqual([true, true, false])
+  const apply = bindMakerIdle(nodes, idle)
+  const previous = new Float64Array(40).fill(8)
+  const local = new Float64Array(40).fill(17)
+  apply(local, { normalized: 0.5, previousLocal: previous })
+  expect([...local.slice(20, 30)]).toEqual([0.5, 3, 5.5, 0, 1, 0, 0, 8, 8, 8])
+  expect(previous.every((x) => x === 8)).toBe(true)
+  expect(local[30]).toBe(17)
+  apply(local, { normalized: 0.5 })
+  expect([...local.slice(27, 30)]).toEqual([1, 2, 3])
+  expect(() => apply(local, { normalized: 0, previousLocal: previous.subarray(1) })).toThrow(
+    'buffer',
+  )
+  previous[28] = NaN
+  expect(() => apply(local, { normalized: 0, previousLocal: previous })).toThrow('buffer')
+  expect(() => bindMakerIdle(nodes, { ...idle, writes: [true] })).toThrow('write mask')
+})
+
+it('tracks varying bindings across sibling clips by target and channel', async () => {
+  const { clip, body } = await motion()
+  const channels = makerIdleWrites(clip)
+  const same = { ...clip, bindings: clip.bindings.slice().reverse() }
+  channels.include(same)
+  const initial = channels.finish()
+  const changed = clip.constant.slice()
+  changed[2] = Math.fround(3.000001)
+  channels.include({ ...same, constant: changed })
+  expect(initial).toEqual([true, true, false])
+  expect(channels.finish()).toEqual([true, true, true])
+  const variable = makerIdleWrites(clip)
+  const [position, rotation, scale] = clip.bindings
+  variable.include({
+    ...clip,
+    bindings: [{ ...scale!, offset: 0 }, rotation!, { ...position!, offset: 7 }],
+  })
+  expect(variable.finish()).toEqual([true, true, true])
+  expect(() => channels.include({ ...clip, bindings: clip.bindings.slice(1) })).toThrow(
+    'Incomplete',
+  )
+  expect(() => channels.include({ ...clip, bindings: [...clip.bindings, position!] })).toThrow(
+    'Incompatible',
+  )
+  expect(() => channels.include({ ...clip, range: body.range })).toThrow('version')
 })
 
 it('rejects missing and ambiguous targets and a clip attributed to the prefab', async () => {

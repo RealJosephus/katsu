@@ -1,6 +1,6 @@
 import { crc32 } from '../io/crc32'
-import type { ByteSource } from '../io/source'
-import { readTransformClip } from './animationClip'
+import { assertOrigin, type ByteSource } from '../io/source'
+import { readTransformClip, type TransformClip } from './animationClip'
 import { defaultAnimatorMotion, readAnimatorController, readAnimatorRig } from './animator'
 import { openSerializedBundle, resolveBundleObject } from './bundleObject'
 import { createRigReader } from './rig'
@@ -64,6 +64,42 @@ async function bodyRig(base: ByteSource, decode: UnityDecoder, signal?: AbortSig
   }
 }
 
+/** In the original body controller a binding that is constant across all
+ * poses is initialized on bind. It is not replaced on every frame. Clip
+ * ordering and streamed, dense and constant partitions can all differ. */
+export function makerIdleWrites(clip: TransformClip) {
+  const slots = new Map(clip.bindings.map(({ hash, channel }, i) => [hash + '/' + channel, i]))
+  if (slots.size !== clip.bindings.length) throw new Error('Duplicate Maker motion binding')
+  const first = clip.stream.length + clip.dense.count
+  const writes = clip.bindings.map((b) => b.offset < first)
+  function include(other: TransformClip) {
+    assertOrigin(clip.range, other.range)
+    const start = other.stream.length + other.dense.count
+    const seen = new Set<number>()
+    for (const binding of other.bindings) {
+      const { hash, channel, offset } = binding
+      const i = slots.get(hash + '/' + channel)
+      if (i === undefined || seen.has(i) || clip.bindings[i]!.path !== binding.path)
+        throw new Error('Incompatible Maker motion binding')
+      seen.add(i)
+      if (writes[i]) continue
+      if (offset < start) {
+        writes[i] = true
+        continue
+      }
+      const initial = clip.bindings[i]!.offset - first
+      for (let j = 0; j < (channel === 'rotation' ? 4 : 3); j++) {
+        if (clip.constant[initial + j] !== other.constant[offset - start + j]) {
+          writes[i] = true
+          break
+        }
+      }
+    }
+    if (seen.size !== slots.size) throw new Error('Incomplete Maker motion bindings')
+  }
+  return { include, finish: () => writes.slice() }
+}
+
 /** Maker assigns the pose controller after loading the body. The clip
  * reference and its byte range therefore belong to the pose archive. */
 export async function readMakerIdle(
@@ -86,8 +122,31 @@ export async function readMakerIdle(
       clip.bindings.some((b) => !b.path || !rig.present.has(b.hash))
     )
       throw new Error('Unsupported Maker idle animation')
+    const channels = makerIdleWrites(clip)
+    const visited = new Set([state.clipId])
+    for (const ref of fields.links.pointers) {
+      if (!/^m_AnimationClips\[\d+\]$/.test(ref.field)) continue
+      if (ref.kind === 'null') continue
+      if (ref.type !== 'PPtr<AnimationClip>' || ref.kind !== 'local')
+        throw new Error('Unsupported Maker pose reference')
+      if (visited.has(ref.pathId)) continue
+      signal?.throwIfAborted()
+      visited.add(ref.pathId)
+      const sibling = await readTransformClip(
+        stream,
+        file,
+        { ...state, clipId: ref.pathId, paths: rig.paths },
+        signal,
+      )
+      channels.include(sibling)
+    }
     signal?.throwIfAborted()
-    return { state, clip, body: { range: rig.range, avatarId: rig.avatarId } }
+    return {
+      state,
+      clip,
+      writes: channels.finish(),
+      body: { range: rig.range, avatarId: rig.avatarId },
+    }
   } finally {
     stream.clearCache()
   }

@@ -3,11 +3,20 @@ import { animatorSampler } from '../timeline/animator'
 import type { Rational } from '../timeline/time'
 import type { MakerNode } from './makerPose'
 
-export type MakerIdleTime = { readonly elapsed: Rational } | { readonly normalized: number }
+/** Supply the previous frame only when continuing the same bound character.
+ * Bind, seek and replay start from all of the clip's channels. */
+export type MakerIdleTime = ({ readonly elapsed: Rational } | { readonly normalized: number }) & {
+  readonly previousLocal?: Float64Array
+}
 
 /** Sample the body Animator before shape corrections, look tracking and IK.
  * Paths are relative to its prefab root, never to the mounted head. */
-export function bindMakerIdle(nodes: readonly MakerNode[], { state, clip }: MakerIdle) {
+export function bindMakerIdle(nodes: readonly MakerNode[], { state, clip, writes }: MakerIdle) {
+  if (
+    writes.length !== clip.bindings.length ||
+    clip.bindings.some((_, i) => typeof writes[i] !== 'boolean')
+  )
+    throw new Error('Invalid Maker animation write mask')
   const paths = new Map<number, string>()
   const slots = new Map<string, number>()
   for (const [index, node] of nodes.entries()) {
@@ -29,8 +38,17 @@ export function bindMakerIdle(nodes: readonly MakerNode[], { state, clip }: Make
   })
   const sample = animatorSampler(state, clip, 0)
   return (local: Float64Array, time: MakerIdleTime) => {
-    if (local.length !== nodes.length * 10) throw new Error('Invalid Maker animation buffer')
+    const previous = time.previousLocal
+    if (
+      local.length !== nodes.length * 10 ||
+      (previous && (previous.length !== local.length || !previous.every(Number.isFinite)))
+    )
+      throw new Error('Invalid Maker animation buffer')
     const values = 'normalized' in time ? sample.normalized(time.normalized) : sample(time.elapsed)
-    for (const [i, offset] of offsets.entries()) local.set(values[i]!, offset)
+    for (const [i, offset] of offsets.entries()) {
+      const value = values[i]!
+      if (!previous || writes[i]) local.set(value, offset)
+      else for (let j = 0; j < value.length; j++) local[offset + j] = previous[offset + j]!
+    }
   }
 }
