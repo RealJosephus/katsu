@@ -35,7 +35,10 @@ type Fault =
   | 'anisoHigh'
   | 'bias'
 
-function archive(fault?: Fault, image?: { type: number; count: number; pixels: Buffer }) {
+function archive(
+  fault?: Fault,
+  image?: { type: number; count: number; pixels: Buffer; srgb?: boolean },
+) {
   const { prefix } = sceneRecords()
   const { field, string, build } = treeBuilder()
   field(0, 'Texture2D', 'Base')
@@ -80,7 +83,7 @@ function archive(fault?: Fault, image?: { type: number; count: number; pixels: B
         fault === 'mip' ? 2 : (image?.count ?? 1) >>> 0,
         fault === 'count' ? 3 : 1,
         fault === 'dimension' ? 3 : 2,
-        fault === 'space' ? 2 : 0,
+        fault === 'space' ? 2 : Number(!!image?.srgb),
         fault === 'wrap' ? 2 : 1,
         fault === 'filter' ? 0 : 1,
         fault === 'aniso' ? 2 : fault === 'anisoOff' ? 0 : fault === 'anisoHigh' ? 17 : 1,
@@ -190,6 +193,33 @@ it('preserves eight-byte DXT1 mask levels and transparent selectors through expa
     [8, 40],
     [8, 48],
   ])
+})
+
+it('preserves embedded RGBA32 levels and unassociated color with or without a BC decoder', async () => {
+  const pixels = Buffer.from(Array.from({ length: 84 }, (_, i) => (i * 43 + 89) % 256))
+  pixels.set([127, 5, 230, 0], 0)
+  pixels.set([249, 118, 7, 126], 80)
+  const names = new Set(['Tint'])
+  for (const srgb of [true, false]) {
+    const source = archive(undefined, { type: 4, count: 3, pixels, srgb })
+    for (const decoder of [
+      undefined,
+      async () => {
+        throw new Error('Unexpected BC decode')
+      },
+    ]) {
+      const image = (await readMakerTextures(source, names, block, decoder)).get('Tint')!
+      expect(image).toMatchObject({ format: 'rgba8', mipCount: 3, srgb, repeat: false })
+      expect(image.pixels).toEqual(new Uint8Array(pixels))
+      structuredClone(image, { transfer: [image.pixels.buffer] })
+    }
+  }
+  for (const length of [63, 64, 83, 85]) {
+    const invalid = archive(undefined, { type: 4, count: 3, pixels: Buffer.alloc(length) })
+    await expect(readMakerTextures(invalid, names, block, undefined)).rejects.toThrow(/length/)
+  }
+  const single = archive(undefined, { type: 4, count: 1, pixels: pixels.subarray(0, 64) })
+  await expect(readMakerEyes(single, [row], block, undefined)).rejects.toThrow(/Unsupported/)
 })
 
 it('keeps linear RGB24 ramp samples in source order without a display transfer', async () => {

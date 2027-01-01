@@ -20,6 +20,14 @@ export interface MakerTexture {
 
 type Expand = (...args: Parameters<TextureDecoder>) => Promise<Uint8Array<ArrayBuffer>>
 
+const formats: Readonly<Partial<Record<number, MakerTexture['format'] | 'rgb24'>>> = {
+  3: 'rgb24',
+  4: 'rgba8',
+  10: 'bc1',
+  12: 'bc3',
+  25: 'bc7',
+}
+
 /** Even a single texel at the tail of a BC chain occupies an entire block. */
 export function makerMipLayout(
   width: number,
@@ -58,7 +66,7 @@ export function makerMipLayout(
 function readImage(fields: ObjectFields, name: string, singleBC: boolean) {
   const width = fields.int('m_Width'),
     height = fields.int('m_Height')
-  const type = fields.int('m_TextureFormat'),
+  const format = formats[fields.int('m_TextureFormat')],
     space = fields.int('m_ColorSpace')
   const mipCount = fields.int('m_MipCount')
   const anisotropy = fields.int('m_TextureSettings.m_Aniso')
@@ -66,7 +74,8 @@ function readImage(fields: ObjectFields, name: string, singleBC: boolean) {
   const streams = fields.links.streams,
     stream = streams[0]
   if (
-    (singleBC && (mipCount !== 1 || (type !== 12 && type !== 25))) ||
+    !format ||
+    (singleBC && (mipCount !== 1 || (format !== 'bc3' && format !== 'bc7'))) ||
     fields.int('m_ImageCount') !== 1 ||
     fields.int('m_TextureDimension') !== 2 ||
     fields.int('m_TextureSettings.m_FilterMode') !== 1 ||
@@ -75,7 +84,6 @@ function readImage(fields: ObjectFields, name: string, singleBC: boolean) {
     (mipCount > 1 && (fields.float('m_TextureSettings.m_MipBias') !== 0 || anisotropy !== 1)) ||
     (space !== 0 && space !== 1) ||
     (wrap !== 0 && wrap !== 1) ||
-    (type !== 3 && type !== 10 && type !== 12 && type !== 25) ||
     streams.length !== 1 ||
     stream?.field !== 'm_StreamData' ||
     stream.offset !== 0n ||
@@ -83,7 +91,6 @@ function readImage(fields: ObjectFields, name: string, singleBC: boolean) {
     stream.path !== ''
   )
     throw new Error('Unsupported Maker texture: ' + name)
-  const format = type === 3 ? 'rgb24' : type === 10 ? 'bc1' : type === 12 ? 'bc3' : 'bc7'
   const layout = makerMipLayout(width, height, mipCount, format)
   const pixels = fields.bytes('image data')
   if (pixels.byteLength !== fields.int('m_CompleteImageSize') || pixels.byteLength !== layout.bytes)
@@ -98,6 +105,9 @@ async function unpack(
   signal?: AbortSignal,
 ): Promise<MakerTexture> {
   const { info, format, layout, pixels } = image
+  // Embedded RGBA32 is already in upload order, including color under
+  // zero alpha and all artist-supplied levels. Never pass it through a canvas.
+  if (format === 'rgba8') return { ...info, format, pixels }
   if (format === 'rgb24') {
     const rgba = new Uint8Array(layout.texels * 4)
     for (let i = 0, j = 0; i < pixels.length; i += 3, j += 4) {
