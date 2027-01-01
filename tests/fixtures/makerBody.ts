@@ -28,6 +28,8 @@ export function makerShapeFixture() {
   names.push('cf_hit_waist_L', 'cf_hit_berry', 'cf_hit_spine02_L', 'cf_hit_spine01')
   for (const side of ['L', 'R'])
     for (const part of ['siri', 'shoulder', 'arm']) names.push('cf_hit_' + part + '_' + side)
+  names.push('cf_d_sk_top')
+  for (let i = 0; i < 8; i++) names.push('cf_d_sk_0' + i + '_00')
   const nodes = names.map((name, i) => ({
     name,
     parent: i === 0 ? -1 : 0,
@@ -141,6 +143,19 @@ export function makerShapeFixture() {
   bind('hit_spine01_shape1', 19, 2, 6, 7, 8)
   bind('hit_spine01_shape2', 21, 2, 6, 7, 8)
 
+  bind('sk_berry', 21, 0, 2)
+  bind('sk_siri', 26, 0, 2)
+  bind('sk_siri', 27, 3)
+  bind('sk_thigh01_sx', 28, 3)
+  bind('sk_thigh01_sz', 29, 3)
+  for (const i of [1, 2, 3, 5, 6, 7]) {
+    bind('sk_0' + i + '_00', 22, 0, 2, 3, 4, 5)
+    bind('sk_0' + i + '_01', 24, 0, 3)
+  }
+  for (const i of [0, 1, 3, 4, 5, 7]) {
+    bind('sk_0' + i + '_00', 23, 2, 3, 4, 5)
+    bind('sk_0' + i + '_01', 25, 2, 5)
+  }
   const curves: MakerCurves = {
     body: { tracks, bindings },
     head: { tracks: new Map(), bindings: [] },
