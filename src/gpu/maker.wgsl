@@ -22,12 +22,17 @@ fn project(@location(0) position: vec3f, @location(1) normal: vec3f, @location(2
 }
 
 @fragment
-fn cutout(@location(0) uv: vec2f) {
-    if skinCoverage(uv) < 0.5 { discard; }
+fn cutout(@location(0) uv: vec2f, @builtin(front_facing) front: bool) {
+    var alpha = 1.0;
+    if surface.coverageMode != 1u {
+        let st = surface.scaleOffset;
+        alpha = textureSample(albedo, filtering, uv * st.xy + st.zw).a;
+    }
+    if surfaceCoverage(uv, alpha, front) < 0.5 { discard; }
 }
 
 @fragment
-fn baseColor(input: Vertex) -> @location(0) vec4f {
+fn baseColor(input: Vertex, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     if surface.specialEye != 0u {
         let p = input.uv - 0.5;
         let t = surface.scaleOffset;
@@ -44,8 +49,8 @@ fn baseColor(input: Vertex) -> @location(0) vec4f {
     }
     let uv = vec2f(input.uv.x, 1.0 - input.uv.y);
     var opacity: f32;
-    if surface.skin != 0u {
-        opacity = skinCoverage(input.uv);
+    if surface.coverageMode != 0u {
+        opacity = surfaceCoverage(input.uv, color.a, front);
     } else {
         let mask = textureSample(coverage, filtering, uv);
         opacity = select(min(color.a, min(mask.r, mask.g)), color.a * mask.r, frontHair);

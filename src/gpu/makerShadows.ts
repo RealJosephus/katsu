@@ -31,7 +31,7 @@ interface CasterMaterial {
 export async function createShadowPass(
   device: GPUDevice,
   hair: CasterMaterial | undefined,
-  skin: CasterMaterial | undefined,
+  surface: CasterMaterial | undefined,
   item: CasterMaterial | undefined,
 ) {
   const module = device.createShaderModule({ code: shader, label: 'Maker shadow projection' })
@@ -57,7 +57,9 @@ export async function createShadowPass(
           { arrayStride: 8, attributes: [{ shaderLocation: 2, offset: 0, format: 'float32x2' }] },
         ],
       },
-      primitive: { cullMode: 'none' },
+      // The light projection keeps the original clockwise winding. Only
+      // the camera's intermediate color target flips its vertical axis.
+      primitive: { frontFace: 'cw', cullMode: 'none' },
       fragment: { module: input.module, entryPoint: 'cutout', targets: [] },
       depthStencil: {
         format: 'depth32float',
@@ -68,9 +70,9 @@ export async function createShadowPass(
       },
     })
   }
-  const [hairDepth, skinDepth, itemDepth] = await Promise.all([
+  const [hairDepth, surfaceDepth, itemDepth] = await Promise.all([
     pipeline('hair', hair),
-    pipeline('skin', skin),
+    pipeline('surface', surface),
     pipeline('item', item),
   ])
   // Each cascade needs its own range until all draws have executed.
@@ -144,5 +146,5 @@ export async function createShadowPass(
     pass.end()
     device.queue.submit([encoder.finish()])
   }
-  return { draw, hairDepth, skinDepth, itemDepth, destroy: () => buffer.destroy() }
+  return { draw, hairDepth, surfaceDepth, itemDepth, destroy: () => buffer.destroy() }
 }

@@ -39,9 +39,9 @@ export interface MakerScene {
   readonly initialLight?: Point
 }
 
-export interface MakerSkinCoverage {
+interface MakerChannelCoverage {
   readonly castShadows: boolean
-  /** Independent red and green clip controls from the skin material. */
+  /** Independent red and green clip controls from the material. */
   readonly channels: readonly [number, number]
   readonly mask?: {
     readonly image: MakerTexture
@@ -49,6 +49,14 @@ export interface MakerSkinCoverage {
     readonly maxAnisotropy: number
   }
 }
+
+export type MakerSkinCoverage = MakerChannelCoverage
+export type MakerClothingCoverage =
+  | (MakerChannelCoverage & { readonly kind: 'garment' })
+  | { readonly kind: 'emblem'; readonly castShadows: boolean }
+
+// Shared by the camera and depth-only passes in makerSurface.wgsl.
+const coverageMode = { skin: 1, garment: 2, emblem: 3 } as const
 
 /** Resolved material inputs for the base color pass. PNGs have a top-left
  * origin. Palette maps and two-channel clothing coverage are linear data. */
@@ -59,6 +67,9 @@ export interface MakerSurface {
   readonly layer?: MakerLayer
   readonly hair?: MakerHair
   readonly item?: MakerItemMaterial
+  /** Garments use main alpha in addition to the mask. Omit albedo only
+   * for an unbound main slot (white for garments, clear for emblems). */
+  readonly clothingCoverage?: MakerClothingCoverage
   readonly skinCoverage?: MakerSkinCoverage
   readonly skin?: MakerSkinMaterial
   readonly tint: Color
@@ -67,7 +78,7 @@ export interface MakerSurface {
   readonly scaleOffset: Color
   /** PNG in display row order or an archive texture starting at V=0. */
   readonly albedo?: Uint8Array | MakerTexture
-  /** Effective filter for the face material after the scene quality override. */
+  /** Effective filter after the scene quality override. */
   readonly maxAnisotropy?: number
   readonly palette?: { readonly map: Uint8Array; readonly second: Color; readonly third: Color }
   readonly mask?: Uint8Array
@@ -172,7 +183,7 @@ export async function createMakerRenderer(
   let hasHair = false
   let hasItem = false
   const animatedItems = new Set<number>()
-  let hasSkin = false
+  let hasCutouts = false
   let litSkin = false
   let paintSkin = false
   for (const [slot, mesh] of meshes.entries()) {
@@ -193,6 +204,7 @@ export async function createMakerRenderer(
       hair,
       item,
       skinCoverage,
+      clothingCoverage,
       skin: material,
       albedo,
       mask,
@@ -228,20 +240,37 @@ export async function createMakerRenderer(
         litSkin = true
         if (material.base) paintSkin = true
       }
-      if (skinCoverage) {
-        const { channels, castShadows, mask: map } = skinCoverage
+      const clip = clothingCoverage ?? skinCoverage
+      if (clip) {
         if (
           layer ||
           hair ||
+          item ||
           mesh.iris ||
           mask ||
           palette ||
-          typeof castShadows !== 'boolean' ||
-          channels.length !== 2 ||
-          (map && (!map.image || map.image.srgb || map.scaleOffset.length !== 4))
+          typeof clip.castShadows !== 'boolean' ||
+          (clothingCoverage &&
+            (skinCoverage || material || mesh.eyeShadow || albedo instanceof Uint8Array))
         )
-          throw new Error('Invalid Maker skin coverage')
-        hasSkin = true
+          throw new Error(
+            clothingCoverage ? 'Invalid Maker clothing coverage' : 'Invalid Maker skin coverage',
+          )
+        if (clothingCoverage?.kind === 'emblem') {
+          if ('mask' in clip || 'channels' in clip) throw new Error('Invalid Maker emblem coverage')
+        } else {
+          const inputs = skinCoverage ?? clothingCoverage
+          const map = inputs?.mask
+          if (
+            (clothingCoverage && clothingCoverage.kind !== 'garment') ||
+            inputs?.channels?.length !== 2 ||
+            (map && (!map.image || map.image.srgb || map.scaleOffset.length !== 4))
+          )
+            throw new Error(
+              skinCoverage ? 'Invalid Maker skin coverage' : 'Invalid Maker garment coverage',
+            )
+        }
+        hasCutouts = true
       }
       if (hair) {
         if (!mesh.basis || mesh.iris || mesh.eyeShadow || !environment?.hair)
@@ -454,6 +483,7 @@ export async function createMakerRenderer(
       })
     }
     const neutral = await texture(undefined, true)
+    let clear: GPUTextureView | undefined
     const ramp =
       environment && own(uploadMakerTexture(device, environment.ramp, environment.rampAnisotropy))
     const bindView = (camera: GPUBuffer) =>
@@ -497,12 +527,12 @@ export async function createMakerRenderer(
           )
         : undefined
     const caster =
-      hairPipelines || hasSkin || itemPipelines
+      hairPipelines || hasCutouts || itemPipelines
         ? own(
             await createShadowPass(
               device,
               hairPipelines,
-              hasSkin ? { module, material: pipelines.surface } : undefined,
+              hasCutouts ? { module, material: pipelines.surface } : undefined,
               itemPipelines,
             ),
           )
@@ -600,6 +630,7 @@ export async function createMakerRenderer(
           palette,
           mask,
           skinCoverage,
+          clothingCoverage,
           indices,
           layer,
         } = surface
@@ -611,9 +642,12 @@ export async function createMakerRenderer(
           throw new Error('Invalid Maker face layer')
         if (
           maxAnisotropy !== undefined &&
-          (!albedo || mask || palette || (layer !== 'nose' && passFor(layer) !== 'eye'))
+          (!albedo ||
+            mask ||
+            palette ||
+            (!clothingCoverage && layer !== 'nose' && passFor(layer) !== 'eye'))
         )
-          throw new Error('Incompatible Maker face sampler')
+          throw new Error('Incompatible Maker surface sampler')
         if (hair || item) {
           const group =
             hair && bindHair && lighting
@@ -655,6 +689,8 @@ export async function createMakerRenderer(
           })
           continue
         }
+        const cutout = clothingCoverage ?? skinCoverage
+        const channels = cutout && 'channels' in cutout ? cutout : undefined
         const params = new Float32Array([
           ...tint,
           ...(palette?.second ?? tint),
@@ -666,15 +702,19 @@ export async function createMakerRenderer(
           0,
           ...(shade ?? [0, 0, 0]),
           0,
-          ...(skinCoverage?.mask?.scaleOffset ?? [1, 1, 0, 0]),
-          ...(skinCoverage?.channels ?? [1, 1]),
+          ...(channels?.mask?.scaleOffset ?? [1, 1, 0, 0]),
+          ...(channels?.channels ?? [1, 1]),
           0,
           0,
         ])
         checkVector(params, surfaceFloats, 'material parameters')
         const flags = new Uint32Array(params.buffer)
         flags[16] = palette ? 1 : 0
-        flags[19] = skinCoverage ? 1 : 0
+        flags[19] = clothingCoverage
+          ? coverageMode[clothingCoverage.kind]
+          : skinCoverage
+            ? coverageMode.skin
+            : 0
         let color: GPUTextureView
         let filtering = sampler
         if (surface.skin?.base && painter && environment?.skin) {
@@ -684,6 +724,12 @@ export async function createMakerRenderer(
           flags[18] = 1
           part.bases ??= new Map()
           part.bases.set(surfaceIndex, base.update)
+        } else if (!albedo && clothingCoverage?.kind === 'emblem') {
+          // A new zero-initialized texture matches the transparent black default.
+          clear ??= own(
+            device.createTexture({ size: [1, 1], format: 'rgba8unorm', usage: sampled }),
+          ).createView()
+          color = clear
         } else if (!albedo || albedo instanceof Uint8Array) {
           color = await texture(albedo, false)
           if (maxAnisotropy !== undefined) filtering = makerSampler(device, false, maxAnisotropy)
@@ -699,9 +745,8 @@ export async function createMakerRenderer(
           color = image.view
           filtering = image.sampler
         }
-        const skinMask = skinCoverage?.mask
-        const loaded =
-          skinMask && own(uploadMakerTexture(device, skinMask.image, skinMask.maxAnisotropy))
+        const map = channels?.mask
+        const loaded = map && own(uploadMakerTexture(device, map.image, map.maxAnisotropy))
         const coverage = loaded?.view ?? (await texture(mask, true))
         const colors = await texture(palette?.map, true)
         const tintBuffer = buffer(
@@ -723,8 +768,8 @@ export async function createMakerRenderer(
         commands.push({
           part,
           group: surface.skin ? bindSkin!(surface.skin, group, count) : group,
-          ...(skinCoverage?.castShadows && {
-            caster: shadowBinding(caster?.skinDepth, group),
+          ...(cutout?.castShadows && {
+            caster: shadowBinding(caster?.surfaceDepth, group),
           }),
           indices: buffer(indices, GPUBufferUsage.INDEX),
           count: indices.length,
