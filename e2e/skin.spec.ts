@@ -58,6 +58,9 @@ for (const level of ['core', 'compatibility'] as const) {
           }
           const source = { positions, normals, joints, weights, inverseBind }
           const part = pipeline.prepare(source)
+          const tangents = new Float32Array(count * 4)
+          for (let i = 0; i < count; i++) tangents.set([0, 1, i % 3, i % 2 ? -1 : 1], 4 * i)
+          const framed = pipeline.prepare({ ...source, basis: { tangents, normals: 'linear' } })
           // The second part references the same pose with a different inverse bind.
           const other = pipeline.prepare({
             positions: positions.subarray(0, 3),
@@ -113,6 +116,37 @@ for (const level of ['core', 'compatibility'] as const) {
             return peak
           }
           const firstError = compare(await read(first.buffer), true)
+          if (first.basis) throw new Error('Unexpected skin basis')
+          const linear = framed.deform(frame)
+          const directions = await read(linear.basis!)
+          const vertices = await read(linear.buffer)
+          let basisError = 0
+          for (let i = 0; i < count; i++) {
+            const z = i % 3,
+              length = Math.hypot(1, z)
+            const expected = [0, 1 / length, z / length, i % 2 ? -1 : 1, -2, 1, 0, 0]
+            for (let k = 0; k < 8; k++)
+              basisError = Math.max(basisError, Math.abs(directions[8 * i + k]! - expected[k]!))
+            basisError = Math.max(
+              basisError,
+              Math.abs(vertices[8 * i + 4]! + 2 / Math.sqrt(5)),
+              Math.abs(vertices[8 * i + 5]! - 1 / Math.sqrt(5)),
+            )
+          }
+          const moved = framed.deform({
+            revision: 2,
+            world,
+            placement: Float32Array.of(0, 1, 0, 0, -3, 0, 0, 0, 0, 0, 4, 0, 90, 8, 7, 1),
+          })
+          const updated = await read(moved.basis!)
+          for (let i = 0; i < count; i++) {
+            const z = 4 * (i % 3),
+              length = Math.hypot(3, z)
+            const expected = [-3 / length, 0, z / length, i % 2 ? -1 : 1, 0, -2, 0, 0]
+            for (let k = 0; k < 8; k++)
+              basisError = Math.max(basisError, Math.abs(updated[8 * i + k]! - expected[k]!))
+          }
+          framed.destroy()
           const otherValues = Array.from(await read(otherStream.buffer))
           const restored = part.deform({ revision: 2, world })
           const secondError = compare(await read(restored.buffer), false)
@@ -190,6 +224,7 @@ for (const level of ['core', 'compatibility'] as const) {
           rejected.push(failure(() => part.deform({ revision: 3, world })))
           return {
             firstError,
+            basisError,
             specialError,
             placementError,
             restoredSource,
@@ -225,6 +260,7 @@ for (const level of ['core', 'compatibility'] as const) {
       expect(result.rejected[3]).toContain('Invalid position morph length')
       expect(result.rejected[4]).toContain('Inactive skin part')
       expect(result.firstError).toBeLessThan(1e-5)
+      expect(result.basisError).toBeLessThan(1e-5)
       expect(result.secondError).toBeLessThan(1e-5)
       expect(result.specialError, JSON.stringify(result.samples)).toBeLessThan(1e-5)
       expect(result.placementError).toBeLessThan(1e-5)

@@ -71,6 +71,21 @@ it('rejects inconsistent shapes, unusable palettes and non-finite input', () => 
   )
 })
 
+it('requires a complete signed tangent frame only for linear skins', () => {
+  const input = source()
+  const tangents = Float32Array.of(0, 1, 0, -1, 0, 1, 0, 1)
+  const basis = { tangents, normals: 'linear' } as const
+  expect(indexSkin({ ...input, basis }).slots).toEqual([3, 0, 2])
+  expect(() => indexSkin({ ...input, basis, deforms: Uint8Array.of(3, 4) })).toThrow(/linear skin/)
+  expect(() =>
+    indexSkin({ ...input, basis: { ...basis, tangents: tangents.slice(0, 7) } }),
+  ).toThrow(/tangent length/)
+  tangents[7] = 0
+  expect(() => indexSkin({ ...input, basis })).toThrow(/handedness/)
+  tangents[7] = NaN
+  expect(() => indexSkin({ ...input, basis })).toThrow(/Non-finite tangent/)
+})
+
 const limits = {
   maxStorageBuffersPerShaderStage: 4,
   maxBindingsPerBindGroup: 1000,
@@ -85,6 +100,7 @@ const limits = {
 it('batches at the binding, dispatch and alignment limits while keeping a contiguous vertex stream', () => {
   expect(skinWorkgroup(limits)).toBe(64)
   expect(skinBatch(limits, 65537, 300)).toBe(65536)
+  expect(skinBatch(limits, 65537, 300, false, true)).toBe(52424)
   expect(skinBatch({ ...limits, maxStorageBufferBindingSize: 79 * 64 }, 300, 20)).toBe(72)
   expect(skinBatch({ ...limits, maxStorageBufferBindingSize: 79 * 64 }, 79, 20)).toBe(79)
   const low = {

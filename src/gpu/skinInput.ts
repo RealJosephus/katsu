@@ -5,6 +5,12 @@ export interface SkinSource {
   readonly weights: Float32Array
   readonly joints: Int32Array
   readonly inverseBind: Float32Array
+  /** Linear mesh basis. Skinned directions can follow bone scale directly,
+   * while rigid mesh lighting uses the inverse transpose for its normals. */
+  readonly basis?: {
+    readonly tangents: Float32Array
+    readonly normals: 'linear' | 'inverse-transpose'
+  }
   /** PMX deformation tags in vertex order. Absent for ordinary linear skins. */
   readonly deforms?: Uint8Array
   readonly sdef?: { readonly c: Float32Array; readonly r0: Float32Array; readonly r1: Float32Array }
@@ -89,6 +95,14 @@ export function indexSkin(source: SkinSource) {
   checkVector(weights, vertexCount * 4, 'weight')
   if (!(joints instanceof Int32Array) || joints.length !== vertexCount * 4)
     throw new RangeError('Invalid joint array')
+  if (source.basis) {
+    const { tangents, normals } = source.basis
+    if (source.deforms || source.sdef || (normals !== 'linear' && normals !== 'inverse-transpose'))
+      throw new RangeError('Expected a linear skin basis')
+    checkVector(tangents, vertexCount * 4, 'tangent')
+    for (let i = 3; i < tangents.length; i += 4)
+      if (Math.abs(tangents[i]!) !== 1) throw new RangeError('Invalid tangent handedness')
+  }
   if (source.deforms) {
     if (!(source.deforms instanceof Uint8Array) || source.deforms.length !== vertexCount)
       throw new RangeError('Invalid deformation tags')
@@ -148,6 +162,7 @@ type Limits = Pick<
 
 export const sourceStride = 64
 export const sdefStride = 48
+export const tangentStride = 16
 export const vertexStride = 32
 
 export function skinWorkgroup(limits: Limits) {
@@ -162,7 +177,13 @@ export function skinWorkgroup(limits: Limits) {
   return width
 }
 
-export function skinBatch(limits: Limits, vertexCount: number, usedSlots: number, hasSdef = false) {
+export function skinBatch(
+  limits: Limits,
+  vertexCount: number,
+  usedSlots: number,
+  hasSdef = false,
+  hasBasis = false,
+) {
   const binding = Math.min(limits.maxStorageBufferBindingSize, limits.maxBufferSize)
   const dispatch = skinWorkgroup(limits) * limits.maxComputeWorkgroupsPerDimension
   if (usedSlots * 64 > binding || usedSlots > dispatch)
@@ -171,7 +192,7 @@ export function skinBatch(limits: Limits, vertexCount: number, usedSlots: number
     throw new RangeError('The skin vertex stream exceeds the device buffer limit')
   // Keep the staging allocation at most 4 MiB. Subsequent output bindings
   // must start at multiples of the device's storage offset alignment.
-  const stride = sourceStride + (hasSdef ? sdefStride : 0)
+  const stride = sourceStride + (hasSdef ? sdefStride : 0) + (hasBasis ? tangentStride : 0)
   const capacity = Math.min(Math.floor(Math.min(4 * 1024 * 1024, binding) / stride), dispatch)
   if (vertexCount <= capacity) return vertexCount
   const multiple = Math.max(1, limits.minStorageBufferOffsetAlignment / vertexStride)

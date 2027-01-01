@@ -147,6 +147,36 @@ fn qdef(p: vec3f, n: vec3f, j: vec4u, w: vec4f) -> Vertex {
   return rigidVertex(rotate(q,p)+translation, n, q);
 }
 
+fn blend(j: vec4u, w: vec4f) -> mat4x4f {
+  return w.x * palette[j.x] + w.y * palette[j.y]
+       + w.z * palette[j.z] + w.w * palette[j.w];
+}
+
+fn direction(v: vec3f) -> vec3f {
+  if (dot(v, v) == 0.0) { return vec3f(0.0); }
+  return normalize(v);
+}
+
+// Keep the vertex stream contiguous and stay within the four-storage-buffer
+// limit. Only meshes with authored tangents dispatch this additional kernel.
+@compute @workgroup_size(width)
+fn directions(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x;
+  let count = arrayLength(&stream);
+  if (i >= count) { return; }
+  let base = i * 4u;
+  let matrix = blend(source[base+2u], bitcast<vec4f>(source[base+3u]));
+  let tangent = bitcast<vec4f>(source[4u*count + i]);
+  let normal = bitcast<vec4f>(source[base+1u]).xyz + morph[i].normal.xyz;
+  var t = matrix * vec4f(tangent.xyz, 0.0);
+  var offset = matrix * vec4f(normal, 0.0);
+  if (placement.matrix[3].w == 1.0) {
+    t = placement.matrix * vec4f(t.xyz, 0.0);
+    offset = placement.matrix * vec4f(offset.xyz, 0.0);
+  }
+  stream[i] = Vertex(vec4f(direction(t.xyz), tangent.w), vec4f(offset.xyz, 0.0));
+}
+
 fn skin(i: u32) -> Vertex {
   let base = 4u*i;
   let tag = source[base].w;
@@ -160,10 +190,12 @@ fn skin(i: u32) -> Vertex {
   if (tag == 4u) {
     return qdef(position,normal,j,w);
   }
-  let matrix = w.x * palette[j.x] + w.y * palette[j.y]
-             + w.z * palette[j.z] + w.w * palette[j.w];
+  let matrix = blend(j, w);
   let p = matrix * vec4f(position, 1.0);
-  let n = surfaceNormal(matrix, normal);
+  var n = surfaceNormal(matrix, normal);
+  if (source[base+1u].w != 0u) {
+    n = direction((matrix * vec4f(normal, 0.0)).xyz);
+  }
   return Vertex(vec4f(p.xyz, 1.0), vec4f(n, 0.0));
 }
 

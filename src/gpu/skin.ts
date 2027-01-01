@@ -9,6 +9,7 @@ import {
   skinWorkgroup,
   sourceStride,
   sdefStride,
+  tangentStride,
   vertexStride,
   type SkinFrame,
   type SkinSource,
@@ -27,6 +28,8 @@ export const skinVertexLayout: GPUVertexBufferLayout = {
 export interface SkinStream {
   /** Shared by all passes until the next revision or destruction of this part. */
   readonly buffer: GPUBuffer
+  /** Optional second stream of tangent XYZW and unnormalized extrusion XYZ. */
+  readonly basis?: GPUBuffer
   readonly vertexCount: number
   readonly revision: number
   readonly usedSlots: number
@@ -49,16 +52,20 @@ interface Batch {
   readonly count: number
   readonly morph: GPUBuffer
   readonly group: GPUBindGroup
+  readonly basisGroup?: GPUBindGroup
 }
 
 function packSource(source: SkinSource, indices: Uint32Array, start: number, count: number) {
-  const stride = sourceStride + (source.sdef ? sdefStride : 0)
+  const stride = sourceStride + (source.sdef ? sdefStride : 0) + (source.basis ? tangentStride : 0)
   const data = new Float32Array(count * (stride / 4))
   const joints = new Uint32Array(data.buffer)
+  if (source.basis)
+    data.set(source.basis.tangents.subarray(start * 4, (start + count) * 4), count * 16)
   for (let i = 0; i < count; ++i) {
     const vertex = start + i
     const offset = i * 16
     joints[offset + 3] = source.deforms?.[vertex] ?? 0
+    if (source.basis?.normals === 'linear') joints[offset + 7] = 1
     if (source.sdef && source.deforms?.[vertex] === 3) {
       const base = count * 16 + i * 12
       for (let c = 0; c < 3; c++) {
@@ -99,9 +106,14 @@ export async function createSkinPipeline(device: GPUDevice): Promise<SkinPipelin
       layout: 'auto',
       compute: { module, entryPoint, constants: { width } },
     })
-  const [compose, deform] = await Promise.all([compute('compose'), compute('deform')])
+  const [compose, deform, directions] = await Promise.all([
+    compute('compose'),
+    compute('deform'),
+    compute('directions'),
+  ])
   const paletteLayout = compose.getBindGroupLayout(0)
   const meshLayout = deform.getBindGroupLayout(0)
+  const basisLayout = directions.getBindGroupLayout(0)
   const groups = (count: number) => Math.ceil(count / width)
   const { queue, limits } = device
   const usage = GPUBufferUsage
@@ -114,7 +126,7 @@ export async function createSkinPipeline(device: GPUDevice): Promise<SkinPipelin
     signal?.throwIfAborted()
     if (lost) throw new Error('Skin device lost')
     const { vertexCount, indices, slots, rigid } = indexSkin(source)
-    const batchSize = skinBatch(limits, vertexCount, slots.length, !!source.sdef)
+    const batchSize = skinBatch(limits, vertexCount, slots.length, !!source.sdef, !!source.basis)
     const matrices = new Float32Array(slots.length * 16)
     const extraBindSlots = gatherMatrices(source.inverseBind, slots, matrices, 'inverse bind')
     checkRigidPalette(matrices, rigid)
@@ -146,6 +158,9 @@ export async function createSkinPipeline(device: GPUDevice): Promise<SkinPipelin
         vertexCount * vertexStride,
         usage.VERTEX | usage.COPY_SRC,
       )
+      const basis =
+        source.basis &&
+        buffer('Skin basis', vertexCount * vertexStride, usage.VERTEX | usage.COPY_SRC)
       queue.writeBuffer(inverse, 0, matrices)
       const paletteGroup = device.createBindGroup({
         layout: paletteLayout,
@@ -162,24 +177,31 @@ export async function createSkinPipeline(device: GPUDevice): Promise<SkinPipelin
         const input = buffer('Skin source', packed.byteLength)
         const morph = buffer('Local morphs', count * vertexStride)
         queue.writeBuffer(input, 0, packed)
-        const group = device.createBindGroup({
-          layout: meshLayout,
-          entries: [
-            { binding: 3, resource: { buffer: palette } },
-            { binding: 4, resource: { buffer: input } },
-            { binding: 5, resource: { buffer: morph } },
-            {
-              binding: 6,
-              resource: {
-                buffer: output,
-                offset: start * vertexStride,
-                size: count * vertexStride,
+        const bind = (layout: GPUBindGroupLayout, destination: GPUBuffer) =>
+          device.createBindGroup({
+            layout,
+            entries: [
+              { binding: 3, resource: { buffer: palette } },
+              { binding: 4, resource: { buffer: input } },
+              { binding: 5, resource: { buffer: morph } },
+              {
+                binding: 6,
+                resource: {
+                  buffer: destination,
+                  offset: start * vertexStride,
+                  size: count * vertexStride,
+                },
               },
-            },
-            { binding: 7, resource: { buffer: placement } },
-          ],
+              { binding: 7, resource: { buffer: placement } },
+            ],
+          })
+        batches.push({
+          start,
+          count,
+          morph,
+          group: bind(meshLayout, output),
+          ...(basis && { basisGroup: bind(basisLayout, basis) }),
         })
-        batches.push({ start, count, morph, group })
       }
 
       let latest: SkinStream | undefined
@@ -225,6 +247,13 @@ export async function createSkinPipeline(device: GPUDevice): Promise<SkinPipelin
             pass.setBindGroup(0, batch.group)
             pass.dispatchWorkgroups(groups(batch.count))
           }
+          if (basis) {
+            pass.setPipeline(directions)
+            for (const batch of batches) {
+              pass.setBindGroup(0, batch.basisGroup!)
+              pass.dispatchWorkgroups(groups(batch.count))
+            }
+          }
           pass.end()
           request?.throwIfAborted()
           queue.submit([cmd.finish()])
@@ -232,6 +261,7 @@ export async function createSkinPipeline(device: GPUDevice): Promise<SkinPipelin
           wasPlaced = !!transform
           latest = Object.freeze({
             buffer: output,
+            ...(basis && { basis }),
             vertexCount,
             revision,
             usedSlots: slots.length,
