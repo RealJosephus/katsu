@@ -37,6 +37,7 @@ async function openMaker(
       images,
       expression,
       patterns,
+      detailMenus,
       pupils,
       opening,
     }) => {
@@ -47,6 +48,7 @@ async function openMaker(
         loadMakerPatterns,
         loadMakerSkin,
         loadMakerMessages,
+        loadMakerDetailTitles,
         initialMakerSelection,
         mountMakerShapes,
       }: typeof import('../src/web/legacy/maker') = await import(path)
@@ -78,6 +80,43 @@ async function openMaker(
         const { bindSkinLighting }: typeof import('../src/document/makerSkinLighting') =
           await import(path)
         return bindSkinLighting(original).fields
+      }
+      async function skinDetails() {
+        const path = '/web/legacy/maker/skinDetails.js'
+        const { bindDetailOptions }: typeof import('../src/web/legacy/maker/skinDetails') =
+          await import(path)
+        const titles = await loadMakerDetailTitles(
+          new File([Uint8Array.from(detailMenus!)], 'customscenelist.unity3d'),
+          signal,
+        )
+        function rows(ids: number[], face: boolean) {
+          return new Map(
+            ids.map((id) => {
+              const image = {
+                format: 'rgba8' as const,
+                repeat: false,
+                srgb: false,
+                width: 1,
+                height: 2,
+                pixels: Uint8Array.of(id * 40, 0, 0, 255, 0, 0, 80, 255),
+              }
+              return [
+                id,
+                {
+                  id,
+                  label: (face ? 'Face ' : 'Body ') + id,
+                  thumbnail: { ...image, srgb: true },
+                  maps: face && !id ? null : { normal: image, line: image },
+                },
+              ]
+            }),
+          )
+        }
+        const { controls } = bindDetailOptions(original, w, {
+          face: rows([0, 2, 3, 5, 1, 4], true),
+          body: rows([0, 1, 2, 3], false),
+        })
+        return { ...controls, titles }
       }
       async function trackingFields() {
         const path = '/document/makerTracking.js'
@@ -146,7 +185,7 @@ async function openMaker(
           selection: opening
             ? initialMakerSelection
             : { category: 'face', face: 'ears', body: 'upper' },
-          ...(opening && { skinLighting: await skinControls() }),
+          ...(opening && { skinLighting: await skinControls(), skinDetails: await skinDetails() }),
           ...(opening === 'expandedMale' && {
             expandMaleMaker: { height: true, underhair: true, compatibility: true },
           }),
@@ -182,6 +221,7 @@ async function openMaker(
       )
     },
     {
+      detailMenus: opening ? Array.from(patternMenus()) : undefined,
       patterns:
         expression === 'patterns' || expression === 'foreground' || expression === 'tracking'
           ? { menus: Array.from(patternMenus()), characters: Array.from(characterList()) }
@@ -237,8 +277,10 @@ async function openMaker(
                       pupilWidth: 0.75,
                     }),
                   }
-                : undefined,
-              opening ? { drawAddLine: opening !== 'female' } : undefined,
+                : opening
+                  ? { detailId: opening === 'female' ? 0 : 5 }
+                  : undefined,
+              opening ? { detailId: 0, drawAddLine: opening !== 'female' } : undefined,
               undefined,
               undefined,
               opening && opening !== 'female' ? 0 : 1,
@@ -356,13 +398,121 @@ test('shares the opening face and body controls with the overviews and persists 
   await expect(line).toBeChecked()
 })
 
+test('keeps detail highlights, hovered captions and applied card values independent', async ({
+  page,
+}) => {
+  await openMaker(page, false, 'female')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const face = button('Face detail type')
+  const body = button('Body detail type')
+  const dialog = page.getByRole('dialog')
+  const cells = dialog.getByRole('option')
+  const output = dialog.locator('output')
+  const edits = () => page.evaluate(() => window.runtime.changes(window.makerDocument.selected!))
+  const selected = dialog.locator('[aria-selected=true]')
+  await expect(face).toHaveText('Face 0')
+  expect(await face.boundingBox()).toEqual({ x: 328, y: 428, width: 272, height: 48 })
+  expect(await face.locator('canvas').boundingBox()).toEqual({
+    x: 552,
+    y: 432,
+    width: 40,
+    height: 40,
+  })
+  await face.press('Enter')
+  await expect(dialog).toHaveAccessibleName('Face paint options')
+  expect(await dialog.boundingBox()).toEqual({ x: 628, y: 96, width: 400, height: 640 })
+  expect(await button('Close').boundingBox()).toEqual({ x: 1000, y: 100, width: 20, height: 20 })
+  expect(await button('Previous detail').boundingBox()).toEqual({
+    x: 632,
+    y: 128,
+    width: 32,
+    height: 32,
+  })
+  expect(await button('Next detail').boundingBox()).toEqual({
+    x: 992,
+    y: 128,
+    width: 32,
+    height: 32,
+  })
+  await expect(cells).toHaveCount(6)
+  expect(
+    await cells.evaluateAll((rows) => rows.map((row) => row.getAttribute('aria-label'))),
+  ).toEqual([0, 2, 3, 5, 1, 4].map((n) => 'Face ' + n))
+  expect(await cells.last().boundingBox()).toEqual({ x: 880, y: 290, width: 112, height: 112 })
+  await cells.nth(1).hover()
+  await expect(output).toHaveText('Face 2')
+  await expect(selected).toHaveAccessibleName('Face 0')
+  await dialog.locator('.kk-detail-title').hover()
+  await expect(output).toHaveText('Face 0')
+  await cells.nth(1).press('Enter')
+  await expect(selected).toHaveAccessibleName('Face 2')
+  await expect(face).toHaveText('Face 0')
+  await expect(output).toHaveText('Face 0')
+  expect(await edits()).toEqual([])
+  await button('Close').click()
+  await expect(dialog).toHaveCount(0)
+  await face.click()
+  await expect(selected).toHaveAccessibleName('Face 2')
+  await button('Next detail').click()
+  await expect(face).toHaveText('Face 3')
+  await cells.nth(1).press('Enter')
+  await button('Body').click()
+  await expect(dialog).toHaveCount(0)
+  expect(await body.boundingBox()).toEqual({ x: 328, y: 232, width: 272, height: 48 })
+  await body.click()
+  await expect(dialog).toHaveAccessibleName('Body options')
+  await expect(cells).toHaveCount(4)
+  await button('Previous detail').click()
+  await expect(body).toHaveText('Body 3')
+  await button('Next detail').click()
+  await expect(body).toHaveText('Body 0')
+  await cells.nth(2).click()
+  await body.click()
+  await expect(dialog).toHaveCount(0)
+  await button('Face').click()
+  await expect(selected).toHaveAccessibleName('Face 3')
+  await cells.nth(3).click()
+  await expect(face).toHaveText('Face 5')
+  expect(await edits()).toEqual(
+    expect.arrayContaining([
+      { field: 'face.detailId', value: 5 },
+      { field: 'body.detailId', value: 2 },
+    ]),
+  )
+  await cells.nth(3).click()
+  await page.evaluate(() => window.makerDocument.undo())
+  await expect(selected).toHaveAccessibleName('Face 3')
+  await page.evaluate(() => window.makerDocument.redo())
+  await expect(selected).toHaveAccessibleName('Face 5')
+  await button('Close').press('ArrowDown')
+  await expect(button('Next detail')).toBeFocused()
+  await button('Next detail').press('ArrowUp')
+  await expect(button('Close')).toBeFocused()
+  await face.press('ArrowDown')
+  await expect(page.locator('.kk-detail .kk-number')).toBeFocused()
+  await page.setViewportSize({ width: 960, height: 540 })
+  await expect.poll(() => dialog.boundingBox()).toEqual({ x: 314, y: 48, width: 200, height: 320 })
+  await cells.last().click()
+  await expect(face).toHaveText('Face 4')
+  await button('Next detail').click()
+  await expect(face).toHaveText('Face 0')
+  expect(await edits()).toEqual([{ field: 'body.detailId', value: 2 }])
+})
+
 for (const profile of ['male', 'expandedMale'] as const) {
   test('uses the correct height row on the opening body panel for ' + profile, async ({ page }) => {
     const expanded = profile === 'expandedMale'
     await openMaker(page, expanded, profile)
+    await expect(page.locator('.kk-kind')).toHaveText('Face 5')
     await page.getByRole('button', { name: 'Body', exact: true }).click()
     const height = page.getByRole('textbox', { name: 'Height (%)', exact: true })
     await expect(height).toHaveCount(expanded ? 1 : 0)
+    expect(await page.locator('.kk-kind').boundingBox()).toEqual({
+      x: 328,
+      y: expanded ? 232 : 196,
+      width: 272,
+      height: 48,
+    })
     await expect(page.getByRole('checkbox', { name: 'Show skin lines' })).toBeChecked()
     const head = page.getByRole('slider', { name: 'Head size' })
     expect(await head.boundingBox()).toEqual({

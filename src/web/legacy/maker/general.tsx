@@ -52,6 +52,7 @@ export function GeneralPanel({
   workspace,
   lines,
   label,
+  detailPicker,
 }: {
   page: keyof typeof generalShapes
   height: boolean
@@ -59,6 +60,7 @@ export function GeneralPanel({
   workspace: Workspace
   lines: Field
   label: string
+  detailPicker: ReactNode
 }) {
   const item = workspace.selected
   if (page === 'faceAll')
@@ -67,7 +69,10 @@ export function GeneralPanel({
         <div className="kk-divider" />
         {generalShapes.faceAll.map(slider)}
         <div className="kk-divider" />
-        <div className="kk-detail">{slider('face.detailPower')}</div>
+        <div className="kk-detail">
+          {detailPicker}
+          {slider('face.detailPower')}
+        </div>
       </div>
     )
   return (
@@ -78,7 +83,10 @@ export function GeneralPanel({
       <div className="kk-divider" />
       <div className="kk-divider" />
       <div className="kk-body-material">
-        <div className="kk-detail">{slider('body.detailPower')}</div>
+        <div className="kk-detail">
+          {detailPicker}
+          {slider('body.detailPower')}
+        </div>
         <div className="kk-divider" />
         <div className="kk-gloss">{slider('body.skinGlossPower')}</div>
       </div>

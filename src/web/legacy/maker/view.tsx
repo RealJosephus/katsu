@@ -16,6 +16,7 @@ import { lookControls } from '../../../formats/kk/tracking'
 import type { MakerLookFields } from '../../../document/makerTracking'
 import { DisplayPanel, type MakerBackgrounds } from './display'
 import { GeneralPanel, boundSkinLine, type SkinControls } from './general'
+import { DetailPicker, type DetailWindows } from './detailPicker'
 import { MakerScroll } from './scroll'
 import { makerDirection } from './navigation'
 import type { MakerSkin } from '../../../assets/makerSkin'
@@ -47,6 +48,7 @@ export interface MakerOptions {
   readonly skin: MakerSkin
   /** Field identities from the mounted face and body materials. */
   readonly skinLighting?: SkinControls
+  readonly skinDetails?: DetailWindows
   readonly backgrounds?: MakerBackgrounds
   /** Expose controls only for the character with a live face binding. */
   readonly expressions?: {
@@ -92,7 +94,11 @@ function navigate(event: KeyboardEvent<HTMLElement>) {
   if (!direction) return
   const controls = Array.from(
     grid.querySelectorAll<HTMLElement>(
-      node.getAttribute('role') === 'slider' ? '[role="slider"]' : 'button',
+      node.getAttribute('role') === 'slider'
+        ? '[role="slider"]'
+        : node.classList.contains('kk-reset')
+          ? '.kk-reset'
+          : 'button',
     ),
   )
   const next = controls[controls.indexOf(node) + direction]
@@ -180,6 +186,7 @@ function Maker({
   useSyncExternalStore(workspace.subscribe, workspace.viewVersion)
   const { skin, messages, sliderUnlocker, selection } = options
   const [category, choose] = useState<MakerCategory>(selection.category)
+  const [detailWindows, setDetailWindows] = useState({ face: false, body: false })
   const [active, select] = useState<Record<MakerCategory, MakerPage>>({
     face: selection.face,
     body: selection.body,
@@ -245,6 +252,20 @@ function Maker({
   const overview = current === 'faceShapes' || current === 'bodyShapes' ? current : undefined
   const groups = overview ? overviewGroups(overview, male) : undefined
   const skinLine = boundSkinLine(fields, options.skinLighting)
+  const details = options.skinDetails
+  const detailPicker = skinLine &&
+    details &&
+    fields?.get('face.detailId') === details.fields.face &&
+    fields.get('body.detailId') === details.fields.body && (
+      <DetailPicker
+        workspace={workspace}
+        part={category}
+        controls={details}
+        labels={messages.skinDetails}
+        open={detailWindows[category]}
+        onOpen={(open) => setDetailWindows((previous) => ({ ...previous, [category]: open }))}
+      />
+    )
   const complete = (id: MakerPage) =>
     ((id !== 'faceAll' && id !== 'bodyAll') || !!skinLine) &&
     (id !== 'eyes' || !!foreground || !!pupils) &&
@@ -360,6 +381,7 @@ function Maker({
                       slider={slider}
                       workspace={workspace}
                       lines={skinLine}
+                      detailPicker={detailPicker}
                       label={messages.skinLine}
                     />
                   ) : groups && overview ? (

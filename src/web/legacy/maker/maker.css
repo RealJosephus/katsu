@@ -236,8 +236,130 @@
 .kk-maker .kk-body-all > .kk-divider + .kk-divider {
   margin-top: 40px;
 }
-.kk-maker .kk-detail {
+.kk-maker .kk-detail:not(:has(.kk-kind-row)) {
   padding-top: 56px;
+}
+.kk-maker .kk-kind-row {
+  position: relative;
+  width: 456px;
+  height: 56px;
+}
+.kk-maker .kk-kind-row > span {
+  position: absolute;
+  left: 8px;
+  top: 12px;
+  width: 160px;
+  line-height: 32px;
+}
+.kk-maker button.kk-kind {
+  position: absolute;
+  left: 180px;
+  top: 4px;
+  width: 272px;
+  height: 48px;
+  border-image: var(--kk-btnKind) 8 fill / 8px stretch;
+}
+.kk-maker button.kk-kind[aria-expanded='true'] {
+  border-image-source: var(--kk-btnKindOn);
+}
+.kk-maker .kk-kind span {
+  position: absolute;
+  left: 8px;
+  top: 14px;
+  width: 208px;
+  text-align: left;
+  line-height: 20px;
+}
+/* Preserve the source rows for WebGPU, flip the Unity V axis for display. */
+.kk-maker .kk-detail canvas {
+  display: block;
+  pointer-events: none;
+  transform: scaleY(-1);
+}
+.kk-maker .kk-kind canvas {
+  position: absolute;
+  left: 224px;
+  top: 4px;
+  width: 40px;
+  height: 40px;
+}
+.kk-maker .kk-detail-window {
+  position: absolute;
+  left: 480px;
+  top: 0;
+  width: 400px;
+  height: 640px;
+  z-index: 1;
+}
+.kk-maker .kk-detail-window::before {
+  content: '';
+  position: absolute;
+  inset: 26px 0 0;
+  border-image: var(--kk-window_back) 5 fill / 5px stretch;
+}
+.kk-maker .kk-detail-title {
+  position: relative;
+  text-align: center;
+  height: 28px;
+  padding-top: 4px;
+  font-size: 20px;
+  line-height: 20px;
+  border-image: var(--kk-menu_top) 6 fill / 6px stretch;
+}
+.kk-maker .kk-detail-title .kk-close {
+  position: absolute;
+  right: 8px;
+  top: 4px;
+  width: 20px;
+  height: 20px;
+  background: var(--kk-close) center/contain no-repeat;
+}
+.kk-maker .kk-detail-selection {
+  position: absolute;
+  top: 32px;
+  left: 4px;
+  display: flex;
+}
+.kk-maker .kk-detail-selection output {
+  width: 328px;
+  height: 29px;
+  margin-top: 2px;
+  padding: 6px 8px;
+  font-size: 17px;
+  line-height: 17px;
+  border-image: var(--kk-rect_01_01) 6 fill / 6px stretch;
+}
+.kk-maker .kk-detail-grid {
+  position: absolute;
+  left: 8px;
+  top: 70px;
+  width: 384px;
+  height: 535px;
+  display: grid;
+  grid-template-columns: repeat(3, 112px);
+  grid-auto-rows: 112px;
+  gap: 8px;
+  padding: 4px;
+}
+.kk-maker .kk-detail-grid::before {
+  position: absolute;
+  content: '';
+  inset: 0;
+  border-image: var(--kk-Background) 10 fill / 10px stretch;
+  opacity: 0.392157;
+}
+.kk-maker .kk-detail-grid button {
+  position: relative;
+}
+.kk-maker .kk-detail-grid canvas {
+  width: 112px;
+  height: 112px;
+}
+.kk-maker .kk-detail-grid button[aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--kk-thumb_sel) center/contain no-repeat;
 }
 .kk-maker .kk-gloss {
   padding-top: 80px;
@@ -397,15 +519,20 @@
   top: 844px;
   height: 24px;
 }
+.kk-maker .kk-detail-selection button {
+  width: 32px;
+  height: 32px;
+  background-size: contain;
+}
 .kk-maker :is(.kk-background-images, .kk-pattern-row) button {
   width: 24px;
   height: 24px;
   background-size: contain;
 }
-.kk-maker :is(.kk-background-images, .kk-pattern-row) .kk-previous {
+.kk-maker :is(.kk-background-images, .kk-pattern-row, .kk-detail-selection) .kk-previous {
   background-image: var(--kk-prev);
 }
-.kk-maker :is(.kk-background-images, .kk-pattern-row) .kk-next {
+.kk-maker :is(.kk-background-images, .kk-pattern-row, .kk-detail-selection) .kk-next {
   background-image: var(--kk-next);
 }
 .kk-maker .kk-background-images output {
