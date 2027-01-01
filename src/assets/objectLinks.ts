@@ -199,8 +199,29 @@ export async function readObjectLinks(
     } else if (!children.length) {
       reserve(node.byteSize, field)
     } else {
+      // Shader defaults are four individually named floats, not a counted
+      // array. Only this complete, non-aliasing layout may use indexed names.
+      const defaults = capture && object.classId === 48 && node.type === 'SerializedProperty'
+      if (defaults) {
+        const values = children.filter((c) => c.node.name.startsWith('m_DefValue['))
+        if (children.some((c) => c.node.name === 'm_DefValue'))
+          fail(field, 'Conflicting shader defaults')
+        if (values.length !== 4) fail(field, 'Incomplete shader defaults')
+        if (
+          values.some(
+            (c, i) =>
+              c.node.name !== 'm_DefValue[' + i + ']' || c.node.type !== 'float' || c.stride !== 4,
+          )
+        )
+          fail(field, 'Invalid field name or shader default type')
+      }
       for (const child of children) {
-        if (capture && /[.\[\]]/.test(child.node.name)) fail(field, 'Invalid field name')
+        if (
+          capture &&
+          /[.\[\]]/.test(child.node.name) &&
+          !(defaults && child.node.name.startsWith('m_DefValue['))
+        )
+          fail(field, 'Invalid field name')
         const label =
           child.node.type === 'Array'
             ? field
