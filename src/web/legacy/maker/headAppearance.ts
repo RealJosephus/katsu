@@ -4,11 +4,11 @@ import { bindForegroundControls } from '../../../document/makerForeground'
 import { bindPupilControls } from '../../../document/makerPupils'
 import { bindSkinColors } from '../../../document/makerSkinColors'
 import { bindSkinLighting } from '../../../document/makerSkinLighting'
-import { tongueState } from '../../../formats/kk/patterns'
+import { bindMakerBodyTongue } from '../../../scene/makerBodyTongue'
 import type { MakerLineSettings } from '../../../scene/makerEyeLight'
 import type { EyeRates } from '../../../scene/makerGaze'
 import { bindMakerEyes } from '../../../scene/makerEyes'
-import { bindMakerFace } from '../../../scene/makerFace'
+import { bindMakerFace, bindMakerPatterns } from '../../../scene/makerFace'
 import { makerHeadSlots } from '../../../scene/makerHeadSlots'
 import { bindDetailOptions } from './skinDetails'
 import {
@@ -19,6 +19,7 @@ import {
   bindMakerSclera,
   bindMakerSpecialEyes,
   loadMakerAppearanceLists,
+  loadMakerBodyTongue,
   loadMakerCurves,
   loadMakerEyes,
   loadMakerFaceLayerLists,
@@ -96,6 +97,16 @@ export async function loadMakerHeadLibrary(
   const template = await loadMakerFaceTemplate(file('chara/mm_base.unity3d'), compressed, lifetime)
   const details = await loadMakerSkinDetails(catalog, archives, compressed, lifetime)
   const pending = new WeakMap<Workspace, AbortController>()
+  const tongues = new Map<0 | 1, ReturnType<typeof bindMakerBodyTongue>>()
+
+  async function bodyTongue(sex: 0 | 1, signal: AbortSignal) {
+    const known = tongues.get(sex)
+    if (known) return known
+    const source = await loadMakerBodyTongue(base, sex, compressed, signal)
+    const mesh = bindMakerBodyTongue(source, skeleton)
+    tongues.set(sex, mesh)
+    return mesh
+  }
 
   function choice(id: number) {
     const row = catalog.heads.get(id)
@@ -204,13 +215,19 @@ export async function loadMakerHeadLibrary(
       bindMakerHeadMouth(head, lines.features),
       bindMakerSpecialEyes(head),
     )
+    if (asset.makerSex === undefined) throw new Error('Missing Maker body selection')
+    const tongue = { head: slots.tongue, body: meshes.length }
+    meshes.push(await bodyTongue(asset.makerSex, signal))
+    check()
     const face = {
       data: rig.face,
+      tongue,
       renderers: slots.expressions,
       patterns: { eyes: eye.pattern.morph, brows: browPattern, mouth: mouthPattern },
       gaze: { horizontal: gaze.left, vertical: gaze.vertical },
     }
     const morph = bindMakerFace(face, meshes)
+    const controls = bindMakerPatterns(face, meshes.length, expression, eyes)
     return {
       asset,
       selection,
@@ -226,7 +243,7 @@ export async function loadMakerHeadLibrary(
       morph,
       eye,
       foreground,
-      tongue: { slot: slots.tongue, bodyActive: Boolean(tongueState(mouthPattern)) },
+      controls,
       tear: slots.tear === undefined ? undefined : head.renderers.get(slots.tear)!,
     }
   }

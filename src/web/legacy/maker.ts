@@ -618,6 +618,21 @@ export async function loadMakerSkeleton(base: File, signal: AbortSignal) {
   return skeleton
 }
 
+export async function loadMakerBodyTongue(
+  base: File,
+  sex: 0 | 1,
+  compressed: boolean,
+  signal: AbortSignal,
+) {
+  if (base.name !== 'oo_base.unity3d') throw new Error('Select the Maker base archive')
+  const { tongue } = await run(
+    { kind: 'makerBodyTongue', source: snapshot(base), sex, compressed },
+    signal,
+  )
+  signal.throwIfAborted()
+  return tongue
+}
+
 export async function loadMakerHeadRig(
   masks: File,
   head: File,

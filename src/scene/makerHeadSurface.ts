@@ -91,6 +91,17 @@ export function headPart(
   const match = matches[0]
   if (!match || matches.length !== 1)
     throw new Error('Missing or ambiguous Maker head part: ' + name)
+  return checkedFacialPart(match, name, slots, initial)
+}
+
+type BoundPart = NonNullable<ReturnType<MountedHead['renderers']['get']>>
+
+export function checkedFacialPart(
+  match: Pick<BoundPart, 'geometry' | 'part' | 'node' | 'materials'>,
+  name: string,
+  slots: number,
+  initial: 'active' | 'inactive',
+) {
   const { geometry, part, node, materials } = match
   const { mesh, rig } = part
   const section = mesh.submeshes[0]
@@ -98,6 +109,7 @@ export function headPart(
     !part.enabled ||
     (initial === 'active' ? !node.activeInHierarchy : node.activeSelf || node.activeInHierarchy) ||
     node.layer !== 10 ||
+    node.name !== name ||
     geometry.name !== name ||
     !materials ||
     materials.length !== slots ||

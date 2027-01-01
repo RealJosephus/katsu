@@ -21,12 +21,15 @@ worker.onmessage = async ({ data }) => {
       )
       return
     }
-    if (response.kind === 'makerHeadRig') {
-      const tracks = Array.from(response.head.curves.tracks.values(), (keys) => keys.buffer)
+    if (response.kind === 'makerHeadRig' || response.kind === 'makerBodyTongue') {
+      const skin = response.kind === 'makerHeadRig' ? response.head : response.tongue
       // Face targets share their positions and blend shapes with the skinned parts.
-      const transfers = new Set([...sceneTransfers(response.head), ...tracks])
-      if (response.head.materials) {
-        for (const slots of response.head.materials.values())
+      const transfers = new Set(sceneTransfers(skin))
+      if (response.kind === 'makerHeadRig')
+        for (const keys of response.head.curves.tracks.values())
+          if (keys.buffer instanceof ArrayBuffer) transfers.add(keys.buffer)
+      if (skin.materials) {
+        for (const slots of skin.materials.values())
           for (const { images } of slots)
             for (const image of images) if (image) transfers.add(image.texture.pixels.buffer)
       }
