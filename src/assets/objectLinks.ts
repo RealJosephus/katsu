@@ -1,6 +1,7 @@
 import { assertOrigin, byteLength, span, type ByteSource, type Span } from '../io/source'
 import { locateObject, type SerializedExternal, type SerializedFile } from './serialized'
 import { objectLayout, type FieldLayout } from './objectLinksLayout'
+import { knownLayout } from './knownLayout'
 
 export interface ObjectPointer {
   readonly field: string
@@ -33,7 +34,7 @@ export interface ObjectLinks {
 
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
-/** Follow one embedded v17 type tree. Never interpret an absent tree as a known class. */
+/** Prefer embedded fields. Files without trees require an exact layout signature. */
 export async function readObjectLinks(
   source: ByteSource,
   file: SerializedFile,
@@ -50,9 +51,10 @@ export async function readObjectLinks(
   const object = file.objects.get(pathId)!
   const serialized = file.types[object.typeIndex]!
   assertOrigin(source, serialized.range)
-  if (file.formatVersion !== 17 || !file.hasTypeTree || !serialized.nodes)
-    throw new Error('Expected an embedded v17 type tree for PathID ' + pathId)
-  const root = objectLayout(serialized.nodes, serialized.range.offset, pathId)
+  const nodes = file.hasTypeTree ? serialized.nodes : knownLayout(file, serialized)
+  if (file.formatVersion !== 17 || !nodes)
+    throw new Error('Expected an embedded or recognized v17 type tree for PathID ' + pathId)
+  const root = objectLayout(nodes, serialized.range.offset, pathId)
   const little = file.littleEndian
   const end = range.offset + range.length
   let cursor = range.offset

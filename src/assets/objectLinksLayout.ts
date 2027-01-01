@@ -1,7 +1,12 @@
 import type { TypeTreeNode } from './serialized'
 
+export type WireField = Pick<
+  TypeTreeNode,
+  'level' | 'type' | 'name' | 'byteSize' | 'metaFlags' | 'flags'
+>
+
 export interface FieldLayout {
-  readonly node: TypeTreeNode
+  readonly node: WireField
   readonly children: readonly FieldLayout[]
   readonly aligned: boolean
   /** Defined only for skippable, constant-stride regions with no links. */
@@ -16,7 +21,7 @@ for (const name of ['SInt64', 'UInt64', 'long long', 'unsigned long long', 'doub
   sizes.set(name, 8)
 
 /** Validate the special wire types before skipping any bytes of the object. */
-export function objectLayout(nodes: readonly TypeTreeNode[], offset: number, pathId: bigint) {
+export function objectLayout(nodes: readonly WireField[], offset: number, pathId: bigint) {
   let index = 0
   function fail(at: number, message: string): never {
     throw new Error(
