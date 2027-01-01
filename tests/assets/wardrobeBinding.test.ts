@@ -31,6 +31,40 @@ async function profile(version = '1.1.2', count = 1) {
   ])
 }
 
+it('binds a line by renderer identity with its own points, width, gradient and material slots', async () => {
+  const scene = await read({ layout: 'outline', line: true })
+  expect(scene.parts).toHaveLength(3)
+  expect(scene.lines).toHaveLength(1)
+  const component = bindMakerWardrobe(scene).components[0]
+  if (component?.kind !== 'accessory') throw new Error('Expected accessory')
+  expect(component.renderers.rendNormal[0]).toBe(scene.lines[0])
+  expect(scene.lines[0]).toMatchObject({
+    kind: 'line',
+    enabled: true,
+    rig: { rendererId: 120n, gameObjectId: 1n, transformId: parent, materials: [null, 21n] },
+    positions: [
+      [0, 0, 1],
+      [1, -1, 2],
+    ],
+    worldSpace: false,
+    loop: true,
+    widthMultiplier: 0.5,
+    widthCurve: { keys: [{ time: 0, value: 1, inSlope: 0.25, outSlope: 2 }] },
+    gradient: { mode: 1, colors: 2, alphas: 3 },
+    cornerVertices: 1,
+    capVertices: 2,
+    alignment: 0,
+    textureMode: 3,
+  })
+  expect(scene.lines[0]!.gradient.stops[1]).toEqual({
+    rgba: [1, 0.5, -1, 1],
+    colorTime: 3,
+    alphaTime: 40003,
+  })
+  for (const line of ['owner', 'material', 'gradient'] as const)
+    await expect(read({ layout: 'outline', line })).rejects.toThrow('LineRenderer ' + line)
+})
+
 it('keeps script positions across profiles and separates the saved schema from the loaded fields', async () => {
   const scene = await read(
     { layout: 'options' },

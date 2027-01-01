@@ -154,7 +154,8 @@ export function readWardrobeControllers(
     targets.GameObject.add(node.gameObjectId)
     targets.Transform.add(node.id)
     for (const c of node.components)
-      if (c?.classId === 23 || c?.classId === 137) targets.Renderer.add(c.pathId)
+      if (c?.classId === 23 || c?.classId === 137 || c?.classId === 120)
+        targets.Renderer.add(c.pathId)
   }
   function decode(script: ScriptReference, data: ObjectFields, keys: ReadonlyMap<string, string>) {
     if (script.kind !== 'local') return { kind: 'unresolved' } as const

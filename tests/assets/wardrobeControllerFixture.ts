@@ -1,5 +1,6 @@
 import { words } from './archive'
 import { treeBuilder } from './linkedBundle'
+import { lineFixture } from './lineFixture'
 import { prefabFixture } from './prefabFixture'
 import { child, parent, renderer, second } from './rigFixture'
 import { floats, label, pointer } from './sceneFixture'
@@ -8,6 +9,7 @@ type Layout = 'options' | 'sleeves' | 'accessory' | 'outline' | 'hair' | 'implan
 
 interface Controller {
   layout: Layout
+  line?: true | 'owner' | 'material' | 'gradient'
   assembly?: string
   namespace?: string
   owner?: bigint
@@ -141,7 +143,13 @@ export function controllerFixture(...specs: Controller[]) {
         array('acsDefColor', 1)
         color('data', 3)
       } else if (layout !== 'other') {
-        links('rendNormal', [23n, second])
+        if (spec.line) {
+          const line = lineFixture(spec.line === true ? undefined : spec.line)
+          const id = 120n + BigInt(i)
+          objects.push({ id, index: classes.push(line.type) - 1, data: line.data })
+          ids.push(id)
+          links('rendNormal', [id, second])
+        } else links('rendNormal', [23n, second])
         for (const k of [1, 2, 3]) {
           flag('useColor0' + k, k % 2)
           color('defColor0' + k)

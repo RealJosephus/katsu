@@ -21,7 +21,13 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
     },
     {
       name: 'abdata/items/wardrobe.bundle',
-      bytes: Buffer.from(controllerFixture({ layout: 'sleeves' }, { layout: 'implant' })),
+      bytes: Buffer.from(
+        controllerFixture(
+          { layout: 'sleeves' },
+          { layout: 'implant' },
+          { layout: 'outline', line: true },
+        ),
+      ),
       method: 8,
     },
   ]).bytes
@@ -90,6 +96,16 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
       const r = index.resolve({ guid: 'closet', category: 105, slot }).candidates[0]!
       const { scene, binding, materialTexture, bind } = await source.prefab(r, signal)
       const { components, issues, options } = bind()
+      if (slot === 5) {
+        const accessory = components[2]
+        if (
+          accessory?.kind !== 'accessory' ||
+          scene.lines.length !== 1 ||
+          accessory.renderers.rendNormal[0] !== scene.lines[0] ||
+          scene.lines[0]!.gradient.stops[1]?.alphaTime !== 40003
+        )
+          throw new Error('Lost line renderer binding')
+      }
       const active = components.map((entry) => {
         if (entry?.kind !== 'clothes') return null
         const request = {
@@ -149,11 +165,12 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
   expect(result).toEqual([
     {
       key: 'items/coat.prefab',
-      active: [[0, 2, true, 'objSleeves03'], null],
+      active: [[0, 2, true, 'objSleeves03'], null, null],
       issues: [[1, 'missing']],
       scripts: [
         [controllerId.toString(), 4, 'clothes', ['901', 'null', '23', '901']],
         [(controllerId - 1n).toString(), 5, 'implant', null],
+        [(controllerId - 2n).toString(), 6, 'accessory', null],
       ],
       pixels: [[0, 248, 0, 0, 0, 0, 0, 0], Array(16).fill([255, 0, 0, 255]).flat()],
       materials: [

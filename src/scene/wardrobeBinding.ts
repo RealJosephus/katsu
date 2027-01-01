@@ -1,7 +1,8 @@
 import type { KKProfile } from '../assets/kkProfile'
+import type { PrefabLine } from '../assets/lineRenderer'
 import type { WardrobeBehaviour } from '../assets/wardrobeControllers'
 import { evaluateGarmentOptions, type GarmentOptions } from './garmentOptions'
-import type { PrefabScene } from './unity'
+import type { PrefabPart, PrefabScene } from './unity'
 
 const implantPlugin = 'com.rclcircuit.bepinex.modboneimplantor'
 
@@ -11,7 +12,10 @@ interface BindingIssue {
   readonly reason: 'missing' | 'ambiguous' | 'version' | 'opaque' | 'unresolved' | 'unsupported'
 }
 
-type Scene = PrefabScene & { readonly behaviours: readonly WardrobeBehaviour[] }
+type Scene = PrefabScene & {
+  readonly behaviours: readonly WardrobeBehaviour[]
+  readonly lines: readonly PrefabLine[]
+}
 type Clothes = Extract<WardrobeBehaviour['controller'], { kind: 'clothes' }>
 
 function clothesFields(controller: Clothes) {
@@ -34,7 +38,10 @@ function clothesFields(controller: Clothes) {
  * source record and component position even if a plugin is unavailable. */
 export function bindMakerWardrobe(scene: Scene, profile?: KKProfile) {
   if (profile && profile.host !== 'Koikatu') throw new Error('Expected a Koikatu Maker profile')
-  const parts = new Map(scene.parts.map((p) => [p.rig.rendererId, p]))
+  const parts = new Map<bigint, PrefabPart | PrefabLine>(
+    scene.parts.map((p) => [p.rig.rendererId, p]),
+  )
+  for (const line of scene.lines) parts.set(line.rig.rendererId, line)
   const issues: BindingIssue[] = []
   function part(id: bigint | null) {
     if (id === null) return null

@@ -8,6 +8,7 @@ import {
 } from '../io/source'
 import type { SerializedObject } from '../assets/serialized'
 import { readMaterialSet } from '../assets/material'
+import { readPrefabLines } from '../assets/lineRenderer'
 import { readWardrobeControllers } from '../assets/wardrobeControllers'
 import type { UnityDecoder } from '../assets/unity'
 import {
@@ -17,7 +18,7 @@ import {
 } from '../assets/bundleObject'
 import { readPrefabScene } from './unity'
 
-const componentClasses = new Set([1, 4, 23, 33, 114, 115, 137])
+const componentClasses = new Set([1, 4, 23, 33, 114, 115, 120, 137])
 
 /** Raw UnityFS blocks are contiguous. Gather only the selected entry's
  * small component ranges in file order. Follow actual pointers as usual,
@@ -78,12 +79,14 @@ export async function readWardrobePrefab(
     const { binding, preload } = await resolveBundleEntry(stream, file, name, 1, signal, selection)
     const input = await componentSource(source, bundle, preload, signal)
     const scene = await readPrefabScene(input, file, binding.pathId, signal)
+    const lines = await readPrefabLines(input, file, scene.hierarchy, signal)
     const behaviours = await readWardrobeControllers(input, file, scene.hierarchy, signal)
     function* slots() {
       for (const part of scene.parts) yield* part.rig.materials
+      for (const line of lines) yield* line.rig.materials
     }
     const surfaces = await readMaterialSet(input, file, slots(), signal)
-    return { ...scene, ...surfaces, behaviours }
+    return { ...scene, ...surfaces, behaviours, lines }
   } finally {
     stream.clearCache()
   }
