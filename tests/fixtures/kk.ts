@@ -35,9 +35,9 @@ export function samplePreview() {
   )
 }
 
-export function sampleCoordinate(sun = false) {
+export function sampleCoordinate(sun = false, clothes?: Uint8Array) {
   return join(
-    sized(encode({ version: sun ? '0.0.2' : '0.0.1', parts: Array(9).fill({ id: 0 }) })),
+    sized(clothes ?? encode({ version: sun ? '0.0.2' : '0.0.1', parts: Array(9).fill({ id: 0 }) })),
     sized(encode({ version: '0.0.2', parts: Array(20).fill({ type: 120, id: 0 }) })),
     Uint8Array.of(0),
     sized(encode({ version: '0.0.0' })),
@@ -51,6 +51,7 @@ export function sampleCard(
   status?: Uint8Array,
   faceFields?: Record<string, unknown>,
   bodyFields?: Record<string, unknown>,
+  coordinates?: readonly Uint8Array[],
 ) {
   const preview = samplePreview()
   const sun = edition === 'KKS'
@@ -93,7 +94,7 @@ export function sampleCard(
   const outfit = sampleCoordinate(sun)
   const blocks: [string, string, Uint8Array][] = [
     ['Custom', '0.0.0', custom],
-    ['Coordinate', '0.0.0', encode([outfit])],
+    ['Coordinate', '0.0.0', encode(coordinates ?? [outfit])],
     ['Parameter', '0.0.5', encode({ version: '0.0.5', sex: 1, firstname: 'Sample' })],
     ['Status', '0.0.0', status ?? encode({ version: '0.0.0', coordinateType: 0 })],
   ]

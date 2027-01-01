@@ -48,6 +48,7 @@ export interface Asset {
   readonly fields: readonly Field[]
   readonly sections: readonly string[]
   readonly makerSex?: 0 | 1
+  readonly coordinateType?: number
   readonly eyesShaking?: boolean
   readonly timeScales?: readonly TimelineTrack[]
   readonly timelineRoot?: Timeline['root']

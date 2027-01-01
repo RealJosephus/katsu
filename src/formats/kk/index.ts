@@ -2,6 +2,7 @@ import { span, subspan, type ByteSource, type Span } from '../../io/source'
 import { bodyLabels, faceLabels, pupilKeys, pupilLabels, type PupilKey } from './labels'
 import { browPatterns, eyePatterns, mouthPatterns, tongueState } from './patterns'
 import { skinColorFields } from './skinColors'
+import { garmentColorFields } from './garmentColors'
 import { PackedReader } from './pack'
 import { trackingFields, type LookField } from './tracking'
 import { editions, pngEnd } from './png'
@@ -40,6 +41,8 @@ export interface CharacterCard {
   readonly fields: readonly ShapeField[]
   readonly scalars: readonly ShapeField[]
   readonly skinColors: readonly ShapeField[]
+  readonly garmentColors: readonly ShapeField[]
+  readonly coordinateType?: number
   readonly pupils: readonly ShapeField[]
   readonly eyesShaking?: boolean
   readonly eyesShakingOffset?: number
@@ -58,7 +61,10 @@ async function statusFields(
   block: CardBlock,
   signal?: AbortSignal,
 ): Promise<
-  Pick<CharacterCard, 'expressions' | 'patterns' | 'tracking' | 'eyesShaking' | 'eyesShakingOffset'>
+  Pick<
+    CharacterCard,
+    'expressions' | 'patterns' | 'tracking' | 'eyesShaking' | 'eyesShakingOffset' | 'coordinateType'
+  >
 > {
   if (block.formatVersion !== '0.0.0' || block.length > 1024 * 1024) return opaqueStatus
   const bytes = await source.read(block.offset, block.length, signal)
@@ -70,6 +76,7 @@ async function statusFields(
   let eye: PatternField | undefined
   let mouth: PatternField | undefined
   let tongue: { value: number; offset: number } | undefined
+  let coordinateType: number | undefined
   let version = ''
   reader.map((key) => {
     if (key === 'version') {
@@ -78,7 +85,9 @@ async function statusFields(
     }
     const offset = reader.offset
     const tag = reader.peekTag()
-    if (key === 'eyebrowPtn' && tag < browPatterns.length) {
+    if (key === 'coordinateType' && tag < 7) {
+      coordinateType = reader.natural()
+    } else if (key === 'eyebrowPtn' && tag < browPatterns.length) {
       patterns.push({
         id: 'status.eyebrowPtn',
         label: 'Eyebrow pattern',
@@ -143,6 +152,7 @@ async function statusFields(
     expressions: fields.length === 3 ? fields : [],
     patterns,
     tracking: tracking.finish(),
+    ...(coordinateType !== undefined && { coordinateType }),
     ...shake,
   }
 }
@@ -398,6 +408,14 @@ export async function readCard(source: ByteSource, signal?: AbortSignal): Promis
   const tail = span(source, end, source.size - end)
   await checkTail(source, tail, signal)
   const maker = (edition === 'KK' || edition === 'KK SP') && version === '0.0.0'
+  const outfits = blocks.find((entry) => entry.name === 'Coordinate')!
+  const garmentColors =
+    maker && outfits.formatVersion === '0.0.0' && outfits.length <= 4 * 1024 * 1024
+      ? garmentColorFields(
+          await source.read(outfits.offset, outfits.length, signal),
+          outfits.offset,
+        )
+      : []
   const customData = customFields(
     await source.read(custom.offset, custom.length, signal),
     custom,
@@ -410,6 +428,7 @@ export async function readCard(source: ByteSource, signal?: AbortSignal): Promis
   )
   return {
     version: edition + ' ' + version,
+    garmentColors,
     ...customData,
     pupils: maker ? customData.pupils : [],
     foreground: maker ? customData.foreground : [],

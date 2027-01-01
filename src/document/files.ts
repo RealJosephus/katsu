@@ -118,9 +118,11 @@ async function parse(
             ...card.patterns,
             ...card.tracking,
             ...card.skinColors,
+            ...card.garmentColors,
           ],
           sections,
           ...(card.sex !== undefined && { makerSex: card.sex }),
+          ...(card.coordinateType !== undefined && { coordinateType: card.coordinateType }),
           ...(card.eyesShaking !== undefined && { eyesShaking: card.eyesShaking }),
         }
       }
