@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { headFixture, headMasks, selection } from '../tests/assets/headFixture'
+import { headFixture, headMasks, headPose, selection } from '../tests/assets/headFixture'
 import { faceCard, faceRecord } from '../tests/fixtures/facePreset'
 import { openRuntime } from './browser'
 
@@ -8,15 +8,31 @@ test('keeps the active prefab, expression targets and curve buffers together thr
 }) => {
   await openRuntime(page)
   const result = await page.evaluate(
-    async ({ masks, head, choices }) => {
+    async ({ masks, head, choices, pose }) => {
       const path = '/web/legacy/maker.js'
-      const { loadMakerHeadRig }: typeof import('../src/web/legacy/maker') = await import(path)
+      const { loadMakerHeadRig, mountMakerHead }: typeof import('../src/web/legacy/maker') =
+        await import(path)
       const source = new File([Uint8Array.from(head)], 'bo_head_50.unity3d')
       const axes = new File([Uint8Array.from(masks)], 'customshape.unity3d')
       const { signal } = new AbortController()
       const rows = []
+      const mounts = []
+      let nodes: import('../src/scene/makerPose').MakerNode[] = pose.map((n) => ({
+        ...n,
+        local: Float32Array.from(n.local),
+      }))
       for (const choice of choices) {
         const rig = await loadMakerHeadRig(axes, source, choice, signal)
+        const mounted = mountMakerHead(rig, nodes, 1, 0)
+        nodes = mounted.nodes
+        const part = mounted.renderers.get(rig.face.targets[1]!.rendererId)!
+        mounts.push([
+          mounted.root,
+          nodes.length,
+          nodes[mounted.joints.get('joint0')!]!.local[2],
+          part.geometry.bones,
+          part.expression === rig.face.targets[1],
+        ])
         const binding = rig.curves.bindings[0]!
         rows.push([
           rig.id,
@@ -46,15 +62,20 @@ test('keeps the active prefab, expression targets and curve buffers together thr
           failures.push(String(e))
         }
       }
-      return { rows, failures }
+      return { rows, failures, mounts }
     },
     {
       masks: [...headMasks()],
       head: [...headFixture()],
       choices: [selection(200), selection(201)],
+      pose: headPose(),
     },
   )
   const link = expect.objectContaining({ fileId: 1, pathId: -9007199254740995n })
+  expect(result.mounts).toEqual([
+    [64, 68, 0.25, [60, 61], true],
+    [64, 68, 0.75, [60, 61], true],
+  ])
   expect(result.rows).toEqual([
     [200, 200000, 1, 'joint0', true, 2, 200001, true, 3, true, true, 32, link],
     [201, 201000, 2, 'joint0', true, 3, 201001, true, 3, true, true, 32, link],

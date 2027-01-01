@@ -6,7 +6,7 @@ type Geometry = Omit<MakerMesh, 'surfaces'>
 
 /** A rigid part follows its renderer Transform. Express it with one joint
  * in the same GPU pipeline, preserving inverse-transpose normal handling. */
-export function wardrobeGeometry(part: PrefabPart, bones: readonly number[]): Geometry {
+export function wardrobeGeometry(part: PrefabPart<unknown>, bones: readonly number[]): Geometry {
   const { mesh, rig } = part
   const name = rig.nodes.get(rig.transformId)!.name
   const uv = mesh.uv[0]

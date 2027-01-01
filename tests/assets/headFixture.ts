@@ -32,6 +32,22 @@ export function selection(id: 200 | 201) {
   }
 }
 
+export function headPose() {
+  const node = (name: string, parent: number) => ({
+    name,
+    parent,
+    local: [0, 0, 0, 0, 0, 0, 1, 1, 1, 1],
+  })
+  return [
+    node('cf_j_hips', -1),
+    node('p_cf_head_bone', 0),
+    node('cf_J_N_FaceRoot', 1),
+    ...Array.from({ length: 59 }, (_, i) => node('joint' + (58 - i), 2)),
+    node('hair', 2),
+    node('socket', 62),
+  ]
+}
+
 // Each exported root owns a controller and three expression targets.
 // Both subtrees use exactly the same joint names and the same two meshes.
 export function headFixture(
@@ -115,7 +131,18 @@ export function headFixture(
           index: 1,
           data: Buffer.concat([
             pointer(object),
-            floats(0, 0, 0, 1, 1, 1, 0, 0, 0, 1),
+            floats(
+              0,
+              0,
+              parent === skeleton || transform === skeleton ? (id === 200 ? 0.25 : 0.75) : 0,
+              1,
+              1,
+              1,
+              0,
+              0,
+              0,
+              1,
+            ),
             words(children.length),
             ...children.map(pointer),
             pointer(parent),

@@ -9,7 +9,7 @@ import { extendWardrobePose } from './wardrobeImplants'
 
 type Accessory = Wardrobe['outfits'][number]['accessory']['parts'][number]
 type Movement = Readonly<Accessory['addMove'][number]>
-type Assignment = ReturnType<typeof assignWardrobeWeights>
+type Assignment = ReturnType<typeof assignWardrobeWeights<bigint | null>>
 
 export interface WardrobeMount {
   /** Number of transforms already in the character pose, including earlier garments. */

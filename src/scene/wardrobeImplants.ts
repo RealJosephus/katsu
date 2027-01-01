@@ -17,7 +17,7 @@ interface ImplantIssue {
  * A destination is a name in the original character skeleton. Only the
  * source Transform identity can identify a moved bone in a skin. */
 export function implantWardrobeBones(
-  scene: PrefabScene,
+  scene: PrefabScene<unknown>,
   target: MakerBoneList,
   processes: readonly BoneImplant[],
   firstNode: number,

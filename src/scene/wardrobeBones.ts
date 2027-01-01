@@ -4,7 +4,6 @@ import { implantWardrobeBones, type BoneImplant } from './wardrobeImplants'
 import { createWardrobeBounds, type WardrobeBounds } from './wardrobeBounds'
 import { wardrobeGeometry } from './wardrobeGeometry'
 
-type Skin = Extract<PrefabPart, { kind: 'skinned' }>
 type Target = Pick<MakerNode, 'name' | 'parent'>
 
 export interface MakerBoneList {
@@ -57,8 +56,8 @@ export function createMakerBoneList(
 
 /** Keep source PathIDs separate from Maker indices. Never compact missing
  * slots or rewrite the imported geometry. */
-export function assignWardrobeWeights(
-  scene: PrefabScene,
+export function assignWardrobeWeights<M>(
+  scene: PrefabScene<M>,
   target: MakerBoneList,
   processes: readonly BoneImplant[] = [],
   firstNode = target.nodeCount,
@@ -77,7 +76,7 @@ export function assignWardrobeWeights(
   }
   const visited = new Set<bigint>()
   const assigned = new Map<bigint, ReturnType<typeof assign>>()
-  function assign(part: Skin) {
+  function assign(part: Extract<PrefabPart<M>, { kind: 'skinned' }>) {
     const { rig } = part
     const node = nodes.get(rig.transformId)!
     const bones = rig.bones.map((id, slot) => {
