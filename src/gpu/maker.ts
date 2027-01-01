@@ -30,6 +30,8 @@ import { createSkinPipeline, skinVertexLayout, type SkinSource, type SkinPart } 
 import { checkVector } from './skinInput'
 import type { MakerSkinMaterial } from '../scene/makerSkin'
 import { createSkinBindings, createSkinLighting, type SkinBinding } from './makerSkin'
+import type { MakerGarmentMaterial } from '../scene/makerGarment'
+import { createGarmentBindings, createGarmentLighting, type GarmentBinding } from './makerGarment'
 import type { MakerSkinSource } from '../scene/makerSkinBase'
 import { createSkinPainter } from './makerSkinBase'
 import { createScreenShadows } from './makerLit'
@@ -81,6 +83,7 @@ export interface MakerSurface {
   /** Garments use main alpha in addition to the mask. Omit albedo only
    * for an unbound main slot (white for garments, clear for emblems). */
   readonly clothingCoverage?: MakerClothingCoverage
+  readonly garment?: MakerGarmentMaterial
   readonly skinCoverage?: MakerSkinCoverage
   readonly skin?: MakerSkinMaterial
   readonly tint: Color
@@ -133,6 +136,7 @@ interface Command {
     | Awaited<ReturnType<typeof bindIris>>
     | HairBinding
     | SkinBinding
+    | GarmentBinding
     | ItemBinding
     | { emblem: GPURenderPipeline; group: GPUBindGroup }
   indices: GPUBuffer
@@ -201,6 +205,7 @@ export async function createMakerRenderer(
   const animatedItems = new Set<number>()
   let hasCutouts = false
   let litEmblem = false
+  let litGarment = false
   let litSkin = false
   let paintSkin = false
   for (const [slot, mesh] of meshes.entries()) {
@@ -222,6 +227,7 @@ export async function createMakerRenderer(
       item,
       skinCoverage,
       clothingCoverage,
+      garment,
       skin: material,
       albedo,
       mask,
@@ -256,6 +262,11 @@ export async function createMakerRenderer(
           throw new Error('Missing or incompatible Maker skin inputs')
         litSkin = true
         if (material.base) paintSkin = true
+      }
+      if (garment) {
+        if (!mesh.basis || clothingCoverage?.kind !== 'garment' || !environment?.garment)
+          throw new Error('Missing or incompatible Maker garment inputs')
+        litGarment = true
       }
       const clip = clothingCoverage ?? skinCoverage
       if (clip) {
@@ -450,15 +461,16 @@ export async function createMakerRenderer(
     const hairSettings = hasHair ? environment?.hair : undefined
     const skinSettings = litSkin ? environment?.skin : undefined
     const itemSettings = hasItem ? environment?.item : undefined
+    const garmentSettings = litGarment ? environment?.garment : undefined
     // These are scene globals even when a model uses several programs.
-    const ink = skinSettings ?? itemSettings
+    const ink = skinSettings ?? itemSettings ?? garmentSettings
     const settings = ink ?? hairSettings
     if (settings) {
       const { lineWidth, quality } = settings
       if (
         lineWidth < 0 ||
         !Number.isFinite(Math.fround(lineWidth)) ||
-        [hairSettings, itemSettings].some(
+        [hairSettings, itemSettings, garmentSettings].some(
           (s) => s && (s.lineWidth !== lineWidth || s.quality !== quality),
         )
       )
@@ -468,8 +480,9 @@ export async function createMakerRenderer(
     if (hairSettings && environment) cameraData.set(makerRimColor(environment.ambientShadow), 32)
     if (ink && lighting) {
       if (
-        itemSettings &&
-        (itemSettings.line.length !== 4 || itemSettings.line.some((c, i) => ink.line[i] !== c))
+        [itemSettings, garmentSettings].some(
+          (s) => s && (s.line.length !== 4 || s.line.some((c, i) => ink.line[i] !== c)),
+        )
       )
         throw new RangeError('Inconsistent Maker line color')
       const controls = new Float32Array([
@@ -525,8 +538,8 @@ export async function createMakerRenderer(
     let initial: { buffer: GPUBuffer; view: GPUBindGroup } | undefined
     const noShadow = shadowGroup([0, 0, 0, 0], neutral, sampler)
     const screenShadows = settings || litEmblem ? createScreenShadows(device, neutral) : undefined
-    const [painter, hairPipelines, skinLighting, itemPipelines, emblemPipeline] = await Promise.all(
-      [
+    const [painter, hairPipelines, skinLighting, itemPipelines, emblemPipeline, garmentPipelines] =
+      await Promise.all([
         paintSkin ? createSkinPainter(device) : undefined,
         hasHair && screenShadows
           ? createHairPipelines(device, pipelines.camera, screenShadows.layout)
@@ -540,11 +553,17 @@ export async function createMakerRenderer(
         litEmblem && screenShadows
           ? createEmblemPipeline(device, pipelines.camera, pipelines.surface, screenShadows.layout)
           : undefined,
-      ],
-    )
+        litGarment && screenShadows
+          ? createGarmentLighting(device, pipelines.camera, pipelines.surface, screenShadows.layout)
+          : undefined,
+      ])
     const bindSkin =
       skinLighting && skinSettings
         ? createSkinBindings(device, skinLighting, skinSettings, buffer, own)
+        : undefined
+    const bindGarment =
+      garmentPipelines && garmentSettings
+        ? createGarmentBindings(device, garmentPipelines, garmentSettings, buffer, own)
         : undefined
     const bindItem =
       itemPipelines && itemSettings && environment
@@ -768,10 +787,14 @@ export async function createMakerRenderer(
         } else {
           if (mask || palette || layer === 'special')
             throw new Error('Incompatible Maker archive texture')
-          const anisotropy =
-            surface.skin && environment?.skin
-              ? makerAnisotropy(albedo.anisotropy ?? 1, environment.skin.quality)
-              : maxAnisotropy
+          const quality = surface.skin
+            ? skinSettings?.quality
+            : surface.garment
+              ? garmentSettings?.quality
+              : undefined
+          const anisotropy = quality
+            ? makerAnisotropy(albedo.anisotropy ?? 1, quality)
+            : maxAnisotropy
           const image = own(uploadMakerTexture(device, albedo, anisotropy))
           flags[18] = 1
           color = image.view
@@ -797,13 +820,13 @@ export async function createMakerRenderer(
             { binding: 5, resource: loaded?.sampler ?? sampler },
           ],
         })
+        let binding: Command['group'] = group
+        if (surface.skin) binding = bindSkin!(surface.skin, group, count)
+        else if (surface.garment) binding = bindGarment!(surface.garment, group)
+        else if (emblem && emblemPipeline) binding = { emblem: emblemPipeline, group }
         commands.push({
           part,
-          group: surface.skin
-            ? bindSkin!(surface.skin, group, count)
-            : emblem && emblemPipeline
-              ? { emblem: emblemPipeline, group }
-              : group,
+          group: binding,
           ...(cutout?.castShadows && {
             caster: shadowBinding(caster?.surfaceDepth, group),
           }),

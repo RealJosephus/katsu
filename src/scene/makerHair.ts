@@ -35,6 +35,7 @@ export interface MakerEnvironment extends MakerEyeEnvironment {
   readonly hair?: MakerHairSettings
   readonly skin?: MakerSkinSettings
   readonly item?: MakerLineSettings
+  readonly garment?: MakerLineSettings
 }
 
 /** Hair and items take the hue of the global shadow before the signed brightness
