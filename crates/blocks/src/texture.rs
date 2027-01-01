@@ -17,6 +17,7 @@ impl Format {
 
 pub(super) struct Texture {
     format: Format,
+    mask: bool,
     width: usize,
     height: usize,
 }
@@ -29,8 +30,8 @@ impl Texture {
         height: usize,
     ) -> Result<Self, Error> {
         let format = match kind {
-            1 => Format::Bc1,
-            3 => Format::Bc3,
+            1 | 0x101 => Format::Bc1,
+            3 | 0x103 => Format::Bc3,
             7 => Format::Bc7,
             _ => return Err(Error("Unsupported texture format", 0)),
         };
@@ -43,6 +44,7 @@ impl Texture {
         }
         Ok(Self {
             format,
+            mask: kind & 0x100 != 0,
             width,
             height,
         })
@@ -55,8 +57,8 @@ impl Texture {
         let stride = width.div_ceil(4);
         for (index, block) in input.chunks_exact(self.format.block_bytes()).enumerate() {
             match self.format {
-                Format::Bc1 => colors(block, true, &mut pixels),
-                Format::Bc3 => bc3(block, &mut pixels),
+                Format::Bc1 => colors(block, true, self.mask, &mut pixels),
+                Format::Bc3 => bc3(block, self.mask, &mut pixels),
                 Format::Bc7 => {
                     texture2ddecoder::decode_bc7_block(block, &mut pixels);
                     // The BC7 decoder packs BGRA, the worker exports RGBA.
@@ -83,7 +85,24 @@ impl Texture {
     }
 }
 
-fn colors(data: &[u8], bc1: bool, pixels: &mut [u32; 16]) {
+// Match the RGB palette measured on the D3D11 reference adapter for KK
+// coverage masks. The two sides of the clip threshold can be one unit
+// apart. Ordinary archive expansion retains its original interpolation.
+fn mask_mix(a: u32, b: u32, green: bool, midpoint: bool) -> u32 {
+    if green {
+        let weight = if midpoint { 513 } else { 321 };
+        (a * (1024 - weight) + b * weight + 512) >> 10
+    } else {
+        let (x, y) = (a >> 3, b >> 3);
+        if midpoint {
+            ((x + y) * 33) >> 3
+        } else {
+            ((2 * x + y) * 22) >> 3
+        }
+    }
+}
+
+fn colors(data: &[u8], bc1: bool, coverage: bool, pixels: &mut [u32; 16]) {
     // BC3 always uses the four-color palette, regardless of RGB565 endpoint order.
     let left = u32::from(u16::from_le_bytes([data[0], data[1]]));
     let right = u32::from(u16::from_le_bytes([data[2], data[3]]));
@@ -101,7 +120,12 @@ fn colors(data: &[u8], bc1: bool, pixels: &mut [u32; 16]) {
         let b = expand(right);
         color[0] |= a << out;
         color[1] |= b << out;
-        if transparent {
+        if coverage {
+            color[2] |= mask_mix(a, b, shift == 5, transparent) << out;
+            if !transparent {
+                color[3] |= mask_mix(b, a, shift == 5, false) << out;
+            }
+        } else if transparent {
             color[2] |= ((a + b) / 2) << out;
         } else {
             color[2] |= ((2 * a + b) / 3) << out;
@@ -115,8 +139,8 @@ fn colors(data: &[u8], bc1: bool, pixels: &mut [u32; 16]) {
     }
 }
 
-fn bc3(data: &[u8], pixels: &mut [u32; 16]) {
-    colors(&data[8..], false, pixels);
+fn bc3(data: &[u8], coverage: bool, pixels: &mut [u32; 16]) {
+    colors(&data[8..], false, coverage, pixels);
     let mut alpha = [0u32; 8];
     alpha[0] = u32::from(data[0]);
     alpha[1] = u32::from(data[1]);

@@ -296,6 +296,7 @@ export async function readWardrobeTexture(
   compressed: boolean,
   signal?: AbortSignal,
   selection?: BundleObjectRef,
+  sampling?: 'kkMask',
 ) {
   const { stream, file, ordinal } = await openSerializedBundle(source, decode, signal)
   try {
@@ -303,11 +304,14 @@ export async function readWardrobeTexture(
     const binding = await resolveBundleObject(stream, file, name, 28, signal, selection)
     const fields = await readObjectFields(stream, file, binding.pathId, signal, 'image data')
     const image = readImage(fields, name, 'wardrobe')
+    const unpack: ExpandMakerTexture = sampling
+      ? (format, bytes, width, height) => expand(format, bytes, width, height, sampling)
+      : expand
     const texture = await pixelsFor(
       stream,
       name,
       image,
-      compressed && image.blockAligned ? undefined : expand,
+      compressed && image.blockAligned ? undefined : unpack,
       signal,
     )
     signal?.throwIfAborted()

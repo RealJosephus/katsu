@@ -100,6 +100,7 @@ export type Request =
       source: Snapshot
       name: string
       compressed: boolean
+      sampling?: 'kkMask'
       selection?: BundleObjectRef
     }
   | { kind: 'makerTracking'; source: Snapshot }
@@ -241,6 +242,7 @@ export async function execute(request: Request) {
         request.compressed,
         undefined,
         request.selection,
+        request.sampling,
       )
       return { kind: request.kind, object }
     }

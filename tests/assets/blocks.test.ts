@@ -160,6 +160,26 @@ it('preserves BC7 RGBA order and crops the last block of each row and column', a
   }
 })
 
+it('preserves the reference mask interpolation separately from archive colors', async () => {
+  const { texture } = await createDecoders(wasm)
+  // The green midpoint rounds up in this endpoint order, crossing the
+  // coverage threshold. The red and blue midpoints remain below it.
+  const three = Uint8Array.of(0, 0, 255, 255, 228, 228, 228, 228)
+  const four = Uint8Array.of(255, 255, 0, 0, 228, 228, 228, 228)
+  expect([...texture('bc1', three, 4, 1, 'kkMask').slice(8)]).toEqual([
+    127, 128, 127, 255, 0, 0, 0, 0,
+  ])
+  expect([...texture('bc1', three, 4, 1).slice(8)]).toEqual([127, 127, 127, 255, 0, 0, 0, 0])
+  expect([...texture('bc1', four, 4, 1, 'kkMask').slice(8)]).toEqual([
+    170, 175, 170, 255, 85, 80, 85, 255,
+  ])
+  const bc3 = Uint8Array.of(192, 111, 0, 0, 0, 0, 0, 0, ...three)
+  expect([...texture('bc3', bc3, 4, 1, 'kkMask').slice(8)]).toEqual([
+    85, 80, 85, 192, 170, 175, 170, 192,
+  ])
+  expect([...texture('bc3', bc3, 4, 1).slice(8)]).toEqual([85, 85, 85, 192, 170, 170, 170, 192])
+})
+
 it('bounds texture dimensions and requires an exact compressed payload before decoding', async () => {
   const { texture } = await createDecoders(wasm)
   const data = bc3Block(1, 2)

@@ -12,6 +12,7 @@ export type TextureDecoder = (
   packed: Uint8Array,
   width: number,
   height: number,
+  sampling?: 'kkMask',
 ) => Uint8Array<ArrayBuffer>
 
 /** Instantiate once per worker. The caller owns each returned block. */
@@ -75,7 +76,7 @@ export async function createDecoders(wasm: BufferSource) {
     )
   }
 
-  const texture: TextureDecoder = (format, packed, width, height) => {
+  const texture: TextureDecoder = (format, packed, width, height, sampling) => {
     if (format !== 'bc1' && format !== 'bc3' && format !== 'bc7')
       throw new RangeError('Unsupported texture format')
     if (
@@ -88,7 +89,8 @@ export async function createDecoders(wasm: BufferSource) {
       throw new RangeError('Invalid texture dimensions')
     checkInput(packed)
     const kind = format === 'bc1' ? 1 : format === 'bc3' ? 3 : 7
-    const input = texture_prepare(kind, packed.byteLength, width, height) >>> 0
+    const palette = sampling === 'kkMask' && kind !== 7 ? 0x100 : 0
+    const input = texture_prepare(kind | palette, packed.byteLength, width, height) >>> 0
     return consume(format, input, packed, width * height * 4)
   }
   return { block, texture }
