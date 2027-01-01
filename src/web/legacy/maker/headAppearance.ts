@@ -1,3 +1,4 @@
+import type { MakerIdle } from '../../../assets/makerIdle'
 import type { Workspace } from '../../../document/workspace'
 import { makerExpressionState, makerShapeState } from '../../../document/maker'
 import { bindForegroundControls } from '../../../document/makerForeground'
@@ -51,6 +52,7 @@ interface LibraryOptions {
   readonly config: File
   readonly compressed: boolean
   readonly quality: MakerLineSettings['quality']
+  readonly idle?: MakerIdle
 }
 
 // The original head references materials in other CABs. Both additional
@@ -69,7 +71,7 @@ const external = [
 /** Own one file selection, independent of any particular character.
  * Aborting its lifetime also invalidates candidates awaiting GPU upload. */
 export async function loadMakerHeadLibrary(
-  { archives: files, config, compressed, quality }: LibraryOptions,
+  { archives: files, config, compressed, quality, idle }: LibraryOptions,
   lifetime: AbortSignal,
 ) {
   lifetime.throwIfAborted()
@@ -232,11 +234,12 @@ export async function loadMakerHeadLibrary(
     const morph = bindMakerFace(face, meshes)
     const controls = bindMakerPatterns(face, meshes.length, expression, eyes)
     const curves = { body, head: rig.curves }
-    // Sample the face and its body proportions in the prefab's rest frame.
-    // The full character animator owns the parent joints above the socket.
+    // Sample body motion before applying the face and body proportions.
+    // Without an Animator this evaluates the prefab's rest frame.
     const headPose = createMakerPose(head.nodes, curves, [], {
       body: skeleton.body,
       sex: asset.makerSex,
+      ...(idle && { idle }),
     })
     return {
       asset,

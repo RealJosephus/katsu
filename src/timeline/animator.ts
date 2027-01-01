@@ -71,7 +71,11 @@ function pose(clip: TransformClip, time: number) {
 
 /** The object clock supplies elapsed seconds. Apply the state's rate and the
  * saved phase before wrapping, independently of presentation and seek order. */
-export function animatorSampler(state: AnimatorState, clip: TransformClip, normalizedTime: number) {
+export function animatorSampler(
+  state: Pick<AnimatorState, 'clipId' | 'loop' | 'range' | 'speed'>,
+  clip: TransformClip,
+  normalizedTime: number,
+) {
   assertOrigin(state.range, clip.range)
   if (clip.id !== state.clipId || clip.loop !== state.loop) throw new Error('Stale Animator clip')
   const start = binary32(clip.start),

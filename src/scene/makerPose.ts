@@ -1,6 +1,8 @@
 import type { MakerCurves } from '../assets/makerCurves'
+import type { MakerIdle } from '../assets/makerIdle'
 import { multiplyRotation, transformMatrix, type Quaternion } from '../assets/transforms'
 import { bindMakerProportions, type MakerProportions } from './makerProportions'
+import { bindMakerIdle, type MakerIdleTime } from './makerIdle'
 import { shapeInterval, shapeSampler, type ShapeFactors, type ShapeValues } from './shapeCurves'
 
 /** Parent-first local transforms in position, xyzw rotation, scale order. */
@@ -166,7 +168,7 @@ export function createMakerPose(
   nodes: readonly MakerNode[],
   curves: MakerCurves,
   calibration: readonly BodyResponse[],
-  proportions?: MakerProportions,
+  proportions?: MakerProportions & { readonly idle?: MakerIdle },
 ) {
   if (!nodes.length || nodes.length > 65536) throw new Error('Invalid Maker hierarchy')
   const basis = new Float64Array(nodes.length * 10)
@@ -185,6 +187,7 @@ export function createMakerPose(
     return offsets.get(name)
   }
   const source = proportions && bindMakerProportions(nodes, curves.body, proportions)
+  const animate = proportions?.idle && bindMakerIdle(nodes, proportions.idle)
   const seen = new Set<string>()
   const drives = calibration
     .map((response) => {
@@ -211,10 +214,12 @@ export function createMakerPose(
   const face = Array.from(masks, ([name, axes]) => ({ name, axes, offset: unique(name) }))
   const sampleBody = shapeSampler(curves.body, source ? 'single' : 'continuous'),
     sampleHead = shapeSampler(curves.head)
-  return (values: ShapeValues, widthLast = false) => {
+  return (values: ShapeValues, widthLast = false, time?: MakerIdleTime) => {
+    if (!!animate !== !!time) throw new Error('Inconsistent Maker animation time')
     const body = sampleBody(values, widthLast)
     const head = sampleHead(values)
     const local = basis.slice()
+    if (animate && time) animate(local, time)
     for (const { response, offset, shared } of drives) {
       if (offset === undefined) continue
       const amount = values[shared && widthLast ? 22 : response.control]!

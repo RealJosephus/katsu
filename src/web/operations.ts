@@ -31,6 +31,7 @@ import { readMakerGaze } from '../assets/makerGaze'
 import { readMakerFace } from '../assets/makerFace'
 import { readMakerHeadRig, type MakerHeadSelection } from '../scene/makerHead'
 import { readMakerSkeleton } from '../scene/makerSkeleton'
+import { readMakerIdle } from '../assets/makerIdle'
 import { readMakerBodyTongue } from '../scene/makerBodyTongue'
 import { readMakerFaceTemplate } from '../scene/makerFaceTemplate'
 import { readKKProfile, type PluginHost } from '../assets/kkProfile'
@@ -96,6 +97,7 @@ export type Request =
     }
   | { kind: 'makerCurves'; source: Snapshot; base: Snapshot; head: Snapshot }
   | { kind: 'makerSkeleton'; source: Snapshot }
+  | { kind: 'makerIdle'; source: Snapshot; poses: Snapshot }
   | { kind: 'makerBodyTongue'; source: Snapshot; sex: 0 | 1; compressed: boolean }
   | { kind: 'makerPreset'; source: Snapshot; sex: 0 | 1 }
   | { kind: 'makerFaceFeatures'; source: Snapshot }
@@ -450,6 +452,15 @@ export async function execute(request: Request) {
         { compressed: request.compressed, expand: decodeTexture },
       )
       return { kind: request.kind, tongue }
+    }
+    case 'makerIdle': {
+      const { poses } = request
+      const idle = await readMakerIdle(
+        blobSource(source.blob, source.token, source.version),
+        blobSource(poses.blob, poses.token, poses.version),
+        decodeUnityBlock,
+      )
+      return { kind: request.kind, idle }
     }
     case 'makerSkeleton': {
       const skeleton = await readMakerSkeleton(

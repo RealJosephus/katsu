@@ -25,14 +25,19 @@ function component(file: SerializedFile, owner: ObjectLinks, type: number) {
 }
 
 // Do not infer the motion from a controller's first clip or an asset name.
-function singleState(f: ObjectFields) {
+export function defaultAnimatorMotion(f: ObjectFields, graph: 'single' | 'selector') {
   function one(field: string) {
     if (f.count(field) !== 1) throw new Error('Expected a single entry at ' + field)
     return field + '[0].data.'
   }
   const layer = one('m_Controller.m_LayerArray')
   const machine = one('m_Controller.m_StateMachineArray')
-  const state = one(machine + 'm_StateConstantArray')
+  const states = machine + 'm_StateConstantArray'
+  const count = f.count(states)
+  const selected = f.uint(machine + 'm_DefaultState')
+  if ((graph === 'single' && count !== 1) || selected >= count)
+    throw new Error('Invalid Animator default state at ' + f.links.pathId)
+  const state = states + '[' + selected + '].data.'
   const tree = one(state + 'm_BlendTreeConstantArray')
   const node = one(tree + 'm_NodeArray')
   const indices = f.words(state + 'm_BlendTreeConstantIndexArray', 'int')
@@ -41,7 +46,6 @@ function singleState(f: ObjectFields) {
     f.uint(layer + 'm_StateMachineMotionSetIndex') ||
     f.count(layer + 'm_SkeletonMask.data.m_Data') ||
     f.flag(layer + 'm_IKPass') ||
-    f.uint(machine + 'm_DefaultState') ||
     f.uint(machine + 'm_MotionSetCount') !== 1 ||
     f.count(machine + 'm_AnyStateTransitionConstantArray') ||
     f.count(state + 'm_TransitionConstantArray') ||
@@ -84,6 +88,51 @@ function avatarPaths(f: ObjectFields) {
   return paths
 }
 
+function animatorObject(
+  source: ByteSource,
+  file: SerializedFile,
+  id: bigint,
+  type: number,
+  name: string,
+  signal?: AbortSignal,
+) {
+  const record = file.objects.get(id)
+  const t = record && file.types[record.typeIndex]
+  if (record?.classId !== type || t?.classId !== type || t.nodes?.[0]?.type !== name)
+    throw new Error('Expected ' + name + ' at PathID ' + id)
+  return readObjectFields(source, file, id, signal)
+}
+
+/** An Animator and Avatar are local to the prefab. A controller assigned
+ * by the player may belong to a different serialized file. */
+export async function readAnimatorRig(
+  source: ByteSource,
+  file: SerializedFile,
+  gameObjectId: bigint,
+  signal?: AbortSignal,
+) {
+  const owner = await animatorObject(source, file, gameObjectId, 1, 'GameObject', signal)
+  const transformId = component(file, owner.links, 4)
+  const animatorId = component(file, owner.links, 95)
+  const animator = await animatorObject(source, file, animatorId, 95, 'Animator', signal)
+  if (reference(animator.links, 'm_GameObject', 'GameObject') !== gameObjectId)
+    throw new Error('Mismatched Animator owner at ' + animatorId)
+  if (!animator.flag('m_HasTransformHierarchy') || animator.int('m_UpdateMode') !== 0)
+    throw new Error('Unsupported Animator transform or update mode at ' + animatorId)
+  const avatarId = reference(animator.links, 'm_Avatar', 'Avatar')
+  const avatar = await animatorObject(source, file, avatarId, 90, 'Avatar', signal)
+  return {
+    gameObjectId,
+    transformId,
+    animatorId,
+    avatarId,
+    range: animator.links.range,
+    enabled: animator.flag('m_Enabled', 'UInt8'),
+    paths: avatarPaths(avatar),
+    animator,
+  }
+}
+
 /** Resolve one generic, single-state Animator with an explicit Transform hierarchy.
  * Preserve object identity even when multiple prefabs reuse the same controller. */
 export async function readAnimatorState(
@@ -92,43 +141,24 @@ export async function readAnimatorState(
   gameObjectId: bigint,
   signal?: AbortSignal,
 ) {
-  function object(id: bigint, type: number, name: string) {
-    const record = file.objects.get(id)
-    const t = record && file.types[record.typeIndex]
-    if (record?.classId !== type || t?.classId !== type || t.nodes?.[0]?.type !== name)
-      throw new Error('Expected ' + name + ' at PathID ' + id)
-    return readObjectFields(source, file, id, signal)
-  }
-  const owner = await object(gameObjectId, 1, 'GameObject')
-  const transformId = component(file, owner.links, 4)
-  const animatorId = component(file, owner.links, 95)
-  const animator = await object(animatorId, 95, 'Animator')
-  if (reference(animator.links, 'm_GameObject', 'GameObject') !== gameObjectId)
-    throw new Error('Mismatched Animator owner at ' + animatorId)
-  if (
-    animator.flag('m_ApplyRootMotion') ||
-    !animator.flag('m_HasTransformHierarchy') ||
-    animator.int('m_UpdateMode') !== 0
-  )
-    throw new Error('Unsupported Animator transform or update mode at ' + animatorId)
+  const { animator, ...rig } = await readAnimatorRig(source, file, gameObjectId, signal)
+  if (animator.flag('m_ApplyRootMotion'))
+    throw new Error('Unsupported Animator transform or update mode at ' + rig.animatorId)
   const controllerId = reference(animator.links, 'm_Controller', 'RuntimeAnimatorController')
-  const avatarId = reference(animator.links, 'm_Avatar', 'Avatar')
-  const controller = await object(controllerId, 91, 'AnimatorController')
-  const state = singleState(controller)
-  const avatar = await object(avatarId, 90, 'Avatar')
+  const controller = await readAnimatorController(source, file, controllerId, signal)
+  const state = defaultAnimatorMotion(controller, 'single')
   if (file.objects.get(state.clipId)?.classId !== 74)
     throw new Error('Expected AnimationClip at ' + state.clipId)
-  return {
-    gameObjectId,
-    transformId,
-    animatorId,
-    controllerId,
-    avatarId,
-    range: animator.links.range,
-    enabled: animator.flag('m_Enabled', 'UInt8'),
-    paths: avatarPaths(avatar),
-    ...state,
-  }
+  return { ...rig, controllerId, ...state }
+}
+
+export async function readAnimatorController(
+  source: ByteSource,
+  file: SerializedFile,
+  id: bigint,
+  signal?: AbortSignal,
+) {
+  return animatorObject(source, file, id, 91, 'AnimatorController', signal)
 }
 
 export type AnimatorState = Awaited<ReturnType<typeof readAnimatorState>>

@@ -94,7 +94,7 @@ function bindings(f: ObjectFields, paths: ReadonlyMap<number, string>, size: num
 export async function readTransformClip(
   source: ByteSource,
   file: SerializedFile,
-  state: AnimatorState,
+  state: Pick<AnimatorState, 'clipId' | 'paths' | 'range' | 'loop'>,
   signal?: AbortSignal,
 ) {
   assertOrigin(source, state.range)

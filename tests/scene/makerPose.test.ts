@@ -30,6 +30,11 @@ const curves: MakerCurves = {
 }
 const vector = () => new Float32Array(96).fill(0.5)
 
+it('rejects an animation clock on a rest pose', () => {
+  const pose = createMakerPose(nodes, curves, [])
+  expect(() => pose(vector(), false, { normalized: 0 })).toThrow('animation time')
+})
+
 it('reconstructs from neutral with additive translations, multiplicative scales and face rotation', () => {
   const pose = createMakerPose(nodes, curves, [drive('root', 0), drive('root', 2)])
   const v = vector()

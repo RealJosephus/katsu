@@ -36,6 +36,8 @@ export { WardrobeIndex } from '../../assets/wardrobeIndex'
 export { createMakerBoneList, type MakerBoneList } from '../../scene/wardrobeBones'
 export { mountMakerHead } from '../../scene/makerHeadMount'
 export type { MakerSkeleton } from '../../scene/makerSkeleton'
+export type { MakerIdle } from '../../assets/makerIdle'
+export { bindMakerIdle, type MakerIdleTime } from '../../scene/makerIdle'
 export { bindMakerFaceLines } from '../../scene/makerFaceLines'
 export { makerFaceSource } from '../../scene/makerFaceBase'
 export { bindMakerHeadSkin } from '../../scene/makerHeadSkin'
@@ -627,6 +629,17 @@ export async function loadMakerEyes(
   )
   signal.throwIfAborted()
   return textures
+}
+
+export async function loadMakerIdle(base: File, poses: File, signal: AbortSignal) {
+  if (base.name !== 'oo_base.unity3d' || poses.name !== 'custompose.unity3d')
+    throw new Error('Select the Maker base and pose archives')
+  const { idle } = await run(
+    { kind: 'makerIdle', source: snapshot(base), poses: snapshot(poses) },
+    signal,
+  )
+  signal.throwIfAborted()
+  return idle
 }
 
 export async function loadMakerSkeleton(base: File, signal: AbortSignal) {

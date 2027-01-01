@@ -1,0 +1,111 @@
+import { expect, it } from 'vitest'
+import { readTransformClip } from '../../src/assets/animationClip'
+import {
+  defaultAnimatorMotion,
+  readAnimatorController,
+  readAnimatorRig,
+  readAnimatorState,
+} from '../../src/assets/animator'
+import { makerAnimationPaths } from '../../src/assets/makerIdle'
+import { readSerializedFile } from '../../src/assets/serialized'
+import { crc32 } from '../../src/io/crc32'
+import { memorySource } from '../../src/io/source'
+import { bindMakerIdle } from '../../src/scene/makerIdle'
+import { animationId, animatorFile } from '../fixtures/animator'
+
+const local = Float32Array.of(0, 0, 0, 0, 0, 0, 1, 1, 1, 1)
+const nodes = [
+  { name: 'p_cf_body_bone', parent: -1, local },
+  { name: 'Arm', parent: 0, local },
+  { name: 'Tip', parent: 1, local },
+  { name: 'Tip', parent: 0, local },
+]
+
+async function controller(selected: number, transitions = false) {
+  const poses = memorySource(animatorFile({ selected, transitions }), 'poses')
+  const file = await readSerializedFile(poses)
+  const fields = await readAnimatorController(poses, file, 14n)
+  return { poses, file, fields }
+}
+
+async function motion() {
+  const base = memorySource(animatorFile({ motion: true, unassigned: true }), 'base')
+  const rig = await readAnimatorRig(base, await readSerializedFile(base), 10n)
+  const { poses, file, fields } = await controller(1)
+  const state = {
+    ...defaultAnimatorMotion(fields, 'selector'),
+    controllerId: 14n,
+    range: fields.links.range,
+  }
+  const clip = await readTransformClip(poses, file, { ...state, paths: rig.paths })
+  return { state, clip, body: { avatarId: rig.avatarId, range: rig.range } }
+}
+
+it('selects the default state independently of the clip slot and keeps single-state readers strict', async () => {
+  const { fields, poses, file } = await controller(0)
+  expect(defaultAnimatorMotion(fields, 'selector')).toMatchObject({
+    hash: 123,
+    speed: 2,
+    clipId: animationId,
+    index: 1,
+  })
+  await expect(readAnimatorState(poses, file, 10n)).rejects.toThrow('default state')
+  const invalid = await controller(2)
+  expect(() => defaultAnimatorMotion(invalid.fields, 'selector')).toThrow('default state')
+  const transition = await controller(1, true)
+  expect(() => defaultAnimatorMotion(transition.fields, 'selector')).toThrow('state graph')
+})
+
+it('fills absent Avatar entries from complete UTF-8 paths, rejecting ambiguity and broken ancestry', () => {
+  const hierarchy = [
+    { id: 8n, parent: null, name: 'Root' },
+    { id: 5n, parent: 8n, name: 'Arm' },
+    { id: 2n, parent: 5n, name: 'Tip' },
+  ]
+  const hash = crc32(new TextEncoder().encode('Arm/Tip'))
+  const avatar = new Map([
+    [0, ''],
+    [17, 'Other'],
+  ])
+  const { paths, present } = makerAnimationPaths(hierarchy, avatar)
+  expect(paths.get(hash)).toBe('Arm/Tip')
+  expect(avatar.has(hash)).toBe(false)
+  expect(paths.get(17)).toBe('Other')
+  expect(present.has(17)).toBe(false)
+  expect(present.has(hash)).toBe(true)
+  expect(() => makerAnimationPaths([], avatar)).toThrow('hierarchy')
+  expect(() => makerAnimationPaths(hierarchy.slice(1), avatar)).toThrow('hierarchy')
+  expect(() => makerAnimationPaths(hierarchy, new Map([[hash, 'Other']]))).toThrow('Ambiguous')
+  expect(() =>
+    makerAnimationPaths([...hierarchy, { id: 4n, parent: 5n, name: 'Tip' }], avatar),
+  ).toThrow('Ambiguous')
+})
+
+it('animates only the relative body path, preserving sibling transforms across seeks and loops', async () => {
+  const idle = await motion()
+  expect(idle.state).toMatchObject({ hash: 0xfcba35e7, speed: 0.5, index: 1 })
+  expect(idle.body.range.token).toBe('base')
+  expect(idle.clip.range.token).toBe('poses')
+  const apply = bindMakerIdle(nodes, idle)
+  const out = new Float64Array(40).fill(17)
+  apply(out, { normalized: 0.5 })
+  const middle = out.slice()
+  expect([...out.slice(20, 30)]).toEqual([0.5, 3, 5.5, 0, 1, 0, 0, 1, 2, 3])
+  expect(out.slice(0, 20).every((x) => x === 17)).toBe(true)
+  expect(out.slice(30).every((x) => x === 17)).toBe(true)
+  apply(out, { normalized: 1 })
+  expect([...out.slice(20, 30)]).toEqual([0, 2, 4, 0, 0, 0, 1, 1, 2, 3])
+  apply(out, { elapsed: { numerator: 1n, denominator: 1n } })
+  expect(out).toEqual(middle)
+  expect(() => apply(out.subarray(1), { normalized: 0 })).toThrow('buffer')
+})
+
+it('rejects missing and ambiguous targets and a clip attributed to the prefab', async () => {
+  const idle = await motion()
+  expect(() => bindMakerIdle([nodes[0]!, nodes[3]!], idle)).toThrow('target')
+  expect(() => bindMakerIdle([...nodes, nodes[2]!], idle)).toThrow('target')
+  expect(() => bindMakerIdle([...nodes, nodes[0]!], idle)).toThrow('root')
+  expect(() =>
+    bindMakerIdle(nodes, { ...idle, clip: { ...idle.clip, range: idle.body.range } }),
+  ).toThrow('version')
+})

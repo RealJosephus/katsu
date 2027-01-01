@@ -77,6 +77,8 @@ export function animatorFile(
     frames?: number
     transitions?: boolean
     motion?: boolean
+    unassigned?: boolean
+    selected?: number
   } = {},
 ) {
   const node = one({
@@ -86,7 +88,7 @@ export function animatorFile(
     m_Mirror: flag(),
     m_ClipID: uint(options.slot ?? 1),
   })
-  const states = one({
+  const state = {
     m_NameID: uint(0xfcba35e7),
     m_Speed: float(0.5),
     m_SpeedParamID: uint(),
@@ -99,10 +101,17 @@ export function animatorFile(
     m_BlendTreeConstantIndexArray: array([primitive('int', words(0))]),
     m_BlendTreeConstantArray: one({ m_NodeArray: node }),
     m_TransitionConstantArray: array(options.transitions ? [uint(2)] : []),
-  })
+  }
+  const states =
+    options.selected === undefined
+      ? one(state)
+      : array([
+          group({ data: group({ ...state, m_NameID: uint(123), m_Speed: float(2) }) }),
+          group({ data: group(state) }),
+        ])
   const controller = group({
     m_StateMachineArray: one({
-      m_DefaultState: uint(),
+      m_DefaultState: uint(options.selected),
       m_MotionSetCount: uint(1),
       m_AnyStateTransitionConstantArray: array(),
       m_StateConstantArray: states,
@@ -161,7 +170,7 @@ export function animatorFile(
       {
         m_GameObject: ptr('GameObject', options.owner ?? 10n),
         m_Avatar: ptr('Avatar', 13n),
-        m_Controller: ptr('RuntimeAnimatorController', 14n),
+        m_Controller: ptr('RuntimeAnimatorController', options.unassigned ? 0n : 14n),
         m_ApplyRootMotion: flag(options.motion),
         m_HasTransformHierarchy: flag(true),
         m_UpdateMode: primitive('int', words(0)),
