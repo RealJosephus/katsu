@@ -100,7 +100,8 @@ export interface MakerSurface {
   /** Linear shadow color of a lit eye material, independent of face makeup. */
   readonly shadowColor?: Point
   readonly scaleOffset: Color
-  /** PNG in display row order or an archive texture starting at V=0. */
+  /** PNG in display row order or an archive texture starting at V=0.
+   * An unassigned nose slot uses transparent black. */
   readonly albedo?: Uint8Array | MakerTexture
   /** Effective filter after the scene quality override. */
   readonly maxAnisotropy?: number
@@ -720,7 +721,10 @@ export async function createMakerRenderer(
           throw new Error('Invalid Maker triangles')
         if (!Number.isFinite(queue) || (palette && albedo && layer !== 'frontHair'))
           throw new Error('Invalid Maker surface')
-        if ((layer === 'nose' || layer === 'eyelineShadow') && (!albedo || mask || palette))
+        if (
+          (layer === 'eyelineShadow' && !albedo) ||
+          ((layer === 'nose' || layer === 'eyelineShadow') && (mask || palette))
+        )
           throw new Error('Invalid Maker face layer')
         if (
           maxAnisotropy !== undefined &&
@@ -814,7 +818,7 @@ export async function createMakerRenderer(
           flags[18] = 1
           part.garmentBases ??= new Map()
           part.garmentBases.set(surfaceIndex, base.update)
-        } else if (!albedo && clothingCoverage?.kind === 'emblem') {
+        } else if (!albedo && (clothingCoverage?.kind === 'emblem' || layer === 'nose')) {
           // A new zero-initialized texture matches the transparent black default.
           clear ??= own(
             device.createTexture({ size: [1, 1], format: 'rgba8unorm', usage: sampled }),

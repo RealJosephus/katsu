@@ -67,6 +67,7 @@ for (const level of ['core', 'compatibility'] as const) {
             pane(0.6, { ...base, queue: 3100, tint: [0, 1, 0, 1] }),
             pane(0.4, { ...base, queue: 2750, tint: [0, 0, 1, 1] }),
             pane(0.5, { ...nose, indices: Uint32Array.of(0, 2, 1) }),
+            pane(0.5, { ...base, layer: 'nose' }),
           ]
           const renderer = await createMakerRenderer(device, 'rgba8unorm', parts)
           const target = device.createTexture({
@@ -111,6 +112,9 @@ for (const level of ['core', 'compatibility'] as const) {
             await draw(false, 1, 3),
             await draw(false, 1, 4),
             await draw(false, 5),
+            await draw(false, 6),
+            await draw(false, 2, 6),
+            await draw(false, 3, 6),
           ]
           renderer.updateEyelineShadow(0, [1, 0, 1, 1])
           frames.push(await draw(false, 0))
@@ -164,6 +168,9 @@ for (const level of ['core', 'compatibility'] as const) {
         Array(4).fill(green),
         Array(4).fill(blue),
         Array(4).fill(clear),
+        Array(4).fill(clear),
+        Array(4).fill(blue),
+        Array(4).fill(green),
         [red, clear, red, [0, 0, 0, 255]],
         [red, clear, red, green],
       ])
