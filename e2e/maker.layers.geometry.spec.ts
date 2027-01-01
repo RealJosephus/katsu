@@ -112,6 +112,10 @@ for (const level of ['core', 'compatibility'] as const) {
             await draw(false, 1, 4),
             await draw(false, 5),
           ]
+          renderer.updateEyelineShadow(0, [1, 0, 1, 1])
+          frames.push(await draw(false, 0))
+          renderer.updateEyelineShadow(0, white)
+          frames.push(await draw(false, 0))
           renderer.destroy()
           // A green mask adds one to the red tint. Check values on both
           // sides of unity after the display transfer and half-float store.
@@ -160,6 +164,8 @@ for (const level of ['core', 'compatibility'] as const) {
         Array(4).fill(green),
         Array(4).fill(blue),
         Array(4).fill(clear),
+        [red, clear, red, [0, 0, 0, 255]],
+        [red, clear, red, green],
       ])
     },
   )

@@ -11,6 +11,7 @@ import type { MakerEnvironment } from '../../../scene/makerHair'
 import { mountCameraSlots, type MakerCamOptions } from './slots'
 import { makerClip, makerCameraPosition, type MakerCamera } from '../../../scene/makerCamera'
 import { bindMakerCamera } from './camera'
+import { bindPreviewSkin } from './skinColors'
 import { bindPreviewLook, type MakerTracking } from './look'
 import type { SliderHighlight } from '../../../formats/kk/sliderHighlight'
 import type { MakerCurves } from '../../../assets/makerCurves'
@@ -39,6 +40,8 @@ export type MakerModel = (
   readonly calibration: readonly BodyResponse[]
   readonly meshes: readonly MakerMesh[]
   readonly face?: MakerFaceRig
+  /** Enable when both live skin bases and the upper eyeline pair are bound. */
+  readonly skinColors?: boolean
   readonly eyes?: {
     readonly catalog: MakerPatternCatalog
     readonly textures: ReadonlyMap<string, EyeTexture>
@@ -131,10 +134,13 @@ export async function mountMakerPreview(
   const context = canvas.getContext('webgpu')
   if (!context) throw new Error('Maker requires a WebGPU canvas')
   const format = navigator.gpu.getPreferredCanvasFormat()
+  const skinColors = model.skinColors
+    ? bindPreviewSkin(model.asset, workspace, model.meshes)
+    : undefined
   const renderer = await createMakerRenderer(
     device,
     format,
-    model.meshes,
+    skinColors?.meshes ?? model.meshes,
     signal,
     model.eyes?.textures,
     lighting,
@@ -187,6 +193,7 @@ export async function mountMakerPreview(
       canvas.hidden = true
       return
     }
+    const skinChanged = (dirty || !previous) && skinColors?.apply(renderer)
     const next = dirty || !previous ? makerShapeState(workspace) : previous
     dirty = false
     const unchanged =
@@ -222,6 +229,7 @@ export async function mountMakerPreview(
     }
     const eye = patterns?.eye
     if (
+      !skinChanged &&
       !eye?.animated &&
       eye === lastEye &&
       foreground === lastForeground &&
@@ -315,6 +323,7 @@ export async function mountMakerPreview(
     void device.lost.then((info) => fail(new Error('Maker device lost: ' + info.message)))
     return {
       eyeLight,
+      skinColors: skinColors?.fields,
       eyeMenu: model.eyes?.catalog.eyes,
       foreground: controls?.fields,
       pupils: pupilControls?.fields,

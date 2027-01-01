@@ -87,6 +87,7 @@ export interface MakerMesh extends SkinSource {
 
 interface Part {
   bases?: Map<number, (source: MakerSkinSource) => void>
+  eyelineShadow?: GPUBuffer
   slot: number
   skin: SkinPart
   mesh: MakerMesh
@@ -645,10 +646,15 @@ export async function createMakerRenderer(
           skinMask && own(uploadMakerTexture(device, skinMask.image, skinMask.maxAnisotropy))
         const coverage = loaded?.view ?? (await texture(mask, true))
         const colors = await texture(palette?.map, true)
+        const tintBuffer = buffer(
+          params,
+          GPUBufferUsage.UNIFORM | (layer === 'eyelineShadow' ? GPUBufferUsage.COPY_DST : 0),
+        )
+        if (layer === 'eyelineShadow') part.eyelineShadow = tintBuffer
         const group = device.createBindGroup({
           layout: pipelines.surface,
           entries: [
-            { binding: 0, resource: { buffer: buffer(params, GPUBufferUsage.UNIFORM) } },
+            { binding: 0, resource: { buffer: tintBuffer } },
             { binding: 1, resource: filtering },
             { binding: 2, resource: color },
             { binding: 3, resource: coverage },
@@ -948,7 +954,16 @@ export async function createMakerRenderer(
       if (!update) throw new Error('Missing Maker skin base')
       update(source)
     }
-    return { draw, drawShadows, updateSkin, destroy }
+    function updateEyelineShadow(slot: number, tint: Color) {
+      signal?.throwIfAborted()
+      if (disposed) throw new Error('Inactive Maker renderer')
+      const target = parts[slot]?.eyelineShadow
+      if (!target) throw new Error('Missing Maker eyeline shadow')
+      const color = Float32Array.from(tint)
+      checkVector(color, 4, 'eyeline shadow color')
+      queue.writeBuffer(target, 0, color)
+    }
+    return { draw, drawShadows, updateSkin, updateEyelineShadow, destroy }
   } catch (error) {
     destroy()
     throw error
