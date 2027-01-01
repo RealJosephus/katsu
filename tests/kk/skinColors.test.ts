@@ -2,7 +2,8 @@ import { encode } from '@msgpack/msgpack'
 import { expect, it } from 'vitest'
 import { inspectFile, prepareCopy, verifyCopy } from '../../src/document/files'
 import { matchesMakerAssembly } from '../../src/document/makerAssembly'
-import { bindSkinColors, linearSkinChannel } from '../../src/document/makerSkinColors'
+import { linearMakerChannel } from '../../src/document/makerColor'
+import { bindSkinColors } from '../../src/document/makerSkinColors'
 import { Workspace, changes } from '../../src/document/workspace'
 import { snapshot } from '../../src/io/patch'
 import { sampleCard } from '../fixtures/kk'
@@ -107,8 +108,8 @@ it('keeps unsupported and partial skin color groups opaque', async () => {
 })
 
 it('rounds each stage of the Maker color conversion to single precision', () => {
-  expect(linearSkinChannel(0.04045)).toBe(Math.fround(0.003130805))
-  expect(linearSkinChannel(0.8)).toBe(Math.fround(0.6038274))
-  expect(linearSkinChannel(0.22)).toBe(Math.fround(0.0396819152))
-  expect(linearSkinChannel(1.25)).toBe(Math.fround(1.63381183))
+  expect(linearMakerChannel(0.04045)).toBe(Math.fround(0.003130805))
+  expect(linearMakerChannel(0.8)).toBe(Math.fround(0.6038274))
+  expect(linearMakerChannel(0.22)).toBe(Math.fround(0.0396819152))
+  expect(linearMakerChannel(1.25)).toBe(Math.fround(1.63381183))
 })

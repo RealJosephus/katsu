@@ -1,5 +1,6 @@
 import { choicePatches } from './patterns'
 import { supportsMakerVersion } from './maker'
+import { garmentFieldIds, garmentKeys, type GarmentSlot } from './makerGarmentColors'
 import { readCard } from '../formats/kk'
 import { skinChannels, skinColorKeys } from '../formats/kk/skinColors'
 import { pupilKeys } from '../formats/kk/labels'
@@ -13,6 +14,7 @@ export interface MakerLiveBindings {
   readonly pupils?: boolean
   readonly tracking?: boolean
   readonly skinColors?: boolean
+  readonly garmentColors?: readonly GarmentSlot[]
   readonly shaking?: boolean
 }
 
@@ -27,7 +29,7 @@ export async function matchesMakerAssembly(
   signal?.throwIfAborted()
   if (
     (live.eyes && !live.face) ||
-    ((live.foreground || live.pupils || live.skinColors) && !live.eyes)
+    ((live.foreground || live.pupils || live.skinColors || live.garmentColors) && !live.eyes)
   )
     return false
   if ((live.tracking || live.shaking) && !live.pupils) return false
@@ -135,11 +137,32 @@ export async function matchesMakerAssembly(
     const count = skinChannels.length * skinColorKeys.length
     if (before.skinColors.length !== count || after.skinColors.length !== count) return false
   }
+  // Only painted groups of the active outfit are safe to reuse. Inactive
+  // outfits, pattern IDs and other slot data still participate in identity.
+  const dyes = new Set<string>()
+  if (live.garmentColors) {
+    const coordinate = before.coordinateType
+    if (
+      coordinate === undefined ||
+      coordinate !== after.coordinateType ||
+      !live.garmentColors.length
+    )
+      return false
+    for (const slot of live.garmentColors) {
+      for (const key of garmentKeys(coordinate, slot))
+        for (const id of garmentFieldIds(key)) dyes.add(id)
+    }
+    for (const card of [before, after]) {
+      if (card.garmentColors.filter((field) => dyes.has(field.id)).length !== dyes.size)
+        return false
+    }
+  }
   function controls(card: typeof before) {
     return [
       ...card.fields,
       ...(live.pupils ? card.pupils : []),
       ...(live.skinColors ? card.skinColors : []),
+      ...(dyes.size ? card.garmentColors.filter((field) => dyes.has(field.id)) : []),
     ]
   }
   const floats = controls(before)

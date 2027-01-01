@@ -12,6 +12,7 @@ import { mountCameraSlots, type MakerCamOptions } from './slots'
 import { makerClip, makerCameraPosition, type MakerCamera } from '../../../scene/makerCamera'
 import { bindMakerCamera } from './camera'
 import { bindPreviewSkin } from './skinColors'
+import { bindPreviewGarments, type GarmentBinding } from './garmentColors'
 import { bindPreviewLook, type MakerTracking } from './look'
 import type { SliderHighlight } from '../../../formats/kk/sliderHighlight'
 import type { MakerCurves } from '../../../assets/makerCurves'
@@ -42,6 +43,8 @@ export type MakerModel = (
   readonly face?: MakerFaceRig
   /** Enable when both live skin bases and the upper eyeline pair are bound. */
   readonly skinColors?: boolean
+  /** Map the active outfit's clothing parts to their assembled materials. */
+  readonly garmentColors?: readonly GarmentBinding[]
   readonly eyes?: {
     readonly catalog: MakerPatternCatalog
     readonly textures: ReadonlyMap<string, EyeTexture>
@@ -138,10 +141,14 @@ export async function mountMakerPreview(
   const skinColors = model.skinColors
     ? bindPreviewSkin(model.asset, workspace, model.meshes)
     : undefined
+  const meshes = skinColors?.meshes ?? model.meshes
+  const garmentColors = model.garmentColors
+    ? bindPreviewGarments(model.asset, workspace, meshes, model.garmentColors)
+    : undefined
   const renderer = await createMakerRenderer(
     device,
     format,
-    skinColors?.meshes ?? model.meshes,
+    garmentColors?.meshes ?? meshes,
     signal,
     model.eyes?.textures,
     lighting,
@@ -195,6 +202,7 @@ export async function mountMakerPreview(
       return
     }
     const skinChanged = (dirty || !previous) && skinColors?.apply(renderer)
+    const garmentChanged = (dirty || !previous) && garmentColors?.apply(renderer)
     const next = dirty || !previous ? makerShapeState(workspace) : previous
     dirty = false
     const unchanged =
@@ -233,6 +241,7 @@ export async function mountMakerPreview(
     if (rotating) schedule()
     if (
       !skinChanged &&
+      !garmentChanged &&
       !rotating &&
       !eye?.animated &&
       eye === lastEye &&
@@ -328,6 +337,7 @@ export async function mountMakerPreview(
     return {
       eyeLight,
       skinColors: skinColors?.fields,
+      garmentColors: garmentColors?.fields,
       eyeMenu: model.eyes?.catalog.eyes,
       foreground: controls?.fields,
       pupils: pupilControls?.fields,

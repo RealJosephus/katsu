@@ -1,20 +1,10 @@
+import { linearMakerChannel } from './makerColor'
 import { skinChannels, skinColorKeys, type SkinColorKey } from '../formats/kk/skinColors'
 import { makerFields, makerValue } from './maker'
 import type { Asset, Workspace } from './workspace'
 
 type Tint = readonly [number, number, number, number]
 type Colors = Readonly<Record<SkinColorKey, Tint>>
-
-const f = Math.fround
-/** The original color conversion rounds both the offset and the
- * normalized base before exponentiation. This affects RGBA8 ties. */
-export function linearSkinChannel(value: number) {
-  const x = f(value)
-  if (x <= f(0.04045)) return f(x / f(12.92))
-  if (x >= 1) return f(x ** f(2.2))
-  const base = f(f(x + f(0.055)) / f(1.055))
-  return f(base ** f(2.4))
-}
 
 /** Read the four Body colors as one set. Only RGB goes through the
  * transfer function. Reuse unchanged tints to avoid redundant GPU passes. */
@@ -40,9 +30,9 @@ export function bindSkinColors(asset: Asset) {
         const group = fields[index]!
         const channel = (i: number) => makerValue(workspace, group[i]!)
         const value: Tint = [
-          linearSkinChannel(channel(0)),
-          linearSkinChannel(channel(1)),
-          linearSkinChannel(channel(2)),
+          linearMakerChannel(channel(0)),
+          linearMakerChannel(channel(1)),
+          linearMakerChannel(channel(2)),
           channel(3),
         ]
         const old = previous?.[key]
