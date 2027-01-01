@@ -73,11 +73,9 @@ impl Texture {
             for row in 0..4.min(height - y) {
                 let start = ((y + row) * width + x) * 4;
                 let end = start + 4.min(width - x) * 4;
-                for (dest, pixel) in output[start..end]
-                    .chunks_exact_mut(4)
-                    .zip(&pixels[row * 4..])
-                {
-                    dest.copy_from_slice(&pixel.to_le_bytes());
+                let (rgba, _) = output[start..end].as_chunks_mut::<4>();
+                for (dest, pixel) in rgba.iter_mut().zip(&pixels[row * 4..]) {
+                    *dest = pixel.to_le_bytes();
                 }
             }
         }
@@ -150,11 +148,38 @@ fn bc3(data: &[u8], coverage: bool, pixels: &mut [u32; 16]) {
         alpha[i as usize + 1] = ((count - i) * alpha[0] + i * alpha[1]) / count;
     }
     // Two groups of eight 3-bit indices keep all 48 bits intact on wasm32.
-    for (half, bytes) in pixels.chunks_exact_mut(8).zip(data[2..8].chunks_exact(3)) {
-        let mut indices = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], 0]);
+    let (halves, _) = pixels.as_chunks_mut::<8>();
+    let (groups, _) = data[2..8].as_chunks::<3>();
+    for (half, &[a, b, c]) in halves.iter_mut().zip(groups) {
+        let mut indices = u32::from_le_bytes([a, b, c, 0]);
         for pixel in half {
             *pixel |= alpha[(indices & 7) as usize] << 24;
             indices >>= 3;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn coverage_palettes_preserve_clipped_rows_and_mode_order() {
+        let mut output = Vec::new();
+        let block = [0, 0, 255, 255, 0xe4, 0x1b, 0, 0];
+        for (kind, midpoint) in [(1, 127), (0x101, 128)] {
+            Texture::new(kind, block.len(), 3, 2)
+                .unwrap()
+                .decode(&block, &mut output)
+                .unwrap();
+            let (rgba, _) = output.as_chunks::<4>();
+            assert_eq!(rgba.len(), 6);
+            assert_eq!(rgba[2], [127, midpoint, 127, 255]);
+            assert_eq!(rgba[3], [0; 4]);
+            assert_eq!(rgba[4], rgba[2]);
+            assert_eq!(rgba[5], [255; 4]);
+        }
+        assert!(Texture::new(0x107, 16, 4, 4).is_err());
+        assert!(Texture::new(0x103, 8, 4, 4).is_err());
     }
 }
