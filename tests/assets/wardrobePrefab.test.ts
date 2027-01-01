@@ -94,11 +94,27 @@ it('keeps only the exported hierarchy including inactive nodes, disabled rendere
     expect(transfers).toContain(part.mesh.positions.buffer)
   }
   const copy = structuredClone(scene, { transfer: transfers })
+  expect([...copy.materials.keys()]).toEqual([21n])
+  expect([...copy.shaders.keys()]).toEqual([48n])
+  expect(copy.materials.get(21n)).toMatchObject({
+    name: 'Weave',
+    queue: 3040,
+    shader: { pathId: 48n },
+  })
+  expect(copy.shaders.get(48n)?.name).toBe('Example/Fabric')
   expect(copy.parts[2]?.mesh.positions).toHaveLength(15)
   expect(rigid.mesh.positions).toHaveLength(0)
   const emptyScene = await read(data, empty, 'empty')
+  expect(emptyScene.materials.size).toBe(0)
+  expect(emptyScene.shaders.size).toBe(0)
   expect(emptyScene.parts).toHaveLength(0)
   expect([...emptyScene.hierarchy.nodes.keys()]).toEqual([72n])
+})
+
+it('does not inspect materials of a different prefab in the same file', async () => {
+  const data = prefabFixture('shader')
+  await expect(read(data)).rejects.toThrow('Wrong Shader')
+  expect((await read(data, empty, 'empty')).materials.size).toBe(0)
 })
 
 it('validates roots, bones and component ownership without reading another broken root', async () => {

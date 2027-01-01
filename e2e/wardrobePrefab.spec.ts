@@ -44,6 +44,12 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
       const { scene, binding } = await source.prefab(r, signal)
       return {
         key: binding.key,
+        materials: [...scene.materials.values()].map((m) => [
+          m.name,
+          m.queue,
+          scene.shaders.get(m.shader.pathId)?.name,
+          m.textures.map((t) => [t.name, t.value.texture.kind, t.property]),
+        ]),
         names: [...scene.hierarchy.nodes.values()].map((n) => n.name),
         parts: scene.parts.map((p) => [
           p.kind,
@@ -60,6 +66,18 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
   expect(result).toEqual([
     {
       key: 'items/coat.prefab',
+      materials: [
+        [
+          'Weave',
+          3040,
+          'Example/Fabric',
+          [
+            ['_Cloth', 'local', 0],
+            ['_Unassigned', 'null', 'undeclared'],
+            ['_Missing', 'missing', 'undeclared'],
+          ],
+        ],
+      ],
       names: ['Main', 'Trim'],
       parts: [
         ['skinned', true, 15, [0, 1, 2, 2, 4, 3], 16, 32],
@@ -68,6 +86,6 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
         ['rigid', false, 15, [0, 1, 2, 2, 4, 3], 16, 2],
       ],
     },
-    { key: 'items/empty.prefab', names: ['Empty'], parts: [] },
+    { key: 'items/empty.prefab', materials: [], names: ['Empty'], parts: [] },
   ])
 })

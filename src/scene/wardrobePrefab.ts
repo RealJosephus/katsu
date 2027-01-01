@@ -7,6 +7,7 @@ import {
   type ByteSource,
 } from '../io/source'
 import type { SerializedObject } from '../assets/serialized'
+import { readMaterialSet } from '../assets/material'
 import type { UnityDecoder } from '../assets/unity'
 import {
   openSerializedBundle,
@@ -75,7 +76,12 @@ export async function readWardrobePrefab(
     if (ordinal !== selection.ordinal) throw new Error('Wardrobe prefab file changed')
     const { binding, preload } = await resolveBundleEntry(stream, file, name, 1, signal, selection)
     const input = await componentSource(source, bundle, preload, signal)
-    return await readPrefabScene(input, file, binding.pathId, signal)
+    const scene = await readPrefabScene(input, file, binding.pathId, signal)
+    function* slots() {
+      for (const part of scene.parts) yield* part.rig.materials
+    }
+    const surfaces = await readMaterialSet(input, file, slots(), signal)
+    return { ...scene, ...surfaces }
   } finally {
     stream.clearCache()
   }
