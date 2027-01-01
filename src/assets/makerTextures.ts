@@ -272,6 +272,7 @@ export async function readMakerMipWindow(
   signal?.throwIfAborted()
   return {
     pathId: fields.links.pathId,
+    range: fields.links.range,
     objectName: fields.links.name,
     storedMipCount: image.storedCount,
     width: image.info.width,
@@ -282,6 +283,8 @@ export async function readMakerMipWindow(
     texture,
   }
 }
+
+export type MakerMipWindow = Awaited<ReturnType<typeof readMakerMipWindow>>
 
 /** Match by AssetBundle export. Report the serialized mip count separately
  * from the usable levels, and never synthesize an absent compressed tail. */
