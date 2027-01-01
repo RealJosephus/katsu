@@ -1,5 +1,6 @@
 import { choicePatches } from './patterns'
 import { supportsMakerVersion } from './maker'
+import { skinPowerKeys } from './makerSkinLighting'
 import { garmentFieldIds, garmentKeys, type GarmentSlot } from './makerGarmentColors'
 import { readCard } from '../formats/kk'
 import { garmentPatternEdits } from '../formats/kk/garmentEdits'
@@ -22,6 +23,7 @@ export interface MakerLiveBindings {
   readonly pupils?: boolean
   readonly tracking?: boolean
   readonly skinColors?: boolean
+  readonly skinLighting?: boolean
   readonly garmentColors?: readonly GarmentSlot[]
   /** IDs resolved by the active garment binding, including zero when available. */
   readonly garmentPatterns?: readonly number[]
@@ -39,7 +41,12 @@ export async function matchesMakerAssembly(
   signal?.throwIfAborted()
   if (
     (live.eyes && !live.face) ||
-    ((live.foreground || live.pupils || live.skinColors || live.garmentColors) && !live.eyes)
+    ((live.foreground ||
+      live.pupils ||
+      live.skinColors ||
+      live.skinLighting ||
+      live.garmentColors) &&
+      !live.eyes)
   )
     return false
   if ((live.tracking || live.shaking) && !live.pupils) return false
@@ -184,6 +191,19 @@ export async function matchesMakerAssembly(
   if (live.skinColors) {
     const count = skinChannels.length * skinColorKeys.length
     if (before.skinColors.length !== count || after.skinColors.length !== count) return false
+  }
+  if (live.skinLighting) {
+    const line = before.skinLine
+    const next = after.skinLine
+    if (!line || !next || line.offset !== next.offset) return false
+    if (line.value !== next.value)
+      edits.push({ at: span(reference, line.offset, 1), data: Uint8Array.of(0xc2 + next.value) })
+    for (const id of skinPowerKeys) {
+      const from = before.scalars.find((field) => field.id === id)
+      const to = after.scalars.find((field) => field.id === id)
+      if (!from || !to || from.offset !== to.offset) return false
+      if (!Object.is(from.value, to.value)) replaceFloat(from.offset, to.value)
+    }
   }
   // Keep inactive outfits, unbound pattern IDs and other slot data in the identity.
   const dyes = new Set<string>()

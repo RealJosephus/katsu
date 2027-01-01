@@ -48,6 +48,7 @@ export interface CharacterCard {
   readonly tail: Span
   readonly fields: readonly ShapeField[]
   readonly scalars: readonly ShapeField[]
+  readonly skinLine?: ShapeField & { readonly encoding: 'bool'; readonly unit: 'flag' }
   readonly skinColors: readonly ShapeField[]
   readonly garmentColors: readonly ShapeField[]
   readonly garmentPatterns: readonly GarmentPatternField[]
@@ -276,6 +277,7 @@ function shapeFields(
   const prefix = part === 'Body' ? 'b' : 'f'
   const fields: ShapeField[] = []
   const foreground: ChoiceField[] = []
+  let skinLine: CharacterCard['skinLine']
   const pupils = new Map<string, ShapeField>()
   let version = ''
   reader.map((key) => {
@@ -299,6 +301,19 @@ function shapeFields(
         encoding: 'fixint',
         choices: foregroundChoices,
       })
+    } else if (
+      part === 'Body' &&
+      key === 'drawAddLine' &&
+      (reader.peekTag() === 0xc2 || reader.peekTag() === 0xc3)
+    ) {
+      skinLine = {
+        id: 'body.drawAddLine',
+        label: 'Skin lines',
+        offset: reader.offset,
+        value: Number(reader.boolean()),
+        encoding: 'bool',
+        unit: 'flag',
+      }
     } else {
       if (colors?.read(key, reader)) return
       const id = part.toLowerCase() + '.' + key
@@ -323,6 +338,7 @@ function shapeFields(
   const keys = version === '0.0.1' ? pupilKeys.slice(2) : pupilKeys
   return {
     fields,
+    skinLine,
     foreground: maker ? foreground : [],
     pupils:
       maker && pupils.size === keys.length && keys.every((key) => pupils.has(key))
@@ -353,6 +369,7 @@ function customFields(bytes: Uint8Array, custom: Span, maker: boolean) {
   return {
     fields: [...body.fields, ...face.fields],
     scalars,
+    ...(maker && body.skinLine && { skinLine: body.skinLine }),
     foreground: face.foreground,
     pupils: face.pupils,
     skinColors: colors?.finish() ?? [],

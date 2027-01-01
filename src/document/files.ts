@@ -122,6 +122,7 @@ async function parse(
           fields: [
             ...card.fields,
             ...card.scalars,
+            ...(card.skinLine ? [card.skinLine] : []),
             ...card.pupils,
             ...card.foreground,
             ...card.expressions,
