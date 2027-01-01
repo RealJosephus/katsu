@@ -2,7 +2,7 @@ import type { MakerPatternCatalog } from '../../assets/makerPatterns'
 import type { MakerTexture } from '../../assets/makerTextures'
 import type { GarmentPattern } from '../../formats/kk/garmentPatterns'
 import type { PackageInput } from '../../assets/catalog'
-import type { Asset } from '../../document/workspace'
+import { changes, type Asset, type Workspace } from '../../document/workspace'
 import { makerPresets } from '../../document/maker'
 import type { MakerLiveBindings } from '../../document/makerAssembly'
 import { snapshot } from '../../io/patch'
@@ -64,6 +64,52 @@ export async function loadMakerPreset(archive: File, sex: 0 | 1, signal: AbortSi
   const { preset } = await run({ kind: 'makerPreset', source: snapshot(archive), sex }, signal)
   signal.throwIfAborted()
   return preset
+}
+
+/** Stage a full face replacement so the owner can resolve the new materials
+ * before committing. Keep unrelated writes in their original command order. */
+export async function prepareMakerFaceReset(
+  workspace: Workspace,
+  list: File,
+  archive: File,
+  signal: AbortSignal,
+) {
+  if (list.name !== '50.unity3d' || archive.name !== 'face_preset_50.unity3d')
+    throw new Error('Select the matching Maker face preset list and archive')
+  const item = workspace.selected
+  if (workspace.preview || item?.asset.format !== 'card')
+    throw new Error('Select a committed Maker character')
+  const intent = workspace.capture()
+  function check() {
+    signal.throwIfAborted()
+    if (workspace.preview || !workspace.accepts(intent))
+      throw new Error('The active Maker character changed during face reset')
+  }
+  const result = await run(
+    {
+      kind: 'makerFaceReset',
+      source: item.asset.source,
+      name: item.asset.name,
+      list: snapshot(list),
+      archive: snapshot(archive),
+    },
+    signal,
+  )
+  check()
+  const face = new Set(result.resetFields)
+  const changed = result.changed || changes(item).some(({ field }) => face.has(field))
+  const writes = item.writes.filter(({ field }) => !face.has(field))
+  const asset = result.changed ? result.asset : item.asset
+  return {
+    asset,
+    writes,
+    head: result.head,
+    changed,
+    commit() {
+      check()
+      if (changed) workspace.replace(asset, intent, writes)
+    },
+  }
 }
 
 export async function loadMakerAccessorySettings(config: File, signal: AbortSignal) {

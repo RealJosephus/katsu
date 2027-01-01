@@ -1,6 +1,7 @@
 import { encode } from '@msgpack/msgpack'
 import type { Replacement } from '../../io/patch'
 import { span, type ByteSource, type Span } from '../../io/source'
+import { littleEndian, resizeCardBlock } from './blockEdits'
 import { readCardEnvelope, readGarmentControls, trailingExtension } from './index'
 import { isGarmentPattern } from './garmentPatterns'
 import { pngEnd } from './png'
@@ -18,14 +19,6 @@ function binaryHeader(length: number) {
   return bytes
 }
 
-function littleEndian(value: number, width: 4 | 8) {
-  const bytes = new Uint8Array(width)
-  const view = new DataView(bytes.buffer)
-  if (width === 4) view.setInt32(0, value, true)
-  else view.setBigInt64(0, BigInt(value), true)
-  return bytes
-}
-
 /** Plan in source coordinates. Each changed width propagates through the
  * clothing record, its enclosing binary, then the block table. All gaps,
  * unknown keys, accessory data and trailing extensions remain source slices. */
@@ -37,7 +30,8 @@ export async function garmentPatternEdits(
   const pending = new Map(values)
   if (!pending.size) return []
   const start = await pngEnd(source, signal)
-  const { edition, data, blocks, directory } = await readCardEnvelope(source, start, signal)
+  const envelope = await readCardEnvelope(source, start, signal)
+  const { edition, data, blocks } = envelope
   if (edition !== 'KK' && edition !== 'KK SP') throw new Error('Unsupported garment card')
   const block = blocks.find((entry) => entry.name === 'Coordinate')!
   const end = data.offset + data.length
@@ -69,16 +63,5 @@ export async function garmentPatternEdits(
     blockDelta += delta + replace(header, binaryHeader(outfit.length + delta))
   }
   if (pending.size) throw new Error('Unknown garment pattern field')
-  if (!blockDelta) return edits
-
-  let tableDelta = replace(block.sizeField, packed(block.length + blockDelta))
-  for (const entry of blocks) {
-    if (entry.offset < block.offset + block.length) continue
-    const position = entry.offset - data.offset + blockDelta
-    tableDelta += replace(entry.positionField, packed(position))
-  }
-  replace(span(source, data.offset - 8, 8), littleEndian(data.length + blockDelta, 8))
-  if (tableDelta)
-    replace(span(source, directory.offset - 4, 4), littleEndian(directory.length + tableDelta, 4))
-  return edits
+  return edits.concat(resizeCardBlock(source, envelope, block, blockDelta))
 }

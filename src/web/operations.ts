@@ -1,5 +1,6 @@
 import { matchesMakerAssembly, type MakerLiveBindings } from '../document/makerAssembly'
 import { readMakerPreset } from '../document/makerPreset'
+import { resetMakerFace } from '../document/makerFacePreset'
 import { readForegroundSettings } from '../formats/kk/foreground'
 import { readAccessorySettings } from '../formats/kk/wardrobeDetail'
 import { readMakerReferences, readWardrobe } from '../formats/kk/wardrobe'
@@ -80,6 +81,7 @@ export type Request =
     }
   | { kind: 'makerCurves'; source: Snapshot; base: Snapshot; head: Snapshot }
   | { kind: 'makerPreset'; source: Snapshot; sex: 0 | 1 }
+  | { kind: 'makerFaceReset'; source: Snapshot; name: string; list: Snapshot; archive: Snapshot }
   | { kind: 'makerEyes'; source: Snapshot; eyes: readonly EyePattern[]; compressed: boolean }
   | { kind: 'makerTextures'; source: Snapshot; names: readonly string[]; compressed: boolean }
   | { kind: 'makerFace'; source: Snapshot }
@@ -163,6 +165,17 @@ export async function execute(request: Request) {
   }
   const { source } = request
   switch (request.kind) {
+    case 'makerFaceReset': {
+      const { list, archive, name } = request
+      const result = await resetMakerFace(
+        source,
+        name,
+        blobSource(list.blob, list.token, list.version),
+        blobSource(archive.blob, archive.token, archive.version),
+        decodeUnityBlock,
+      )
+      return { kind: request.kind, ...result }
+    }
     case 'makerPreset': {
       const preset = await readMakerPreset(
         blobSource(source.blob, source.token, source.version),

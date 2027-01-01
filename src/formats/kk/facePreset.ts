@@ -1,0 +1,179 @@
+import { encode } from '@msgpack/msgpack'
+import { readCharacterList } from './characterList'
+import { PackedReader } from './pack'
+
+export const facePresetList = 'face_preset_50'
+
+/** The head ID is a category 416 key, not an index into either archive. */
+export function readFacePresetList(bytes: Uint8Array) {
+  const names = new Set<string>()
+  return readCharacterList(
+    bytes,
+    {
+      category: 416,
+      distribution: 50,
+      script: facePresetList,
+      columns: ['ID', 'Kind', 'Possess', 'Name', 'MainManifest', 'MainAB', 'MainData'],
+      ids: [0, 200, 201],
+    },
+    (id, get) => {
+      const name = get('MainData')
+      if (
+        get('ID') !== String(id) ||
+        get('Kind') !== '0' ||
+        get('Possess') !== '1' ||
+        !get('Name') ||
+        get('MainManifest') !== 'add50' ||
+        get('MainAB') !== 'chara/face_preset_50.unity3d' ||
+        !/^preset_head_[0-9]{2}$/.test(name) ||
+        names.has(name)
+      )
+        throw new Error('Invalid Maker face preset entry: ' + id)
+      names.add(name)
+      return name
+    },
+  )
+}
+
+type Read = (reader: PackedReader) => void
+type Schema = Readonly<Record<string, Read>>
+
+const scalar: Read = (r) => r.float()
+const integer: Read = (r) => r.int32()
+const foreground: Read = (r) => {
+  if (r.natural() > 2) r.fail('Invalid foreground setting')
+}
+
+function version(expected: string): Read {
+  return (r) => {
+    if (r.string() !== expected) r.fail('Unexpected Maker face version')
+  }
+}
+
+function array(count: number, read: Read): Read {
+  return (r) => {
+    if (r.array() !== count) r.fail('Unexpected Maker face array length')
+    for (let i = 0; i < count; i++) read(r)
+  }
+}
+
+// A reset replaces the entire face. Refuse an unrecognized member at any
+// depth rather than silently discarding data from a different schema.
+function record(schema: Schema, save?: (key: string, start: number, end: number) => void): Read {
+  return (r) => {
+    const pending = new Set(Object.keys(schema))
+    r.map((key) => {
+      if (!pending.delete(key)) r.fail('Unexpected Maker face field: ' + key)
+      const start = r.offset
+      schema[key]!(r)
+      save?.(key, start, r.offset)
+    })
+    if (pending.size) r.fail('Missing Maker face field: ' + pending.values().next().value)
+  }
+}
+
+const vector = array(4, scalar)
+const pupil = record({
+  id: integer,
+  baseColor: vector,
+  subColor: vector,
+  gradMaskId: integer,
+  gradBlend: scalar,
+  gradOffsetY: scalar,
+  gradScale: scalar,
+})
+const makeup = record({
+  version: version('0.0.0'),
+  eyeshadowId: integer,
+  eyeshadowColor: vector,
+  cheekId: integer,
+  cheekColor: vector,
+  lipId: integer,
+  lipColor: vector,
+  paintId: array(2, integer),
+  paintColor: array(2, vector),
+  paintLayout: array(2, vector),
+})
+
+const face: Schema = {
+  version: version('0.0.2'),
+  shapeValueFace: array(52, scalar),
+  headId: integer,
+  skinId: integer,
+  detailId: integer,
+  detailPower: scalar,
+  cheekGlossPower: scalar,
+  eyebrowId: integer,
+  eyebrowColor: vector,
+  noseId: integer,
+  pupil: array(2, pupil),
+  hlUpId: integer,
+  hlUpColor: vector,
+  hlDownId: integer,
+  hlDownColor: vector,
+  whiteId: integer,
+  whiteBaseColor: vector,
+  whiteSubColor: vector,
+  pupilWidth: scalar,
+  pupilHeight: scalar,
+  pupilX: scalar,
+  pupilY: scalar,
+  hlUpY: scalar,
+  hlDownY: scalar,
+  eyelineUpId: integer,
+  eyelineUpWeight: scalar,
+  eyelineDownId: integer,
+  eyelineColor: vector,
+  moleId: integer,
+  moleColor: vector,
+  moleLayout: vector,
+  lipLineId: integer,
+  lipLineColor: vector,
+  lipGlossPower: scalar,
+  doubleTooth: (r) => r.boolean(),
+  baseMakeup: makeup,
+  foregroundEyes: foreground,
+  foregroundEyebrow: foreground,
+}
+
+const preset: Schema = {
+  ...face,
+  version: version('0.0.1'),
+  hlUpX: scalar,
+  hlDownX: scalar,
+  hlUpScale: scalar,
+  hlDownScale: scalar,
+}
+
+export function readFaceHead(bytes: Uint8Array) {
+  const reader = new PackedReader(bytes, 0)
+  let head = -1
+  record({ ...face, headId: (r) => (head = r.int32()) })(reader)
+  reader.finish()
+  return head
+}
+
+/** The player upgrades both vertical highlights to 0.5 even when the
+ * legacy preset carries non-default values. Preserve the remaining typed
+ * records, including float32 zeros and ones, without JS number inference. */
+export function upgradeFacePreset(bytes: Uint8Array, head: number) {
+  const reader = new PackedReader(bytes, 0)
+  const fields = new Map<string, Uint8Array>()
+  record(preset, (key, start, end) => fields.set(key, bytes.subarray(start, end)))(reader)
+  reader.finish()
+  fields.set('version', encode('0.0.2'))
+  const center = encode(0.5, { forceFloat32: true })
+  fields.set('hlUpY', center)
+  fields.set('hlDownY', center)
+  const keys = Object.keys(face)
+  const parts: Uint8Array[] = [Uint8Array.of(0xde, keys.length >>> 8, keys.length)]
+  for (const key of keys) parts.push(encode(key), fields.get(key)!)
+  const result = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0))
+  let at = 0
+  for (const part of parts) {
+    result.set(part, at)
+    at += part.length
+  }
+  if (readFaceHead(result) !== head) throw new Error('Mismatched Maker face preset')
+  return result
+}
