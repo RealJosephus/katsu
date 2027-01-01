@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { expect, it } from 'vitest'
 import { createDecoders } from '../../src/assets/blocks'
-import { memorySource } from '../../src/io/source'
+import { blobSource, memorySource, type Span } from '../../src/io/source'
 import { sceneTransfers } from '../../src/scene/unity'
 import { readWardrobePrefab } from '../../src/scene/wardrobePrefab'
 import { prefabFixture } from './prefabFixture'
@@ -12,6 +12,48 @@ const coat = { ordinal: 0, key: 'items/coat.prefab', pathId: 1n }
 const empty = { ordinal: 0, key: 'items/empty.prefab', pathId: 71n }
 const read = (data: Uint8Array, selection = coat, name = 'Coat', signal?: AbortSignal) =>
   readWardrobePrefab(memorySource(data), name, selection, block, signal)
+
+it('gathers declared raw component ranges in file order while loading omitted components on demand', async () => {
+  const data = prefabFixture()
+  const base = blobSource(new Blob([data]), 'test', '1')
+  const batches: (readonly Span[])[] = []
+  const source = {
+    ...base,
+    readBatch(ranges: readonly Span[], signal?: AbortSignal) {
+      batches.push(ranges)
+      return base.readBatch!(ranges, signal)
+    },
+  }
+  const scene = await readWardrobePrefab(source, 'Coat', coat, block)
+  expect(batches).toHaveLength(1)
+  const spans = batches[0]!
+  expect(spans).toHaveLength(7)
+  expect(
+    spans.every((r, i) => r.length < 4096 && (i === 0 || r.offset > spans[i - 1]!.offset)),
+  ).toBe(true)
+  const regular = await readWardrobePrefab(memorySource(data, 'test', '1'), 'Coat', coat, block)
+  expect(scene).toEqual(regular)
+  await expect(
+    readWardrobePrefab({ ...base, readBatch: async () => new Uint8Array(1) }, 'Coat', coat, block),
+  ).rejects.toThrow('Incomplete')
+  const controller = new AbortController()
+  await expect(
+    readWardrobePrefab(
+      {
+        ...base,
+        readBatch: async (ranges) => {
+          const bytes = await base.readBatch!(ranges)
+          controller.abort()
+          return bytes
+        },
+      },
+      'Coat',
+      coat,
+      block,
+      controller.signal,
+    ),
+  ).rejects.toMatchObject({ name: 'AbortError' })
+})
 
 it('keeps only the exported hierarchy including inactive nodes, disabled renderers and original slots', async () => {
   const data = prefabFixture()

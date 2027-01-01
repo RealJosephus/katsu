@@ -48,14 +48,20 @@ export function prefabFixture(fault?: Fault) {
   classes[0] = record(1, 'GameObject')
   const filter = classes.push(record(33, 'MeshFilter')) - 1
   const rigid = classes.push(record(23, 'MeshRenderer')) - 1
-  const directory = bundleDirectory([
-    ['items/coat.prefab', 1n],
-    ['items/empty.prefab', 71n],
-  ])
+  // The preload hint omits some required components, repeats one and
+  // includes a material and another root. It never defines the subtree.
+  const directory = bundleDirectory(
+    [
+      ['items/coat.prefab', 1n],
+      ['items/empty.prefab', 71n],
+    ],
+    [child, child, parent, 1n, 2n, renderer, 33n, 71n, 21n],
+  )
   const root = classes.push(directory.type) - 1
   function get(id: bigint) {
     return objects.find((o) => o.id === id)!
   }
+  get(21n).data = label('M'.repeat(65536))
   floats(2, -3, 1).copy(get(parent).data, 12)
   floats(-1, 4, 0).copy(get(child).data, 12)
   get(1n).data = Buffer.concat([

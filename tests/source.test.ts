@@ -71,6 +71,34 @@ it('rejects invalid windows and mismatched versions before I/O', async () => {
   expect(read).not.toHaveBeenCalled()
 })
 
+it('reads disjoint Blob ranges without gaps and checks the full batch before taking any slices', async () => {
+  const values = Uint8Array.from({ length: 70000 }, (_, i) => i & 255)
+  const blob = new Blob([values])
+  const part = vi.spyOn(blob, 'slice')
+  const source = blobSource(blob)
+  const first = span(source, 69998, 2),
+    second = span(source, 0, 3)
+  await expect(readSpans(source, [first, { ...second, version: 'old' }])).rejects.toThrow('version')
+  await expect(source.readBatch!([first, { ...second, offset: source.size }])).rejects.toThrow(
+    'Truncated',
+  )
+  await expect(source.readBatch!(Array(4097).fill(first))).rejects.toThrow('Too many')
+  await expect(source.readBatch!(Array(1000).fill(span(source, 0, 70000)))).rejects.toThrow(
+    'window',
+  )
+  expect(part).not.toHaveBeenCalled()
+  const ranges = [first, second, first]
+  const result = await readSpans(source, ranges)
+  expect([...result]).toEqual([110, 111, 0, 1, 2, 110, 111])
+  expect(part.mock.calls).toEqual([
+    [69998, 70000],
+    [0, 3],
+    [69998, 70000],
+  ])
+  structuredClone(result.buffer, { transfer: [result.buffer] })
+  expect(await readSpans(source, ranges)).toHaveLength(7)
+})
+
 it('rejects late cancellation, short reads and a changed version from a provider', async () => {
   const block = { origin: id, bytes: new Uint8Array([0]) }
   const controller = new AbortController()

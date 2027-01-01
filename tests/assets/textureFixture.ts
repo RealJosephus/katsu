@@ -2,23 +2,43 @@ import { words } from './archive'
 import { treeBuilder } from './linkedBundle'
 import { assembleScene, label, pointer, sceneRecords } from './sceneFixture'
 
-export function bundleDirectory(entries: readonly (readonly [string, bigint])[]) {
+export function bundleDirectory(
+  entries: readonly (readonly [string, bigint])[],
+  preload?: readonly bigint[],
+) {
   const { field, string, build } = treeBuilder()
   field(0, 'AssetBundle', 'Base')
+  if (preload) {
+    field(1, 'vector', 'm_PreloadTable')
+    field(2, 'Array', 'Array')
+    field(3, 'int', 'size', 4)
+    field(3, 'PPtr<Object>', 'data', 12)
+    field(4, 'int', 'm_FileID', 4)
+    field(4, 'SInt64', 'm_PathID', 8)
+  }
   field(1, 'map', 'm_Container')
   field(2, 'Array', 'Array')
   field(3, 'int', 'size', 4)
   field(3, 'pair', 'data')
   string(4, 'first')
   field(4, 'AssetInfo', 'second')
+  if (preload) {
+    field(5, 'int', 'preloadIndex', 4)
+    field(5, 'int', 'preloadSize', 4)
+  }
   field(5, 'PPtr<Object>', 'asset', 12)
   field(6, 'int', 'm_FileID', 4)
   field(6, 'SInt64', 'm_PathID', 8)
   return {
     type: Buffer.concat([words(142), Buffer.of(0, 255, 255), Buffer.alloc(16), build()]),
     data: Buffer.concat([
+      ...(preload ? [words(preload.length), ...preload.map(pointer)] : []),
       words(entries.length),
-      ...entries.flatMap(([key, id]) => [label(key), pointer(id)]),
+      ...entries.flatMap(([key, id], i) => [
+        label(key),
+        ...(preload ? [words(0, i === 0 ? preload.length : 0)] : []),
+        pointer(id),
+      ]),
     ]),
   }
 }

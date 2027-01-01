@@ -33,7 +33,7 @@ export async function openSerializedBundle(
   const { ordinal } = files[0]!
   const stream = cachedUnityFile(source, tree, ordinal, decode)
   try {
-    return { ordinal, stream, file: await readSerializedFile(stream, signal) }
+    return { ordinal, stream, tree, file: await readSerializedFile(stream, signal) }
   } catch (error) {
     stream.clearCache()
     throw error
@@ -57,7 +57,7 @@ async function exportTable(source: ByteSource, file: SerializedFile, signal?: Ab
     entries.push({ key, pathId, fileId, classId })
   }
   signal?.throwIfAborted()
-  return entries
+  return { entries, root, pointers }
 }
 
 /** Read the export directory without loading any of the exported objects. */
@@ -68,7 +68,7 @@ export async function readBundleExports(
 ): Promise<BundleExports> {
   const { stream, file, ordinal } = await openSerializedBundle(source, decode, signal)
   try {
-    return { ordinal, entries: await exportTable(stream, file, signal) }
+    return { ordinal, entries: (await exportTable(stream, file, signal)).entries }
   } finally {
     stream.clearCache()
   }
@@ -100,7 +100,7 @@ export function matchBundleExports(
     : candidates
 }
 
-export async function resolveBundleObject(
+export async function resolveBundleEntry(
   source: ByteSource,
   file: SerializedFile,
   name: string,
@@ -108,13 +108,31 @@ export async function resolveBundleObject(
   signal?: AbortSignal,
   selection?: Pick<BundleObjectRef, 'key' | 'pathId'>,
 ) {
-  const candidates = matchBundleExports(
-    await exportTable(source, file, signal),
-    name,
-    classId,
-    selection,
-  )
+  const { entries, root, pointers } = await exportTable(source, file, signal)
+  const candidates = matchBundleExports(entries, name, classId, selection)
   if (candidates.length !== 1)
     throw new Error((candidates.length ? 'Ambiguous' : 'Missing') + ' bundle asset: ' + name)
-  return candidates[0]!
+  const binding = candidates[0]!
+  function preload() {
+    // The table is a read hint only. Some producers omit it altogether.
+    if (!pointers.has('m_PreloadTable[0]')) return []
+    const index = entries.findIndex(
+      (e) => e.key === binding.key && e.pathId === binding.pathId && e.classId === classId,
+    )
+    const field = 'm_Container[' + index + '].second.'
+    const start = root.int(field + 'preloadIndex')
+    const size = root.int(field + 'preloadSize')
+    if (start < 0 || size <= 0 || start > root.count('m_PreloadTable') - size) return []
+    const objects = []
+    for (let i = 0; i < size; i++) {
+      const pointer = pointers.get('m_PreloadTable[' + (start + i) + ']')
+      if (pointer?.kind === 'local') objects.push(file.objects.get(pointer.pathId)!)
+    }
+    return objects
+  }
+  return { binding, preload }
+}
+
+export async function resolveBundleObject(...args: Parameters<typeof resolveBundleEntry>) {
+  return (await resolveBundleEntry(...args)).binding
 }

@@ -8,7 +8,11 @@ export interface Origin {
 export interface ByteSource extends Origin {
   /** The caller owns the returned buffer and may transfer it to another thread. */
   read(offset: number, length: number, signal?: AbortSignal): Promise<Uint8Array<ArrayBuffer>>
+  /** Concatenate exact ranges in order, without reading intervening bytes. */
+  readBatch?(ranges: readonly Span[], signal?: AbortSignal): Promise<Uint8Array<ArrayBuffer>>
 }
+
+export const batchLimit = 4096
 
 export interface Span extends Origin {
   readonly offset: number
@@ -104,7 +108,7 @@ export function blobSource(
   // Each File slice may require a separate trip to the browser's file service.
   // Coalesce reads of small immutable inputs within this reader only.
   let small: Promise<Uint8Array<ArrayBuffer>> | undefined
-  return byteSource({ token, version, size: blob.size }, async (range) => {
+  const source = byteSource({ token, version, size: blob.size }, async (range) => {
     const end = range.offset + range.length
     if (range.length === 0) return { origin: range, bytes: new Uint8Array() }
     if (blob.size <= smallFileLimit) {
@@ -120,6 +124,20 @@ export function blobSource(
       bytes: new Uint8Array(await blob.slice(range.offset, end).arrayBuffer()),
     }
   })
+  if (blob.size <= smallFileLimit) return source
+  return Object.freeze({
+    ...source,
+    async readBatch(ranges: readonly Span[], signal?: AbortSignal) {
+      signal?.throwIfAborted()
+      if (ranges.length > batchLimit) throw new RangeError('Too many input ranges')
+      const { snapshot, size } = checkSpans(source, ranges)
+      const parts = snapshot.map((r) => blob.slice(r.offset, r.offset + r.length))
+      const bytes = await new Blob(parts).arrayBuffer()
+      signal?.throwIfAborted()
+      if (bytes.byteLength !== size) throw new Error('Incomplete file range batch')
+      return new Uint8Array(bytes)
+    },
+  })
 }
 
 export function memorySource(
@@ -134,8 +152,7 @@ export function memorySource(
   }))
 }
 
-export async function readSpans(source: ByteSource, ranges: readonly Span[], signal?: AbortSignal) {
-  signal?.throwIfAborted()
+function checkSpans(source: ByteSource, ranges: readonly Span[]) {
   // Finish preflight on the entire list before allocating or requesting any data.
   const snapshot = ranges.map((range) => {
     assertOrigin(source, range)
@@ -143,6 +160,19 @@ export async function readSpans(source: ByteSource, ranges: readonly Span[], sig
   })
   const size = snapshot.reduce((total, range) => total + range.length, 0)
   checkWindow(size)
+  return { snapshot, size }
+}
+
+export async function readSpans(source: ByteSource, ranges: readonly Span[], signal?: AbortSignal) {
+  signal?.throwIfAborted()
+  const { snapshot, size } = checkSpans(source, ranges)
+  if (source.readBatch && snapshot.length > 1 && snapshot.length <= batchLimit) {
+    const bytes = await source.readBatch(snapshot, signal)
+    signal?.throwIfAborted()
+    assertOrigin(source, snapshot[0]!)
+    if (bytes.byteLength !== size) throw new Error('Incomplete input range batch')
+    return bytes
+  }
   const result = new Uint8Array(size)
   let position = 0
   for (const range of snapshot) {
