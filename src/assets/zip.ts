@@ -135,6 +135,18 @@ function issue(member: Member) {
   return undefined
 }
 
+/** For an embedded table addressed solely by its directory ordinal. Repeated
+ * interior separators are significant in its stored name. Validate the path
+ * and all storage flags again without creating a normalized lookup alias. */
+export function embeddedTable(entry: ZipEntry): ZipEntry {
+  const name = entry.name.replaceAll('\\', '/').replace(/\/{2,}/g, '/')
+  if (name.length === entry.name.length) return entry
+  const problem = issue({ ...entry, name })
+  if (problem) throw new Error(problem + ': ' + entry.name)
+  const { issue: _issue, ...table } = entry
+  return Object.freeze(table)
+}
+
 function membersWithLimits(rows: Member[], end: number) {
   const sorted = rows.slice().sort((a, b) => a.localOffset - b.localOffset)
   const bounds = new Map<number, number>()

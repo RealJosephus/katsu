@@ -19,6 +19,14 @@ export type { MakerOptions } from './maker/view'
 export type { MakerMessages } from '../i18n/maker'
 export type { ForegroundSettings } from '../../formats/kk/foreground'
 
+export async function loadMakerWardrobePackage(asset: Asset, signal: AbortSignal) {
+  signal.throwIfAborted()
+  if (asset.format !== 'zip') throw new Error('Select a wardrobe package')
+  const { pack } = await run({ kind: 'makerWardrobePackage', source: asset.source }, signal)
+  signal.throwIfAborted()
+  return pack
+}
+
 export async function loadMakerReferences(asset: Asset, signal: AbortSignal) {
   signal.throwIfAborted()
   const { format, source } = asset
