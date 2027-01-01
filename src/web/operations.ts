@@ -65,6 +65,7 @@ import { copyZipEntry, readZipEntry, storedZipRange } from '../assets/zipContent
 import { cachedUnityFile, unityFile, type UnityDirectory } from '../assets/unity'
 import { readMakerSkin } from '../assets/makerSkin'
 import { readMakerCaptions } from '../assets/makerCaptions'
+import { readMakerAmbient } from '../assets/makerScene'
 import { readSerializedFile } from '../assets/serialized'
 import { createRigReader } from '../assets/rig'
 import { readObjectLinks } from '../assets/objectLinks'
@@ -150,6 +151,7 @@ export type Request =
   | { kind: 'makerGaze'; source: Snapshot }
   | { kind: 'makerSkin'; source: Snapshot; resource: Snapshot }
   | { kind: 'makerCaptions'; source: Snapshot }
+  | { kind: 'makerAmbient'; source: Snapshot }
   | { kind: 'makerForeground'; source: Snapshot }
   | { kind: 'makerAccessorySettings'; source: Snapshot }
   | { kind: 'open'; source: Snapshot; name: string }
@@ -465,6 +467,10 @@ export async function execute(request: Request) {
         decodeUnityBlock,
       )
       return { kind: request.kind, curves }
+    }
+    case 'makerAmbient': {
+      const sky = await readMakerAmbient(blobSource(source.blob, source.token, source.version))
+      return { kind: request.kind, sky }
     }
     case 'makerCaptions': {
       const captions = await readMakerCaptions(

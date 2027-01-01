@@ -1,5 +1,6 @@
 import type { ByteSource } from '../io/source'
-import { readSerializedFile, type SerializedObject } from './serialized'
+import type { SerializedObject } from './serialized'
+import { openMakerScene } from './makerScene'
 
 export interface MakerCaption {
   readonly path: string
@@ -36,15 +37,7 @@ export async function readMakerCaptions(
   source: ByteSource,
   signal?: AbortSignal,
 ): Promise<readonly MakerCaption[]> {
-  if (source.size > 16 * 1024 * 1024) throw new RangeError('Oversized Maker scene')
-  const file = await readSerializedFile(source, signal)
-  if (
-    file.unityVersion !== '5.6.2f1' ||
-    file.hasTypeTree ||
-    !file.littleEndian ||
-    file.targetPlatform !== 19
-  )
-    throw new Error('Unsupported Maker scene layout')
+  const file = await openMakerScene(source, signal)
   const types = file.types.filter((type) => type.scriptId === textId)
   const type = types[0]
   const script = type && file.scripts[type.scriptTypeIndex]

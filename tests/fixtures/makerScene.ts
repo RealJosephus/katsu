@@ -230,7 +230,7 @@ function word(n: number) {
 
 /** A type-tree-free player file. The object table runs backwards so row
  * order must come from the transforms, never from PathIDs or file offsets. */
-export function makerSceneFile() {
+export function makerSceneFile(settings: readonly Buffer[] = []) {
   const script = pointer(9876543210n)
   script.writeUInt32LE(1)
   const records: { id: bigint; type: number; data: Buffer }[] = []
@@ -284,12 +284,14 @@ export function makerSceneFile() {
     return transform
   }
   visit(scene(), 0n, 0)
-  const types = [1, 4, 224, 114].map((id) => {
+  for (const data of settings) records.push({ id: index++, type: 4, data })
+  const types = [1, 4, 224, 114, 104].map((id) => {
     const data = Buffer.alloc(id === 114 ? 39 : 23)
     data.writeUInt32LE(id)
     data.writeInt16LE(id === 114 ? 0 : -1, 5)
     if (id === 114)
       data.write('cc1e0703e27a1b1ca1bb1901b066d6aecdb4459900f4743ae0e8ca5a2c3a821a', 7, 'hex')
+    if (id === 104) data.write('00ad972a9b8de1baeacb62e297cbb968', 7, 'hex')
     return data
   })
   const head = Buffer.concat([
@@ -297,7 +299,7 @@ export function makerSceneFile() {
     Buffer.from('5.6.2f1\0'),
     word(19),
     Buffer.alloc(1),
-    word(4),
+    word(types.length),
     ...types,
     word(records.length),
   ])

@@ -22,6 +22,7 @@ import type { MakerLiveBindings } from '../../document/makerAssembly'
 import { snapshot } from '../../io/patch'
 import { run } from '../client'
 import { makerMessages } from '../i18n/maker'
+import { linearMakerChannel } from '../../scene/makerColor'
 export { replaceMakerCard } from '../../document/maker'
 export {
   createMakerWardrobeSources,
@@ -82,9 +83,25 @@ export type { ForegroundSettings } from '../../formats/kk/foreground'
 export type { AccessorySettings } from '../../formats/kk/wardrobeDetail'
 export type { WardrobeOptions } from '../../assets/wardrobeSources'
 
-export async function loadMakerMessages(scene: File, signal: AbortSignal) {
+function makerScene(scene: File) {
   if (scene.name !== 'level2') throw new Error('Select the Maker scene from the player data')
-  const { captions } = await run({ kind: 'makerCaptions', source: snapshot(scene) }, signal)
+  return snapshot(scene)
+}
+
+export async function loadMakerAmbient(scene: File, signal: AbortSignal) {
+  const { sky } = await run({ kind: 'makerAmbient', source: makerScene(scene) }, signal)
+  signal.throwIfAborted()
+  const color = [
+    linearMakerChannel(sky[0]),
+    linearMakerChannel(sky[1]),
+    linearMakerChannel(sky[2]),
+  ] as const
+  if (!color.every(Number.isFinite)) throw new Error('Invalid linear Maker ambient color')
+  return color
+}
+
+export async function loadMakerMessages(scene: File, signal: AbortSignal) {
+  const { captions } = await run({ kind: 'makerCaptions', source: makerScene(scene) }, signal)
   signal.throwIfAborted()
   return makerMessages(captions)
 }
