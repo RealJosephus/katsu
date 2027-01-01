@@ -45,7 +45,24 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
     const source = createMakerWardrobeSources([pkg], [])
     const open = async (slot: number) => {
       const r = index.resolve({ guid: 'closet', category: 105, slot }).candidates[0]!
-      const { scene, binding, materialTexture } = await source.prefab(r, signal)
+      const { scene, binding, materialTexture, bind } = await source.prefab(r, signal)
+      const { components, issues, options } = bind()
+      const active = components.map((entry) => {
+        if (entry?.kind !== 'clothes') return null
+        const request = {
+          parts: [{ sleevesType: 1 }],
+          hideBraOpt: [false, false],
+          hideShortsOpt: [false, false],
+        }
+        const first = options(entry.source.pathId, request, 0)
+        const next = first.update({ ...request, parts: [{ sleevesType: 2 }] }, 0)
+        return [
+          first.parts.length,
+          next.parts.length,
+          next.parts[0] === entry.renderers.rendNormal01[0],
+          first.nodes.get(1n)?.writer,
+        ]
+      })
       const pixels: number[][] = []
       for (const id of scene.materials.keys()) {
         const read = materialTexture(id, 0)
@@ -58,6 +75,8 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
       }
       return {
         pixels,
+        active,
+        issues: issues.map((i) => [i.index, i.reason]),
         scripts: scene.behaviours.map(({ pathId, slot, controller }) => [
           pathId.toString(),
           slot,
@@ -87,6 +106,8 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
   expect(result).toEqual([
     {
       key: 'items/coat.prefab',
+      active: [[0, 2, true, 'objSleeves03'], null],
+      issues: [[1, 'missing']],
       scripts: [
         [controllerId.toString(), 4, 'clothes', ['901', 'null', '23', '901']],
         [(controllerId - 1n).toString(), 5, 'implant', null],
@@ -114,6 +135,8 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
     },
     {
       key: 'items/empty.prefab',
+      active: [],
+      issues: [],
       materials: [],
       pixels: [],
       names: ['Empty'],

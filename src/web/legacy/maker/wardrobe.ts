@@ -13,6 +13,8 @@ import {
 } from '../../../assets/wardrobeSources'
 import type { Asset } from '../../../document/workspace'
 import { assertOrigin } from '../../../io/source'
+import type { KKProfile } from '../../../assets/kkProfile'
+import { bindMakerWardrobe } from '../../../scene/wardrobeBinding'
 import { run } from '../../client'
 
 type Usage = 'main' | 'thumbnail'
@@ -244,7 +246,8 @@ export function createMakerWardrobeSources(
         return object
       }
     }
-    return { ...resource, scene, materialTexture }
+    const bind = (profile?: KKProfile) => bindMakerWardrobe(scene, profile)
+    return { ...resource, scene, materialTexture, bind }
   }
   return { resolve: sources.resolve.bind(sources), open, texture, prefab }
 }

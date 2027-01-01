@@ -15,6 +15,8 @@ interface Controller {
   table?: bigint
   target?: bigint
   option?: bigint
+  secondOption?: bigint[]
+  separateSleeves?: boolean
   enabled?: number
   malformed?: 'vector' | 'flag' | 'color' | 'extra' | 'duplicate'
 }
@@ -112,12 +114,12 @@ export function controllerFixture(...specs: Controller[]) {
         }
         for (const k of [1, 2, 3]) color('defMainColor0' + k)
         color('defAccessoryColor')
-        links('objOpt01', [spec.option ?? 2n, 0n], '$GameObject')
-        links('objOpt02', [1n, 2n], '$GameObject')
+        links('objOpt01', spec.separateSleeves ? [] : [spec.option ?? 2n, 0n], '$GameObject')
+        links('objOpt02', spec.secondOption ?? [1n, 2n], '$GameObject')
         if (layout === 'sleeves') {
           links('objSleeves01', [1n], '$GameObject')
           links('objSleeves02', [2n], '$GameObject')
-          links('objSleeves03', [1n, 2n], '$GameObject')
+          links('objSleeves03', spec.separateSleeves ? [] : [1n, 2n], '$GameObject')
         } else {
           flag('useOpt01', 0)
           flag('useOpt02', 1)
