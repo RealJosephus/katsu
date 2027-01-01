@@ -31,6 +31,8 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
       WardrobeIndex,
       createMakerWardrobeSources,
       loadMakerWardrobePackage,
+      loadMakerAccessorySettings,
+      loadMakerProfile,
     }: typeof import('../src/web/legacy/maker') = await import(module)
     const { openFiles, Workspace } = window.runtime
     const { signal } = new AbortController()
@@ -43,6 +45,47 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
     const pkg = loaded[0]!
     const index = new WardrobeIndex([await loadMakerWardrobePackage(pkg, signal)])
     const source = createMakerWardrobeSources([pkg], [])
+    const config = new File(
+      [
+        '<System><Etc><loadHeadAccessory>False</loadHeadAccessory><loadAllAccessory>True</loadAllAccessory></Etc></System>',
+      ],
+      'system.xml',
+    )
+    const accessories = await loadMakerAccessorySettings(config, signal)
+    if (accessories.loadHeadAccessory || !accessories.loadAllAccessory)
+      throw new Error('Accessory settings')
+    const coat = index.resolve({ guid: 'closet', category: 105, slot: 5 }).candidates[0]!
+    const plugin = {
+      GUID: 'com.deathweasel.bepinex.forcehighpoly',
+      Name: 'Force High Poly',
+      Version: '1.2.2',
+      Path: 'BepInEx/plugins/KK_ForceHighPoly.dll',
+    }
+    for (const enabled of [false, true]) {
+      const input = (path: string, value: string) => ({
+        path,
+        file: new File([value], path.split('/').at(-1)!),
+      })
+      const profile = await loadMakerProfile(
+        [
+          input('BepInEx/Koikatu_PluginList.json', JSON.stringify([plugin])),
+          input(plugin.Path, 'test'),
+          input('BepInEx/config/' + plugin.GUID + '.cfg', '[Config]\nHigh poly mode = ' + enabled),
+        ],
+        signal,
+      )
+      const models = createMakerWardrobeSources([pkg], [], { detail: 'low', profile, accessories })
+      const choice = await models.resolve(coat, 'main', signal)
+      const model = await models.prefab(coat, signal, structuredClone(choice.candidates[0]))
+      if (
+        profile.forceHighPoly !== enabled ||
+        model.target.asset !== 'Coat' ||
+        model.assetName !== (enabled ? 'Coat' : 'Coat_low') ||
+        model.binding.pathId !== (enabled ? 1n : 71n) ||
+        model.scene.parts.length !== (enabled ? 3 : 0)
+      )
+        throw new Error('Changed model detail')
+    }
     const open = async (slot: number) => {
       const r = index.resolve({ guid: 'closet', category: 105, slot }).candidates[0]!
       const { scene, binding, materialTexture, bind } = await source.prefab(r, signal)

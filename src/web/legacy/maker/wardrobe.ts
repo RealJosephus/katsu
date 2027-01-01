@@ -8,6 +8,7 @@ import {
 } from '../../../assets/wardrobePackage'
 import {
   WardrobeSources,
+  type WardrobeOptions,
   type WardrobeProvider,
   type WardrobeSelection,
 } from '../../../assets/wardrobeSources'
@@ -126,6 +127,7 @@ export async function loadMakerWardrobe(asset: Asset, signal: AbortSignal) {
 export function createMakerWardrobeSources(
   packages: readonly Asset[],
   base: readonly { path: string; asset: Asset }[],
+  options: WardrobeOptions = {},
 ) {
   const assets = new Map<string, Asset>()
   const archives = packages.map((asset) => {
@@ -150,11 +152,16 @@ export function createMakerWardrobeSources(
     const asset = selected(provider)
     return provider.member ? openBundle(asset, provider.member, signal) : asset
   }
-  const sources = new WardrobeSources(archives, files, async (provider, signal) => {
-    const { source } = await bundleFor(provider, signal)
-    const { directory } = await run({ kind: 'bundleExports', source }, signal)
-    return directory
-  })
+  const sources = new WardrobeSources(
+    archives,
+    files,
+    async (provider, signal) => {
+      const { source } = await bundleFor(provider, signal)
+      const { directory } = await run({ kind: 'bundleExports', source }, signal)
+      return directory
+    },
+    options,
+  )
 
   async function open(
     registration: WardrobeRegistration,
@@ -182,7 +189,7 @@ export function createMakerWardrobeSources(
     }
     const bundle = await bundleFor(provider, signal)
     signal.throwIfAborted()
-    return { kind: 'bundle' as const, binding, target, bundle }
+    return { kind: 'bundle' as const, binding, target, bundle, assetName: result.assetName }
   }
 
   async function texture(
@@ -224,7 +231,7 @@ export function createMakerWardrobeSources(
       {
         kind: 'makerWardrobePrefab',
         source: resource.bundle.source,
-        name: resource.target.asset,
+        name: resource.assetName,
         selection: { ordinal, key, pathId },
       },
       signal,
@@ -246,7 +253,8 @@ export function createMakerWardrobeSources(
         return object
       }
     }
-    const bind = (profile?: KKProfile) => bindMakerWardrobe(scene, profile)
+    const bind = (profile: KKProfile | undefined = options.profile) =>
+      bindMakerWardrobe(scene, profile)
     return { ...resource, scene, materialTexture, bind }
   }
   return { resolve: sources.resolve.bind(sources), open, texture, prefab }

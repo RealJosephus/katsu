@@ -1,7 +1,9 @@
 import { libraryPath } from '../formats/kk/pluginList'
+import { wardrobeModelName, type AccessorySettings } from '../formats/kk/wardrobeDetail'
 import { assertOrigin, type Origin } from '../io/source'
 import { matchBundleExports, type BundleExports, type BundleObjectRef } from './bundleObject'
 import type { AssetPackage } from './records'
+import type { KKProfile } from './kkProfile'
 import type { WardrobeRegistration } from './wardrobeIndex'
 import { wardrobeImagePath, wardrobeTexture, type WardrobeMember } from './wardrobePackage'
 import type { ZipEntry } from './zip'
@@ -62,11 +64,18 @@ function sameProvider(provider: WardrobeProvider, selected: WardrobeProvider) {
 }
 
 export interface WardrobeLookup {
-  readonly status: 'missing' | 'ambiguous' | 'resolved' | 'unavailable'
+  readonly status: 'missing' | 'ambiguous' | 'resolved' | 'unavailable' | 'suppressed'
+  readonly assetName: string
   readonly reason?: 'path' | 'object' | 'registration' | 'selection' | 'unreadable'
   readonly path: string
   readonly candidates: readonly WardrobeBinding[]
   readonly failures: readonly { provider: WardrobeProvider; message: string }[]
+}
+
+export interface WardrobeOptions {
+  readonly detail?: 'high' | 'low'
+  readonly accessories?: AccessorySettings
+  readonly profile?: KKProfile
 }
 
 type Inspect = (provider: WardrobeProvider, signal: AbortSignal) => Promise<BundleExports>
@@ -77,6 +86,7 @@ export class WardrobeSources {
   readonly #archives = new Map<string, WardrobeArchive>()
   readonly #paths = new Map<string, WardrobeProvider[]>()
   readonly #inspect: Inspect
+  readonly #options: WardrobeOptions
   readonly #cache = new Map<WardrobeProvider, { directory: BundleExports; cost: number }>()
   #cost = 0
 
@@ -84,7 +94,11 @@ export class WardrobeSources {
     archives: readonly WardrobeArchive[],
     base: readonly { path: string; source: Origin }[],
     inspect: Inspect,
+    options: WardrobeOptions = {},
   ) {
+    if (options.profile && options.profile.host !== 'Koikatu')
+      throw new Error('Expected a Koikatu Maker profile')
+    this.#options = options
     this.#inspect = inspect
     const tokens = new Set<string>()
     const add = (provider: WardrobeProvider) => {
@@ -177,10 +191,23 @@ export class WardrobeSources {
     const target = row[usage]
     const candidates: WardrobeBinding[] = []
     const failures: { provider: WardrobeProvider; message: string }[] = []
-    const result = { candidates, failures }
+    const texture = wardrobeTexture(table.category, usage)
+    const { detail, accessories, profile } = this.#options
+    const assetName = texture
+      ? target.asset
+      : wardrobeModelName(
+          table.category,
+          table.columns,
+          row.fields,
+          target.asset,
+          detail,
+          accessories,
+          profile?.forceHighPoly,
+        )
+    const result = { candidates, failures, assetName: assetName ?? target.asset }
+    if (assetName === undefined) return { ...result, status: 'suppressed', path: target.path ?? '' }
     if (!target.path || (!target.member && target.ordinals.length))
       return { ...result, status: 'unavailable', reason: 'registration', path: target.path ?? '' }
-    const texture = wardrobeTexture(table.category, usage)
     const classId = texture ? 28 : 1
     let path = libraryPath(target.path)
     let providers = this.#paths.get(path) ?? []
@@ -231,7 +258,7 @@ export class WardrobeSources {
           continue
         for (const binding of matchBundleExports(
           entries,
-          target.asset,
+          assetName,
           classId,
           chosen?.kind === 'bundle' ? chosen : undefined,
         )) {

@@ -1,6 +1,7 @@
 import { readMakerCam, type MakerCam } from '../formats/kk/makerCam'
 import { readSliderHighlight, type SliderHighlight } from '../formats/kk/sliderHighlight'
 import { readExpandMaleMaker, type ExpandMaleMaker } from '../formats/kk/expandMaleMaker'
+import { readForceHighPoly } from '../formats/kk/forceHighPoly'
 import type { PackageInput } from './catalog'
 import { libraryPath, readPluginList, type PluginRecord } from '../formats/kk/pluginList'
 import { readSliderLimits, type SliderLimits } from '../formats/kk/sliderUnlocker'
@@ -18,6 +19,7 @@ export interface KKProfile {
   readonly makerCam?: MakerCam
   readonly sliderHighlight?: SliderHighlight
   readonly expandMaleMaker?: ExpandMaleMaker
+  readonly forceHighPoly?: boolean
   readonly issues: readonly {
     guid: string
     reason: 'missing' | 'ambiguous' | 'version' | 'dependency'
@@ -107,6 +109,7 @@ export async function readKKProfile(
   const sidebarScroll =
     host === 'Koikatu' && api?.location === 'present' && api.version === '1.36.0.1'
   const male = await settings(expansion, '1.1')
+  const detail = await settings('com.deathweasel.bepinex.forcehighpoly', '1.2.2')
   let hover = await settings(highlight, '2.1.1.1')
   if (
     hover !== undefined &&
@@ -125,5 +128,6 @@ export async function readKKProfile(
     ...(hover !== undefined && { sliderHighlight: readSliderHighlight(hover) }),
     ...(limits !== undefined && { sliderUnlocker: readSliderLimits(limits) }),
     ...(male !== undefined && { expandMaleMaker: readExpandMaleMaker(male) }),
+    ...(detail !== undefined && { forceHighPoly: readForceHighPoly(detail) }),
   }
 }

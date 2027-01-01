@@ -1,5 +1,6 @@
 import { matchesMakerAssembly, type MakerLiveBindings } from '../document/makerAssembly'
 import { readForegroundSettings } from '../formats/kk/foreground'
+import { readAccessorySettings } from '../formats/kk/wardrobeDetail'
 import { readMakerReferences, readWardrobe } from '../formats/kk/wardrobe'
 import { readWardrobePackage, type WardrobeMember } from '../assets/wardrobePackage'
 import { readWardrobeImage } from '../assets/wardrobeImage'
@@ -106,6 +107,7 @@ export type Request =
   | { kind: 'makerGaze'; source: Snapshot }
   | { kind: 'makerSkin'; source: Snapshot; resource: Snapshot }
   | { kind: 'makerForeground'; source: Snapshot }
+  | { kind: 'makerAccessorySettings'; source: Snapshot }
   | { kind: 'open'; source: Snapshot; name: string }
   | ({ kind: 'objects' } & BundleInput)
   | ({ kind: 'hierarchy' } & BundleInput)
@@ -156,6 +158,12 @@ export async function execute(request: Request) {
   }
   const { source } = request
   switch (request.kind) {
+    case 'makerAccessorySettings': {
+      const settings = await readAccessorySettings(
+        blobSource(source.blob, source.token, source.version),
+      )
+      return { kind: request.kind, settings }
+    }
     case 'makerForeground': {
       const settings = await readForegroundSettings(
         blobSource(source.blob, source.token, source.version),

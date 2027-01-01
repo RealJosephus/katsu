@@ -27,6 +27,18 @@ export type { MakerBackgrounds } from './maker/display'
 export type { MakerOptions } from './maker/view'
 export type { MakerMessages } from '../i18n/maker'
 export type { ForegroundSettings } from '../../formats/kk/foreground'
+export type { AccessorySettings } from '../../formats/kk/wardrobeDetail'
+export type { WardrobeOptions } from '../../assets/wardrobeSources'
+
+export async function loadMakerAccessorySettings(config: File, signal: AbortSignal) {
+  if (config.name !== 'system.xml') throw new Error('Select the Maker system.xml configuration')
+  const { settings } = await run(
+    { kind: 'makerAccessorySettings', source: snapshot(config) },
+    signal,
+  )
+  signal.throwIfAborted()
+  return settings
+}
 
 export async function loadMakerForeground(config: File, signal: AbortSignal) {
   if (config.name !== 'system.xml') throw new Error('Select the Maker system.xml configuration')
@@ -52,7 +64,7 @@ export async function loadMakerSkin(assets: File, resource: File, signal: AbortS
 export async function loadMakerProfile(inputs: readonly PackageInput[], signal: AbortSignal) {
   signal.throwIfAborted()
   const files = inputs.filter(({ path }) =>
-    /^BepInEx[\\/](Koikatu_PluginList\.json|plugins[\\/].*\.dll|config[\\/]MakerCam\.(?:cfg|json)|config[\\/](?:com\.bepis\.bepinex\.sliderunlocker|kokaiinum\.KKExpandMaleMaker|SliderHighlight)\.cfg)$/i.test(
+    /^BepInEx[\\/](Koikatu_PluginList\.json|plugins[\\/].*\.dll|config[\\/]MakerCam\.(?:cfg|json)|config[\\/](?:com\.bepis\.bepinex\.sliderunlocker|com\.deathweasel\.bepinex\.forcehighpoly|kokaiinum\.KKExpandMaleMaker|SliderHighlight)\.cfg)$/i.test(
       path,
     ),
   )

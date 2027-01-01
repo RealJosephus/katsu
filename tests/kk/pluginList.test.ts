@@ -14,6 +14,36 @@ function input(path: string, text: string) {
 }
 const list = (entry = plugin) => input('BepInEx/Koikatu_PluginList.json', JSON.stringify([entry]))
 const file = input(plugin.Path, 'test')
+it('applies Force High Poly defaults and checks the host, version, path and section', async () => {
+  const entry = {
+    GUID: 'com.deathweasel.bepinex.forcehighpoly',
+    Name: 'Force High Poly',
+    Version: '1.2.2',
+    Path: 'BepInEx/plugins/KK_ForceHighPoly.dll',
+  }
+  const dll = input(entry.Path, 'test')
+  const path = 'BepInEx/config/' + entry.GUID + '.cfg'
+  const cfg = input(path, '[Other]\nHigh poly mode = true\n[Config]\nHigh poly mode = False')
+  const files = [list(entry), dll]
+  expect((await readKKProfile('Koikatu', files)).forceHighPoly).toBe(true)
+  expect((await readKKProfile('Koikatu', [...files, cfg])).forceHighPoly).toBe(false)
+  for (const inputs of [
+    [list(entry), cfg],
+    [list({ ...entry, Version: '1.2.1' }), dll],
+    [...files, cfg, cfg],
+  ]) {
+    const profile = await readKKProfile('Koikatu', inputs)
+    expect(profile.forceHighPoly).toBeUndefined()
+    expect(profile.issues).toHaveLength(1)
+  }
+  const studio = input('BepInEx/CharaStudio_PluginList.json', JSON.stringify([entry]))
+  expect((await readKKProfile('CharaStudio', [studio, dll])).forceHighPoly).toBeUndefined()
+  for (const setting of ['0', 'false\nHigh poly mode = true']) {
+    const invalid = input(path, '[Config]\nHigh poly mode = ' + setting)
+    await expect(readKKProfile('Koikatu', [...files, invalid])).rejects.toThrow('Force High Poly')
+  }
+})
+
 it('routes sidebar scroll events only for the verified Maker API profile', async () => {
   const api = {
     Name: 'Modding API',

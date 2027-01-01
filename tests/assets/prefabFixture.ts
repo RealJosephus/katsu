@@ -66,6 +66,7 @@ export function prefabFixture(
   const directory = bundleDirectory(
     [
       ['items/coat.prefab', 1n],
+      ['items/coat_low.prefab', 71n],
       ['items/empty.prefab', 71n],
     ],
     [child, child, parent, 1n, 2n, renderer, 33n, 71n, 21n],

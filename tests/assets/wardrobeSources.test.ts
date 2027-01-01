@@ -37,6 +37,70 @@ async function owner(entries: Parameters<typeof archive>[0] = []) {
   return { a, r: { source: a.source, table, row: table.rows[0]! } }
 }
 
+it('resolves model detail before pinning an export and never substitutes the high model', async () => {
+  const { a, r } = await owner()
+  const low = { key: 'exports/blue_low.prefab', pathId: 7n, classId: 1, fileId: 0 }
+  const inspect = async () => ({ ordinal: 2, entries: [...directory().entries, low] })
+  const source = new WardrobeSources([a], [base], inspect, { detail: 'low' })
+  const result = await source.resolve(r, 'main', signal)
+  expect(result).toMatchObject({
+    status: 'resolved',
+    assetName: 'Blue_low',
+    candidates: [{ key: low.key, pathId: 7n }],
+  })
+  expect(r.row.main.asset).toBe('Blue')
+  const high = new WardrobeSources([a], [base], inspect, {
+    detail: 'low',
+    profile: { host: 'Koikatu', plugins: new Map(), issues: [], forceHighPoly: true },
+  })
+  expect(await high.resolve(r, 'main', signal, result.candidates[0])).toMatchObject({
+    status: 'unavailable',
+    reason: 'selection',
+  })
+  expect(await high.resolve(r, 'main', signal)).toMatchObject({
+    assetName: 'Blue',
+    candidates: [{ key, pathId }],
+  })
+  const missing = new WardrobeSources([a], [base], async () => directory(), { detail: 'low' })
+  expect(await missing.resolve(r, 'main', signal)).toMatchObject({
+    status: 'missing',
+    reason: 'object',
+    candidates: [],
+  })
+  expect((await missing.resolve(r, 'thumbnail', signal)).assetName).toBe('Blue')
+})
+
+it('skips low detail accessories before opening any provider, even with Force High Poly', async () => {
+  const data = Buffer.from(
+    '122\n1\n\nID,MainAB,MainData,Kind,HideHair\n2,shared/cloth.unity3d,Blue,1,0',
+  )
+  const a = await pack('heads', [{ name: wardrobeSheet, bytes: data }])
+  const table = a.lists[0]!
+  const r = { source: a.source, table, row: table.rows[0]! }
+  let inspections = 0
+  const inspect = async () => {
+    inspections++
+    return directory()
+  }
+  const lib = new WardrobeSources([a], [base], inspect, {
+    detail: 'low',
+    accessories: { loadHeadAccessory: false, loadAllAccessory: false },
+    profile: { host: 'Koikatu', plugins: new Map(), issues: [], forceHighPoly: true },
+  })
+  expect(await lib.resolve(r, 'main', signal)).toMatchObject({
+    status: 'suppressed',
+    candidates: [],
+    failures: [],
+  })
+  expect(inspections).toBe(0)
+  const standard = new WardrobeSources([a], [base], inspect, { detail: 'low' })
+  expect(await standard.resolve(r, 'main', signal)).toMatchObject({
+    status: 'resolved',
+    assetName: 'Blue',
+  })
+  expect(inspections).toBe(1)
+})
+
 it('filters by exact library path and type, retaining source identity even for identical export keys and IDs', async () => {
   const { a, r } = await owner()
   const b = await pack('provider', [{ name: path.replaceAll('/', '\\') }])
