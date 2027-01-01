@@ -1,5 +1,7 @@
 import { matchesMakerAssembly, type MakerLiveBindings } from '../document/makerAssembly'
 import { readMakerPreset } from '../document/makerPreset'
+import { baseAppearance, extraAppearance, readAppearanceLists } from '../formats/kk/appearance'
+import { readMakerScripts } from '../assets/makerScripts'
 import { resetMakerFace } from '../document/makerFacePreset'
 import { readForegroundSettings } from '../formats/kk/foreground'
 import { readAccessorySettings } from '../formats/kk/wardrobeDetail'
@@ -81,6 +83,7 @@ export type Request =
     }
   | { kind: 'makerCurves'; source: Snapshot; base: Snapshot; head: Snapshot }
   | { kind: 'makerPreset'; source: Snapshot; sex: 0 | 1 }
+  | { kind: 'makerAppearance'; source: Snapshot; additional: Snapshot }
   | { kind: 'makerFaceReset'; source: Snapshot; name: string; list: Snapshot; archive: Snapshot }
   | { kind: 'makerEyes'; source: Snapshot; eyes: readonly EyePattern[]; compressed: boolean }
   | { kind: 'makerTextures'; source: Snapshot; names: readonly string[]; compressed: boolean }
@@ -165,6 +168,13 @@ export async function execute(request: Request) {
   }
   const { source } = request
   switch (request.kind) {
+    case 'makerAppearance': {
+      const scripts = (file: Snapshot, names: readonly string[]) =>
+        readMakerScripts(blobSource(file.blob, file.token, file.version), names, decodeUnityBlock)
+      const base = await scripts(source, baseAppearance)
+      const extra = await scripts(request.additional, extraAppearance)
+      return { kind: request.kind, catalog: readAppearanceLists(base, extra) }
+    }
     case 'makerFaceReset': {
       const { list, archive, name } = request
       const result = await resetMakerFace(

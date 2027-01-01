@@ -203,17 +203,25 @@ export function eyeList(fault?: Fault) {
 }
 
 export function characterList(name = 'cha_eyeset_00', bytes: Uint8Array = eyeList()) {
+  return characterLists([[name, bytes]])
+}
+
+export function characterLists(records: readonly (readonly [string, Uint8Array])[]) {
   const { prefix } = sceneRecords()
   const { field, string, build } = treeBuilder()
   field(0, 'TextAsset', 'Base')
   string(1, 'm_Name')
   string(1, 'm_Script')
   const type = Buffer.concat([words(49), Buffer.of(0, 255, 255), Buffer.alloc(16), build()])
-  const data = Buffer.concat([
-    label(name),
-    words(bytes.length),
-    bytes,
-    Buffer.alloc((4 - (bytes.length % 4)) % 4),
-  ])
-  return assembleScene({ prefix, classes: [type], objects: [{ id: 1n, index: 0, data }] }).bundle
+  const objects = records.map(([name, bytes], index) => ({
+    id: BigInt(index + 1),
+    index: 0,
+    data: Buffer.concat([
+      label(name),
+      words(bytes.length),
+      bytes,
+      Buffer.alloc((4 - (bytes.length % 4)) % 4),
+    ]),
+  }))
+  return assembleScene({ prefix, classes: [type], objects }).bundle
 }
