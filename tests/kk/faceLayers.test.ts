@@ -3,6 +3,7 @@ import {
   readFaceLayerLists,
   selectFaceLayers,
   selectIrisLayers,
+  selectMakeupLayers,
 } from '../../src/formats/kk/faceLayers'
 import { faceLayerLists } from '../fixtures/appearance'
 
@@ -14,6 +15,52 @@ const selected = {
   eyelineDownId: 21,
   whiteId: 3,
 }
+
+it('resolves both face paints and keeps the lip line separate from the lipstick', () => {
+  const lists = readFaceLayerLists(faceLayerLists(), faceLayerLists(true))
+  const ids = {
+    eyeshadowId: 7,
+    cheekId: 6,
+    lipId: 5,
+    lipLineId: 4,
+    moleId: 3,
+    paintId: [23, 202],
+  } as const
+  expect([...lists.paint.keys()].slice(-4)).toEqual([0, 202, 201, 200])
+  expect(selectMakeupLayers(lists, ids)).toEqual({
+    eyeshadow: { archive: 'chara/mt_eyeshadow_00.unity3d', name: 'Main_7' },
+    cheek: { archive: 'chara/mt_cheek_00.unity3d', name: 'Main_6' },
+    lip: { archive: 'chara/mt_lip_00.unity3d', name: 'Main_5' },
+    lipLine: { archive: 'chara/mt_lipline_00.unity3d', name: 'Main_4' },
+    mole: { archive: 'chara/mt_mole_00.unity3d', name: 'Main_3' },
+    first: { archive: 'chara/mt_face_paint_00.unity3d', name: 'Main_23' },
+    second: { archive: 'chara/mt_face_paint_50.unity3d', name: 'Main_202' },
+  })
+  expect(
+    selectMakeupLayers(lists, {
+      eyeshadowId: 0,
+      cheekId: 0,
+      lipId: 0,
+      lipLineId: 0,
+      moleId: 0,
+      paintId: [0, 0],
+    }),
+  ).toEqual({
+    eyeshadow: null,
+    cheek: null,
+    lip: null,
+    lipLine: null,
+    mole: null,
+    first: null,
+    second: null,
+  })
+  const repeated = selectMakeupLayers(lists, { ...ids, paintId: [200, 200] })
+  expect(repeated.first).toBe(repeated.second)
+  expect(() => selectMakeupLayers(lists, { ...ids, paintId: [1, 24] })).toThrow('paint')
+  expect(() => selectMakeupLayers(lists, { ...ids, moleId: 4 })).toThrow('mole')
+  lists.lip.set(5, { ...lists.lip.get(5)!, main: null })
+  expect(() => selectMakeupLayers(lists, ids)).toThrow('lip')
+})
 
 it('selects separate irises and gradients and shared highlights without head suffixes', () => {
   const lists = readFaceLayerLists(faceLayerLists(), faceLayerLists(true))

@@ -105,7 +105,7 @@ export function faceLayerLists(
     const script = 'mt_' + name + (additional ? '_50' : '_00')
     const rows = Array.from({ length: count }, (_, index) => {
       const id = count - index - 1 + (additional ? 200 : 0)
-      const empty = category === 414 && id === blank
+      const empty = category !== 413 && id === blank
       const none = id === blank
       return {
         ID: String(id),
@@ -118,7 +118,8 @@ export function faceLayerLists(
             (fault === 'source' && category === 412 ? 'mt_eyeline_up_50' : script) +
             '.unity3d',
         [column]:
-          (empty && fault !== 'nose') || (none && category === 413 && fault === 'eye')
+          (empty && (category !== 414 || fault !== 'nose')) ||
+          (none && category === 413 && fault === 'eye')
             ? '0'
             : 'Main_' + id,
         ...(category === 412 && {
@@ -133,6 +134,7 @@ export function faceLayerLists(
   }
   if (additional)
     return new Map([
+      lines('face_paint', 405, 'PaintTex', 3),
       lines('eye', 408, 'EyeTex', 18),
       lines('eye_hi_up', 410, 'EyeHiUpTex', 12),
       lines('eye_hi_down', 411, 'EyeHiDownTex', 9),
@@ -141,6 +143,12 @@ export function faceLayerLists(
       lines('eyebrow', 406, 'EyebrowTex', 2),
     ])
   return new Map([
+    lines('eyeshadow', 401, 'EyeshadowTex', 8, 0),
+    lines('cheek', 402, 'CheekTex', 8, 0),
+    lines('lip', 403, 'LipTex', 7, 0),
+    lines('lipline', 404, 'LiplineTex', 7, 0),
+    lines('face_paint', 405, 'PaintTex', 24, 0),
+    lines('mole', 415, 'MoleTex', 4, 0),
     lines('eyeline_up', 412, 'EyelineUpTex', 53),
     lines('nose', 414, 'NoseTex', 5, 4),
     lines('eyebrow', 406, 'EyebrowTex', 15),

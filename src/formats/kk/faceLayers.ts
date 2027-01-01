@@ -3,6 +3,47 @@ import { readCharacterList } from './characterList'
 import { makerHeadIds, type FaceFeatures } from './facePreset'
 
 const definitions = {
+  eyeshadow: {
+    name: 'mt_eyeshadow',
+    category: 401,
+    column: 'EyeshadowTex',
+    baseCount: 8,
+    extraCount: 0,
+    empty: 0,
+  },
+  cheek: {
+    name: 'mt_cheek',
+    category: 402,
+    column: 'CheekTex',
+    baseCount: 8,
+    extraCount: 0,
+    empty: 0,
+  },
+  lip: { name: 'mt_lip', category: 403, column: 'LipTex', baseCount: 7, extraCount: 0, empty: 0 },
+  lipLine: {
+    name: 'mt_lipline',
+    category: 404,
+    column: 'LiplineTex',
+    baseCount: 7,
+    extraCount: 0,
+    empty: 0,
+  },
+  paint: {
+    name: 'mt_face_paint',
+    category: 405,
+    column: 'PaintTex',
+    baseCount: 24,
+    extraCount: 3,
+    empty: 0,
+  },
+  mole: {
+    name: 'mt_mole',
+    category: 415,
+    column: 'MoleTex',
+    baseCount: 4,
+    extraCount: 0,
+    empty: 0,
+  },
   eyebrow: {
     name: 'mt_eyebrow',
     category: 406,
@@ -10,7 +51,14 @@ const definitions = {
     baseCount: 15,
     extraCount: 2,
   },
-  nose: { name: 'mt_nose', category: 414, column: 'NoseTex', baseCount: 5, extraCount: 2 },
+  nose: {
+    name: 'mt_nose',
+    category: 414,
+    column: 'NoseTex',
+    baseCount: 5,
+    extraCount: 2,
+    empty: 4,
+  },
   sclera: {
     name: 'mt_eye_white',
     category: 407,
@@ -66,7 +114,8 @@ export function readFaceLayerLists(
   extra: ReadonlyMap<string, Uint8Array>,
 ) {
   function rows(part: keyof typeof definitions, distribution: 0 | 50) {
-    const { name, category, column, baseCount, extraCount } = definitions[part]
+    const definition = definitions[part]
+    const { name, category, column, baseCount, extraCount } = definition
     const additional = distribution === 50
     const possess = additional ? 2 : 1
     const script = name + (additional ? '_50' : '_00')
@@ -92,7 +141,7 @@ export function readFaceLayerLists(
         ids: Array.from({ length: count }, (_, id) => (additional ? 200 + id : id)),
       },
       (id, get) => {
-        const empty = part === 'nose' && id === 4
+        const empty = 'empty' in definition && id === definition.empty
         const none = empty || (part === 'lower' && id === 21)
         const row = choice(
           id,
@@ -121,6 +170,12 @@ export function readFaceLayerLists(
     return records
   }
   return {
+    eyeshadow: list('eyeshadow'),
+    cheek: list('cheek'),
+    lip: list('lip'),
+    lipLine: list('lipLine'),
+    paint: list('paint'),
+    mole: list('mole'),
     eyebrow: list('eyebrow'),
     nose: list('nose'),
     sclera: list('sclera'),
@@ -134,6 +189,35 @@ export function readFaceLayerLists(
 }
 
 export type FaceLayerLists = ReturnType<typeof readFaceLayerLists>
+
+interface MakeupSelection {
+  readonly eyeshadowId: number
+  readonly cheekId: number
+  readonly lipId: number
+  readonly paintId: readonly [number, number]
+  readonly lipLineId: number
+  readonly moleId: number
+}
+
+/** Unlike eyelines, makeup images keep the archive and name from their row
+ * on every head. Only a declared empty choice may clear a material slot. */
+export function selectMakeupLayers(lists: FaceLayerLists, selected: MakeupSelection) {
+  function image(part: 'eyeshadow' | 'cheek' | 'lip' | 'lipLine' | 'paint' | 'mole', id: number) {
+    const row = lists[part].get(id)
+    if (!row || row.id !== id || (row.main === null) !== (id === definitions[part].empty))
+      throw new Error('Missing Maker ' + part + ' selection: ' + id)
+    return row.main
+  }
+  return {
+    eyeshadow: image('eyeshadow', selected.eyeshadowId),
+    cheek: image('cheek', selected.cheekId),
+    lip: image('lip', selected.lipId),
+    lipLine: image('lipLine', selected.lipLineId),
+    mole: image('mole', selected.moleId),
+    first: image('paint', selected.paintId[0]),
+    second: image('paint', selected.paintId[1]),
+  }
+}
 
 /** Pupil indices 0 and 1 belong to the character's left and right eyes.
  * The two highlight maps are shared, regardless of the head prefab. */
