@@ -23,11 +23,14 @@ fn tint(hue: f32, saturation: f32) -> vec3f {
     return mix(vec3f(1.0), rgb, saturation);
 }
 
-fn shadowTint(hs: vec2f, saturation: f32) -> vec3f {
-    let pigment = 0.9 * tint(hs.x, saturation * hs.y);
-    let dark = 2.0 * pigment * view.shadow.rgb;
-    let light = 1.0 - 2.0 * (1.0 - pigment) * (1.0 - view.shadow.rgb);
+fn shadowOverlay(pigment: vec3f, shadow: vec3f) -> vec3f {
+    let dark = 2.0 * pigment * shadow;
+    let light = 1.0 - 2.0 * (1.0 - pigment) * (1.0 - shadow);
     return saturate(select(dark, light, pigment > vec3f(0.5)));
+}
+
+fn shadowTint(hs: vec2f, saturation: f32) -> vec3f {
+    return shadowOverlay(0.9 * tint(hs.x, saturation * hs.y), view.shadow.rgb);
 }
 
 fn unpackNormal(sampled: vec4f) -> vec3f {

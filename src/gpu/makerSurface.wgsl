@@ -7,7 +7,7 @@ struct Surface {
     specialEye: u32,
     archiveRows: u32,
     coverageMode: u32, // default, skin, garment, emblem
-    shade: vec4f,
+    shade: vec4f, // eye tint or adjusted emblem shadow, emblem shadow reception
     maskST: vec4f,
     channels: vec2f,
 }

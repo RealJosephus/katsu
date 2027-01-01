@@ -3,9 +3,20 @@ import { createHairBindings, createHairPipelines, type HairBinding } from './mak
 import { createItemBindings, createItemPipelines, type ItemBinding } from './makerItem'
 import { rotatingLine, type MakerItemMaterial } from '../scene/makerItem'
 import { makerRimColor, type MakerHair, type MakerEnvironment } from '../scene/makerHair'
-import { createMakerLayers, eyeStencil, makerDepthFormat, passFor } from './makerLayers'
+import {
+  createEmblemPipeline,
+  createMakerLayers,
+  eyeStencil,
+  makerDepthFormat,
+  passFor,
+} from './makerLayers'
 import { createShadowPass, type MakerShadowAtlas } from './makerShadows'
-import { createEyeLighting, makerAnisotropy, type MakerDirectLight } from '../scene/makerEyeLight'
+import {
+  createEyeLighting,
+  makerAnisotropy,
+  makerShadow,
+  type MakerDirectLight,
+} from '../scene/makerEyeLight'
 import { foregroundQueue, type MakerLayer, type MakerForeground } from '../scene/makerForeground'
 import type { Point } from '../scene/camera'
 import type { PupilTransforms } from '../scene/makerPupils'
@@ -53,7 +64,7 @@ interface MakerChannelCoverage {
 export type MakerSkinCoverage = MakerChannelCoverage
 export type MakerClothingCoverage =
   | (MakerChannelCoverage & { readonly kind: 'garment' })
-  | { readonly kind: 'emblem'; readonly castShadows: boolean }
+  | { readonly kind: 'emblem'; readonly castShadows: boolean; readonly receiveShadows: boolean }
 
 // Shared by the camera and depth-only passes in makerSurface.wgsl.
 const coverageMode = { skin: 1, garment: 2, emblem: 3 } as const
@@ -118,7 +129,12 @@ interface Part {
 interface Command {
   part: Part
   group:
-    GPUBindGroup | Awaited<ReturnType<typeof bindIris>> | HairBinding | SkinBinding | ItemBinding
+    | GPUBindGroup
+    | Awaited<ReturnType<typeof bindIris>>
+    | HairBinding
+    | SkinBinding
+    | ItemBinding
+    | { emblem: GPURenderPipeline; group: GPUBindGroup }
   indices: GPUBuffer
   count: number
   queue: number
@@ -184,6 +200,7 @@ export async function createMakerRenderer(
   let hasItem = false
   const animatedItems = new Set<number>()
   let hasCutouts = false
+  let litEmblem = false
   let litSkin = false
   let paintSkin = false
   for (const [slot, mesh] of meshes.entries()) {
@@ -257,7 +274,13 @@ export async function createMakerRenderer(
             clothingCoverage ? 'Invalid Maker clothing coverage' : 'Invalid Maker skin coverage',
           )
         if (clothingCoverage?.kind === 'emblem') {
-          if ('mask' in clip || 'channels' in clip) throw new Error('Invalid Maker emblem coverage')
+          if (
+            'mask' in clip ||
+            'channels' in clip ||
+            typeof clothingCoverage.receiveShadows !== 'boolean'
+          )
+            throw new Error('Invalid Maker emblem coverage')
+          litEmblem = !!environment
         } else {
           const inputs = skinCoverage ?? clothingCoverage
           const map = inputs?.mask
@@ -418,9 +441,12 @@ export async function createMakerRenderer(
     commands: Command[] = []
   let version = 0
   try {
-    const cameraData = new Float32Array(52)
+    const cameraData = new Float32Array(56)
     const renderClip = cameraData.subarray(0, 16)
     if (environment) cameraData.set(environment.rampST, 24)
+    const emblemShadow = environment?.emblemShadow ?? ([0, 0, 0, 0] as const)
+    const emblemShade = litEmblem ? makerShadow(emblemShadow) : undefined
+    if (litEmblem) cameraData.set(emblemShadow, 52)
     const hairSettings = hasHair ? environment?.hair : undefined
     const skinSettings = litSkin ? environment?.skin : undefined
     const itemSettings = hasItem ? environment?.item : undefined
@@ -498,19 +524,24 @@ export async function createMakerRenderer(
     const view = bindView(camera)
     let initial: { buffer: GPUBuffer; view: GPUBindGroup } | undefined
     const noShadow = shadowGroup([0, 0, 0, 0], neutral, sampler)
-    const screenShadows = settings ? createScreenShadows(device, neutral) : undefined
-    const [painter, hairPipelines, skinLighting, itemPipelines] = await Promise.all([
-      paintSkin ? createSkinPainter(device) : undefined,
-      hasHair && screenShadows
-        ? createHairPipelines(device, pipelines.camera, screenShadows.layout)
-        : undefined,
-      litSkin && screenShadows
-        ? createSkinLighting(device, pipelines.camera, pipelines.surface, screenShadows.layout)
-        : undefined,
-      hasItem && screenShadows
-        ? createItemPipelines(device, pipelines.camera, screenShadows.layout)
-        : undefined,
-    ])
+    const screenShadows = settings || litEmblem ? createScreenShadows(device, neutral) : undefined
+    const [painter, hairPipelines, skinLighting, itemPipelines, emblemPipeline] = await Promise.all(
+      [
+        paintSkin ? createSkinPainter(device) : undefined,
+        hasHair && screenShadows
+          ? createHairPipelines(device, pipelines.camera, screenShadows.layout)
+          : undefined,
+        litSkin && screenShadows
+          ? createSkinLighting(device, pipelines.camera, pipelines.surface, screenShadows.layout)
+          : undefined,
+        hasItem && screenShadows
+          ? createItemPipelines(device, pipelines.camera, screenShadows.layout)
+          : undefined,
+        litEmblem && screenShadows
+          ? createEmblemPipeline(device, pipelines.camera, pipelines.surface, screenShadows.layout)
+          : undefined,
+      ],
+    )
     const bindSkin =
       skinLighting && skinSettings
         ? createSkinBindings(device, skinLighting, skinSettings, buffer, own)
@@ -690,6 +721,7 @@ export async function createMakerRenderer(
           continue
         }
         const cutout = clothingCoverage ?? skinCoverage
+        const emblem = clothingCoverage?.kind === 'emblem' ? clothingCoverage : undefined
         const channels = cutout && 'channels' in cutout ? cutout : undefined
         const params = new Float32Array([
           ...tint,
@@ -700,8 +732,8 @@ export async function createMakerRenderer(
           0,
           0,
           0,
-          ...(shade ?? [0, 0, 0]),
-          0,
+          ...(emblem && emblemShade ? emblemShade : (shade ?? [0, 0, 0])),
+          Number(emblem?.receiveShadows ?? false),
           ...(channels?.mask?.scaleOffset ?? [1, 1, 0, 0]),
           ...(channels?.channels ?? [1, 1]),
           0,
@@ -767,7 +799,11 @@ export async function createMakerRenderer(
         })
         commands.push({
           part,
-          group: surface.skin ? bindSkin!(surface.skin, group, count) : group,
+          group: surface.skin
+            ? bindSkin!(surface.skin, group, count)
+            : emblem && emblemPipeline
+              ? { emblem: emblemPipeline, group }
+              : group,
           ...(cutout?.castShadows && {
             caster: shadowBinding(caster?.surfaceDepth, group),
           }),
@@ -996,6 +1032,13 @@ export async function createMakerRenderer(
             eyes?.pupils?.get(part.slot),
             frame,
           )
+          active = undefined
+        } else if ('emblem' in group) {
+          pass.setPipeline(group.emblem)
+          pass.setBindGroup(0, view)
+          pass.setBindGroup(1, group.group)
+          pass.setBindGroup(2, attenuation!)
+          shellView = view
           active = undefined
         } else if ('line' in group) {
           pass.setVertexBuffer(2, stream.basis!)

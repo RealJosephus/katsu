@@ -50,6 +50,14 @@ function check(values: readonly number[], size: number, label: string) {
     throw new RangeError('Invalid Maker ' + label)
 }
 
+export function makerShadow(ambientShadow: MakerEyeEnvironment['ambientShadow']) {
+  check(ambientShadow, 4, 'ambient shadow')
+  const adjustment = ambientShadow[3]
+  const base = (value: number) =>
+    clamp(adjustment > 0 ? 1 - (1 - adjustment) * (1 - value) : value * (1 + adjustment))
+  return [base(ambientShadow[0]), base(ambientShadow[1]), base(ambientShadow[2])] as const
+}
+
 /** Eyelids, brows and eye whites use the scene ramp. Irises use a continuous
  * response with the same shadow color and light intensity. */
 export function createEyeLighting({
@@ -58,16 +66,12 @@ export function createEyeLighting({
   rampST,
   rampAnisotropy,
 }: MakerEyeEnvironment) {
-  check(ambientShadow, 4, 'ambient shadow')
+  const shadow = makerShadow(ambientShadow)
   check(rampST, 4, 'ramp transform')
   if (ramp.srgb || ramp.repeat || (ramp.mipCount ?? 1) !== 1)
     throw new RangeError('Expected a linear, clamped Maker eye ramp')
   if (!Number.isInteger(rampAnisotropy) || rampAnisotropy < 1 || rampAnisotropy > 16)
     throw new RangeError('Invalid Maker ramp anisotropy')
-  const adjustment = ambientShadow[3]
-  const base = (value: number) =>
-    clamp(adjustment > 0 ? 1 - (1 - adjustment) * (1 - value) : value * (1 + adjustment))
-  const shadow = [base(ambientShadow[0]), base(ambientShadow[1]), base(ambientShadow[2])] as const
   return {
     shadow,
     tint(color: Point): Point {

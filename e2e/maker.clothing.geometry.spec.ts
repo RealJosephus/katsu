@@ -36,7 +36,7 @@ for (const level of ['core', 'compatibility'] as const) {
         }
         const mask = { image, maxAnisotropy: 1, scaleOffset: unit }
         const garment = { kind: 'garment', castShadows: true, channels: [1, 1] } as const
-        const emblem = { kind: 'emblem', castShadows: true } as const
+        const emblem = { kind: 'emblem', castShadows: true, receiveShadows: true } as const
         function mesh(
           clothingCoverage: MakerClothingCoverage,
           reverse = false,

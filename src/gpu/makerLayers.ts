@@ -1,5 +1,9 @@
 import type { MakerLayer } from '../scene/makerForeground'
 import { skinVertexLayout } from './skin'
+import cameraSource from './makerView.wgsl?raw'
+import shared from './makerLit.wgsl?raw'
+import surfaceSource from './makerSurface.wgsl?raw'
+import emblem from './makerEmblem.wgsl?raw'
 
 export const makerDepthFormat = 'depth24plus-stencil8'
 export const eyeStencil = 2
@@ -27,6 +31,33 @@ export function makerDepth(pass: Pass): GPUDepthStencilState {
     stencilFront: stencil,
     stencilBack: stencil,
   }
+}
+
+export function createEmblemPipeline(
+  device: GPUDevice,
+  camera: GPUBindGroupLayout,
+  surface: GPUBindGroupLayout,
+  shadow: GPUBindGroupLayout,
+) {
+  const module = device.createShaderModule({
+    label: 'Maker emblem',
+    code: cameraSource + shared + surfaceSource + emblem,
+  })
+  return device.createRenderPipelineAsync({
+    label: 'Maker emblem forward',
+    layout: device.createPipelineLayout({ bindGroupLayouts: [camera, surface, shadow] }),
+    vertex: {
+      module,
+      entryPoint: 'project',
+      buffers: [
+        skinVertexLayout,
+        { arrayStride: 8, attributes: [{ shaderLocation: 2, offset: 0, format: 'float32x2' }] },
+      ],
+    },
+    primitive: { frontFace: 'ccw', cullMode: 'back' },
+    fragment: { module, entryPoint: 'forward', targets: [{ format: 'rgba16float' }] },
+    depthStencil: makerDepth('opaque'),
+  })
 }
 
 /** Share all three bind groups across depth and blend variants. Foreground
