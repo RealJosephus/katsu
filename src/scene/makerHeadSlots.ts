@@ -7,16 +7,20 @@ interface HeadRenderer {
 
 const levels = ['cf_O_namida_S', 'cf_O_namida_M', 'cf_O_namida_L']
 
-/** Keep the original renderer order when assembling the face. The selected
- * transparent tear renderer belongs to a separate pass. Omitted renderers
- * must never leave holes in the morph or pupil slot tables. */
+export function makerTearName(level: number) {
+  if (!Number.isInteger(level) || level < 0 || level > levels.length)
+    throw new RangeError('Invalid Maker tear level')
+  return levels[level - 1]
+}
+
+/** Keep the original renderer order, including the selected tear mesh.
+ * The material queue controls transparency independently of morph slots. */
 export function makerHeadSlots(
   renderers: ReadonlyMap<bigint, HeadRenderer>,
   doubleTooth: boolean,
   tears: number,
 ) {
-  if (!Number.isInteger(tears) || tears < 0 || tears > levels.length)
-    throw new RangeError('Invalid Maker tear level')
+  const selected = makerTearName(tears)
   const seen = new Set<string>()
   const entries: { id: bigint; name: string; positions: Float32Array }[] = []
   const expressions = new Map<number, bigint>()
@@ -28,8 +32,9 @@ export function makerHeadSlots(
       throw new Error('Ambiguous Maker head renderer: ' + name)
     seen.add(name)
     if (levels.includes(name)) {
-      if (name === levels[tears - 1]) tear = id
-      continue
+      if (name !== selected) continue
+      if (!expression) throw new Error('Missing Maker tear expression: ' + name)
+      tear = id
     }
     if (name === 'cf_O_canine' && !doubleTooth) continue
     if (name === 'o_tang') tongue = entries.length

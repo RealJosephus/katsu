@@ -18,6 +18,7 @@ import {
   bindMakerIrises,
   bindMakerSclera,
   bindMakerSpecialEyes,
+  bindMakerTears,
   loadMakerAppearanceLists,
   loadMakerBodyTongue,
   loadMakerCurves,
@@ -143,7 +144,7 @@ export async function loadMakerHeadLibrary(
   }
 
   /** Prepare the face in character space. The caller supplies the last
-   * completed look rates and can finish the body, transparent effects and
+   * completed look rates and can finish the body and
    * device resources before publishing the replacement. */
   async function prepare(
     workspace: Workspace,
@@ -214,6 +215,7 @@ export async function loadMakerHeadLibrary(
       ),
       bindMakerHeadMouth(head, lines.features),
       bindMakerSpecialEyes(head),
+      bindMakerTears(head, state.tears, quality),
     )
     if (asset.makerSex === undefined) throw new Error('Missing Maker body selection')
     const tongue = { head: slots.tongue, body: meshes.length }

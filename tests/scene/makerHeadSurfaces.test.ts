@@ -11,6 +11,7 @@ import { makerFaceSource } from '../../src/scene/makerFaceBase'
 import { bindMakerSclera } from '../../src/scene/makerSclera'
 import { bindMakerIrises } from '../../src/scene/makerHeadIrises'
 import { bindMakerSpecialEyes } from '../../src/scene/makerSpecialEyes'
+import { bindMakerTears } from '../../src/scene/makerTears'
 import { bindMakerHeadMouth } from '../../src/scene/makerHeadMouth'
 import { bindMakerHeadSkin, type HeadSkinInputs } from '../../src/scene/makerHeadSkin'
 import { headProperties } from '../../src/scene/makerHeadSurface'
@@ -71,51 +72,61 @@ async function fixture() {
           name,
           type,
           dimension: 2,
-          defaultTexture: 'black',
+          defaultTexture: name === '_NormalMap' ? 'bump' : 'black',
         }) - 1
       return { name, property }
     }
     const item = program === 'main_item'
+    const glass = program === 'toon_glasses_lod0'
     const iris = program === 'toon_eye_lod0'
     const special = program === 'toon_textureanimation'
     const images: HeadMaterial['images'][number][] = []
     const textures = (
-      item
-        ? ['_MainTex', '_DetailMask', '_ColorMask', '_NormalMap', '_LineMask', '_AnotherRamp']
-        : iris
-          ? ['_MainTex', '_expression', '_overtex1', '_overtex2']
-          : ['_MainTex']
+      glass
+        ? ['_MainTex', '_GlassRamp', '_NormalMap']
+        : item
+          ? ['_MainTex', '_DetailMask', '_ColorMask', '_NormalMap', '_LineMask', '_AnotherRamp']
+          : iris
+            ? ['_MainTex', '_expression', '_overtex1', '_overtex2']
+            : ['_MainTex']
     ).map((name, i) => {
       const empty =
         special ||
+        (glass && i === 2) ||
         (iris && i === 1) ||
         (item && ((i === 0 && tongue) || (i === 3 && !tongue) || i > 3))
       const value = material.textures[empty ? 1 : 0]!.value
-      images.push(empty ? null : { ...saved, texture: { ...image, srgb: i === 0 } })
+      images.push(empty ? null : { ...saved, texture: { ...image, srgb: i === 0 || glass } })
       const scaleOffset = special ? ([1, 1, 0, 0] as const) : ([1, 0.5, 0.125, 0] as const)
       return { ...key(name, 4), value: { ...value, scaleOffset } }
     })
     const colors = (
-      item ? ['_Color', '_Color2', '_Color3', '_ShadowColor', '_Clock'] : ['_Color', '_shadowcolor']
+      glass
+        ? ['_Color', '_Color4', '_ShadowColor']
+        : item
+          ? ['_Color', '_Color2', '_Color3', '_ShadowColor', '_Clock']
+          : ['_Color', '_shadowcolor']
     ).map((name) => ({
       ...key(name, name === '_Clock' ? 1 : 0),
       value: [0.5, 0, 1, 1] as const,
     }))
-    const scalars = item
-      ? [
-          '_LineWidthS',
-          '_SpeclarHeight',
-          '_SpecularPower',
-          '_notusetexspecular',
-          '_rimpower',
-          '_rimV',
-          '_ShadowExtend',
-          '_ShadowExtendAnother',
-          '_AnotherRampFull',
-          '_DetailBLineG',
-          '_DetailRLineR',
-        ]
-      : []
+    const scalars = glass
+      ? ['_ColorInverse', '_ColorSort', '_RimPower']
+      : item
+        ? [
+            '_LineWidthS',
+            '_SpeclarHeight',
+            '_SpecularPower',
+            '_notusetexspecular',
+            '_rimpower',
+            '_rimV',
+            '_ShadowExtend',
+            '_ShadowExtendAnother',
+            '_AnotherRampFull',
+            '_DetailBLineG',
+            '_DetailRLineR',
+          ]
+        : []
     const floats = ['_Cutoff', ...scalars].map((name, i) => ({
       ...key(name, 3),
       value: i ? i / 16 : 0.5,
@@ -132,7 +143,11 @@ async function fixture() {
   mounted.renderers.clear()
   function add(rendererId: bigint, name: string, casting: number, ...entries: HeadMaterial[]) {
     const active = !name.startsWith('cf_O_gag_eye_')
-    const rig = { ...source.part.rig, rendererId, shadows: { casting, receive: active } }
+    const rig = {
+      ...source.part.rig,
+      rendererId,
+      shadows: { casting, receive: active && !name.startsWith('cf_O_namida_') },
+    }
     const { mesh } = source.part
     const submeshes = [{ ...mesh.submeshes[0]!, firstIndex: 0, indexCount: mesh.indices.length }]
     mounted.renderers.set(rendererId, {
@@ -160,8 +175,50 @@ async function fixture() {
   add(12n, 'cf_O_gag_eye_01', 0, slot('toon_textureanimation', 2902))
   add(13n, 'cf_Ohitomi_L02', 0, slot('toon_eye_lod0', 2902))
   add(14n, 'cf_Ohitomi_R02', 0, slot('toon_eye_lod0', 2902))
-  return { mounted, lineMaps, tooth, base, add }
+  return { mounted, lineMaps, tooth, base, add, slot }
 }
+
+it('binds only the requested tear mesh with its own glass material and caster', async () => {
+  const { mounted, add, slot } = await fixture()
+  const source = slot('toon_glasses_lod0', 4010)
+  add(15n, 'cf_O_namida_S', 0, source)
+  add(16n, 'cf_O_namida_M', 1, source)
+  add(17n, 'cf_O_namida_L', 0, source)
+  expect(bindMakerTears(mounted, 0, 'forced').size).toBe(0)
+  for (const [i, id] of [15n, 16n, 17n].entries()) {
+    const meshes = bindMakerTears(mounted, i + 1, 'forced')
+    expect([...meshes.keys()]).toEqual([id])
+    const mesh = meshes.get(id)!
+    expect(mesh.positions).toBe(mounted.renderers.get(id)!.geometry.positions)
+    expect(mesh.surfaces).toHaveLength(1)
+    const s = mesh.surfaces[0]!
+    expect(s.castSolidShadows).toBe(id === 16n)
+    expect(s.queue).toBe(4010)
+    expect(s.albedo).toBe(source.images[0]!.texture)
+    expect(s.scaleOffset).toEqual([1, 0.5, 0.125, 0])
+    expect(s.tint[0]).toBeCloseTo(0.21404114, 7)
+    expect(s.glass).toEqual({
+      quality: 'forced',
+      fourth: s.tint,
+      shadow: s.tint.slice(0, 3),
+      inverse: 1 / 16,
+      sort: 2 / 16,
+      rimPower: 3 / 16,
+      ramp: { image: source.images[1]!.texture, scaleOffset: s.scaleOffset },
+    })
+  }
+  const [main, ramp] = source.images
+  for (const images of [
+    [null, ramp!, null],
+    [main!, null, null],
+    [main!, { ...ramp!, texture: { ...ramp!.texture, srgb: false } }, null],
+  ]) {
+    add(15n, 'cf_O_namida_S', 0, { ...source, images })
+    expect(() => bindMakerTears(mounted, 1, 'forced')).toThrow(/head map|tear material/)
+  }
+  add(15n, 'cf_O_namida_S', 0, slot('toon_nose_lod0', 4010))
+  expect(() => bindMakerTears(mounted, 1, 'forced')).toThrow('head material')
+})
 
 async function skinFixture() {
   const { base, mounted, add, lineMaps } = await fixture()

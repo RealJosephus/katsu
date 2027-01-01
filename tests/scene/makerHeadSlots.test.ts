@@ -42,17 +42,26 @@ function fixture() {
 
 it('keeps morph indices and the tongue aligned after removing inactive parts', () => {
   const { renderers, sources, face, mouth } = fixture()
-  for (const [level, id] of [undefined, 15n, 18n, 16n].entries()) {
+  for (const [level, id, order] of [
+    [0, undefined, [14n, 12n, 11n]],
+    [1, 15n, [14n, 15n, 12n, 11n]],
+    [2, 18n, [14n, 12n, 18n, 11n]],
+    [3, 16n, [16n, 14n, 12n, 11n]],
+  ] as const) {
     const slots = makerHeadSlots(renderers, false, level)
     expect(slots.tear).toBe(id)
-    expect(slots.tongue).toBe(0)
-    expect([...slots.expressions]).toEqual([
-      [0, 14n],
-      [2, 11n],
-    ])
-    const meshes = slots.bind(face, mouth)
-    expect(meshes.map((m) => m.name)).toEqual(['o_tang', 'cf_O_tooth', 'cf_O_face'])
-    expect(meshes[0]).toBe(sources.get(14n))
+    expect(slots.tongue).toBe(level === 3 ? 1 : 0)
+    expect([...slots.expressions]).toEqual(
+      order.flatMap((key, index) => (key === 12n ? [] : [[index, key]])),
+    )
+    const tears = new Map<bigint, MakerMesh>()
+    if (id !== undefined) {
+      expect(() => slots.bind(face, mouth)).toThrow('Incomplete')
+      tears.set(id, sources.get(id)!)
+    }
+    const meshes = slots.bind(face, mouth, tears)
+    expect(meshes).toEqual(order.map((key) => sources.get(key)))
+    expect(meshes[slots.tongue]).toBe(sources.get(14n))
   }
   const slots = makerHeadSlots(renderers, true, 0)
   expect(slots.tongue).toBe(1)
@@ -67,9 +76,11 @@ it('keeps morph indices and the tongue aligned after removing inactive parts', (
 })
 
 it('rejects duplicate, missing and cross-wired renderer bindings', () => {
-  const { renderers, face, mouth } = fixture()
+  const { renderers, sources, face, mouth } = fixture()
   const slots = makerHeadSlots(renderers, false, 1)
   expect(() => slots.bind(face, face, mouth)).toThrow('Duplicate')
+  expect(() => slots.bind(face, mouth, new Map([[18n, sources.get(18n)!]]))).toThrow('Mismatched')
+  face.set(15n, sources.get(15n)!)
   mouth.set(14n, part('o_tang', 2))
   expect(() => slots.bind(face, mouth)).toThrow('Mismatched')
   for (const level of [-1, 0.5, 4, NaN])
@@ -77,6 +88,8 @@ it('rejects duplicate, missing and cross-wired renderer bindings', () => {
   const displaced = new Map(renderers)
   displaced.set(12n, renderers.get(14n)!)
   expect(() => makerHeadSlots(displaced, false, 1)).toThrow('Ambiguous')
+  renderers.set(15n, { geometry: sources.get(15n)!, expression: undefined })
+  expect(() => makerHeadSlots(renderers, false, 1)).toThrow('tear expression')
   renderers.delete(18n)
-  expect(() => makerHeadSlots(renderers, false, 1)).toThrow('Incomplete')
+  expect(() => makerHeadSlots(renderers, false, 2)).toThrow('Incomplete')
 })
