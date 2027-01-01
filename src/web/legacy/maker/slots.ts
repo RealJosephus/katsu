@@ -5,13 +5,22 @@ import {
   type MakerCam,
 } from '../../../formats/kk/makerCam'
 import type { MakerCamera } from '../../../scene/makerCamera'
-import { englishMaker, type MakerMessages } from '../../i18n/maker'
 import styles from './slots.css?inline'
+
+// MakerCam supplies its own slot markings independently of the player scene.
+const slotLabels = {
+  title: 'MakerCam',
+  saveMark: 'S',
+  fewer: 'Remove camera slot',
+  more: 'Add camera slot',
+  save: (slot: number) => 'Save camera ' + slot,
+  load: (slot: number) => 'Load camera ' + slot,
+}
 
 export interface MakerCamOptions {
   readonly profile: MakerCam
   readonly skin: Readonly<Record<'normal' | 'hover' | 'active' | 'box', Blob>>
-  readonly messages?: MakerMessages
+  readonly messages?: { readonly language: string; readonly slots: typeof slotLabels }
   /** Write these settings to the selected profile. A missing JSON payload
    * means that only the visible count changed. Preserve the existing file. */
   readonly store: (change: { count: number; json?: string }) => void | Promise<void>
@@ -24,8 +33,7 @@ export function mountCameraSlots(
   restore: (camera: MakerCamera) => void,
   report: (error: unknown) => void,
 ) {
-  const messages = options.messages ?? englishMaker
-  const labels = messages.slots
+  const labels = options.messages?.slots ?? slotLabels
   const { profile, skin } = options
   let committed = profile
   let active = profile.enabled,
@@ -34,7 +42,7 @@ export function mountCameraSlots(
     stopped = false
   const root = document.createElement('div')
   root.className = 'kk-camera-layer'
-  root.lang = messages.language
+  root.lang = options.messages?.language ?? 'en'
   const sheet = document.createElement('style')
   sheet.textContent = styles
   const panel = document.createElement('div')

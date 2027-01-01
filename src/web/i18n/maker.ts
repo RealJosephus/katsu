@@ -1,216 +1,126 @@
-import { pupilLabels } from '../../formats/kk/labels'
-import type { MakerCategory, MakerControl, MakerPage } from '../legacy/maker/pages'
+import type { MakerCaption } from '../../assets/makerCaptions'
+import { pupilKeys } from '../../formats/kk/labels'
+import { categories, pages, type MakerControl, type MakerPage } from '../legacy/maker/pages'
 
-export interface MakerMessages {
-  readonly language: string
-  readonly menu: Record<MakerCategory | MakerPage, string>
-  readonly shape: Record<MakerControl, string>
-  readonly slots: {
-    readonly title: string
-    readonly saveMark: string
-    readonly fewer: string
-    readonly more: string
-    readonly save: (slot: number) => string
-    readonly load: (slot: number) => string
+const panels = {
+  ears: 'Ear',
+  chin: 'Chin',
+  cheeks: 'Cheek',
+  eyebrows: 'Eyebrow',
+  eyeShape: 'Eye01',
+  eyes: 'Eye02',
+  faceShapes: 'Shape',
+  upper: 'Upper',
+  lower: 'Lower',
+  arms: 'Arm',
+  legs: 'Leg',
+  bodyShapes: 'Shape',
+} as const satisfies Record<MakerPage, string>
+
+export type MakerMessages = ReturnType<typeof makerMessages>
+
+/** Bind the player's captions to controls, not just fields. For example,
+ * the chin page and the overview use different wording for the same value. */
+export function makerMessages(captions: readonly MakerCaption[]) {
+  const values = new Map<string, string[]>()
+  for (const { path, text } of captions) {
+    // The three independent body controls share the overview's sibling order.
+    const key = path.replace('/sldTempZ/', '/sldTemp/')
+    const rows = values.get(key)
+    if (rows) rows.push(text)
+    else values.set(key, [text])
   }
-  readonly display: Record<'title' | 'background' | 'previous' | 'next' | 'empty', string>
-  readonly patterns: Record<
-    'browPattern' | 'eyePattern' | 'mouthPattern' | 'eyesLook' | 'neckLook',
-    {
-      readonly title: string
-      readonly previous: string
-      readonly next: string
+  function labels(path: string, count: number, allowEmpty = false) {
+    const rows = values.get(path)
+    if (rows?.length !== count || (!allowEmpty && rows.some((row) => !row)))
+      throw new Error('Missing or ambiguous Maker caption: ' + path)
+    return rows
+  }
+  function one(path: string) {
+    return labels(path, 1)[0]!
+  }
+  const menu = {} as Record<MakerPage, string>
+  const shapes = new Map<MakerPage, Map<MakerControl, { label: string; reset: string }>>()
+  const face = '00_FaceTop/'
+  const body = '01_BodyTop/'
+  const content = 'Scroll View/Viewport/Content/'
+  for (const category of ['face', 'body'] as const) {
+    for (const page of categories[category]) {
+      const name = panels[page]
+      const entry = (category === 'face' ? face : body) + 'tgl' + name + '/'
+      menu[page] = one(entry + 'imgOff/textSubMenu')
+      const root = entry + name + 'Top/' + (name === 'Shape' ? content : '') + 'sldTemp/'
+      // Eye02 has three more gradient sliders after the first six.
+      const fields = page === 'eyes' ? pupilKeys : pages[page].fields
+      const count = page === 'eyes' ? 9 : fields.length
+      const names = labels(root + (page === 'eyes' ? 'textSld' : 'textShape'), count)
+      const resets = labels(root + 'Button/textDef', count)
+      shapes.set(
+        page,
+        new Map(fields.map((id, i) => [id, { label: names[i]!, reset: resets[i]! }])),
+      )
     }
-  >
-  readonly expression: Record<'eyes' | 'mouth' | 'noBlink' | 'eyesRate' | 'neckRate', string>
-  readonly foreground: {
-    readonly eyes: string
-    readonly brows: string
-    readonly choices: readonly [string, string, string]
   }
-  readonly summary: string
-  readonly presets: Record<'minimum' | 'defaults' | 'maximum', string>
-  readonly reset: string
-  readonly percentage: (shape: string) => string
-}
-
-export const englishMaker: MakerMessages = {
-  language: 'en',
-  menu: {
-    face: 'Face',
-    body: 'Body',
-    faceShapes: 'All shapes',
-    bodyShapes: 'All shapes',
-    ears: 'Ears',
-    chin: 'Chin',
-    cheeks: 'Cheeks',
-    eyebrows: 'Eyebrows',
-    eyeShape: 'Eye shape',
-    eyes: 'Eyes',
-    upper: 'Upper body',
-    lower: 'Lower body',
-    arms: 'Arms',
-    legs: 'Legs',
-  },
-  slots: {
-    title: 'MakerCam',
-    saveMark: 'S',
-    fewer: 'Remove camera slot',
-    more: 'Add camera slot',
-    save: (slot) => 'Save camera ' + slot,
-    load: (slot) => 'Load camera ' + slot,
-  },
-  patterns: {
-    browPattern: {
-      title: 'Eyebrow pattern',
-      previous: 'Previous eyebrow pattern',
-      next: 'Next eyebrow pattern',
+  function overview(parent: string, minimum: string, defaults: string, maximum: string) {
+    const root = parent + 'tglShape/ShapeTop/' + content
+    const button = (id: string) => one(root + 'grpBtn/btn' + id + '/textBtn')
+    return {
+      summary: one(root + 'txtExplanation/textMsg'),
+      presets: { minimum: button(minimum), defaults: button(defaults), maximum: button(maximum) },
+    }
+  }
+  function foreground(path: string) {
+    const choice = (i: number) => one(face + path + '/imgRbCol0' + i + '/textRbSelect')
+    return {
+      title: one(face + path + '/textTglTitle'),
+      choices: [choice(0), choice(1), choice(2)] as const,
+    }
+  }
+  const draw = (id: string) => one('CvsDraw/Top/' + id + '/text')
+  function pattern(id: string, accessibleName: string) {
+    return {
+      title: draw(id),
+      previous: 'Previous ' + accessibleName,
+      next: 'Next ' + accessibleName,
+    }
+  }
+  return {
+    language: 'ja',
+    // Icon-only buttons have no visible caption in the scene.
+    menu: { face: 'Face', body: 'Body', ...menu },
+    shape(page: MakerPage, field: MakerControl) {
+      const result = shapes.get(page)?.get(field)
+      if (!result) throw new Error('Unbound Maker caption: ' + page + '/' + field)
+      return result
     },
-    eyePattern: {
-      title: 'Eye pattern',
-      previous: 'Previous eye pattern',
-      next: 'Next eye pattern',
+    overview: {
+      faceShapes: overview(face, 'Min', 'Default', 'Max'),
+      bodyShapes: overview(body, 'S', 'M', 'L'),
     },
-    mouthPattern: {
-      title: 'Mouth pattern',
-      previous: 'Previous mouth pattern',
-      next: 'Next mouth pattern',
+    foreground: {
+      eyes: foreground('tglEye02/Eye02Top/rbEyeForground'),
+      brows: foreground('tglEyebrow/EyebrowTop/rbEyebrowForground'),
     },
-    eyesLook: {
-      title: 'Gaze',
-      previous: 'Previous gaze',
-      next: 'Next gaze',
+    patterns: {
+      browPattern: pattern('txtEyebrowPtn', 'eyebrow pattern'),
+      eyePattern: pattern('txtEyesPtn', 'eye pattern'),
+      mouthPattern: pattern('txtMouthPtn', 'mouth pattern'),
+      eyesLook: pattern('txtEyesLook', 'gaze'),
+      neckLook: pattern('txtNeckLook', 'head direction'),
     },
-    neckLook: {
-      title: 'Head direction',
-      previous: 'Previous head direction',
-      next: 'Next head direction',
+    expression: {
+      eyes: draw('txtEyeOpen'),
+      mouth: draw('txtMouthOpen'),
+      noBlink: one('CvsDraw/Top/tglBlink/imgTglCol/textTgl'),
+      eyesRate: draw('grpEyesLookRate'),
+      neckRate: draw('grpNeckLookRate'),
     },
-  },
-  expression: {
-    eyes: 'Eye openness',
-    mouth: 'Mouth openness',
-    noBlink: 'No blinking',
-    eyesRate: 'Gaze amount',
-    neckRate: 'Head turn amount',
-  },
-  foreground: {
-    eyes: 'Eyes in front of hair',
-    brows: 'Brows in front of hair',
-    choices: ['Use configuration', 'Off', 'On'],
-  },
-  display: {
-    title: 'Preview controls',
-    background: 'Background type',
-    previous: 'Previous background',
-    next: 'Next background',
-    empty: 'No files',
-  },
-  summary: '※ All shape adjustments are collected here.',
-  presets: { minimum: 'Minimum', defaults: 'Default', maximum: 'Maximum' },
-  shape: {
-    ...pupilLabels,
-    'face.cheekGlossPower': 'Cheek gloss',
-    'body.bustSoftness': 'Bust softness',
-    'body.bustWeight': 'Bust weight',
-    'body.areolaSize': 'Areola size',
-    b0: 'Height',
-    b1: 'Head size',
-    b4: 'Bust size',
-    b5: 'Bust height',
-    b6: 'Bust pitch',
-    b7: 'Bust separation',
-    b8: 'Bust angle',
-    b9: 'Bust sharpness',
-    b10: 'Bust shape',
-    b11: 'Areola projection',
-    b12: 'Nipple thickness',
-    b13: 'Nipple height',
-    f0: 'Face width',
-    f1: 'Upper face depth',
-    f2: 'Upper face height',
-    f3: 'Upper face size',
-    f4: 'Lower face depth',
-    f5: 'Lower face width',
-    f14: 'Cheekbone width',
-    f15: 'Cheekbone depth',
-    f16: 'Cheek width',
-    f17: 'Cheek depth',
-    f18: 'Cheek height',
-    f19: 'Eyebrow height',
-    f20: 'Eyebrow spacing',
-    f21: 'Eyebrow angle',
-    f22: 'Inner eyebrow shape',
-    f23: 'Outer eyebrow shape',
-    f24: 'Upper eyelid 1',
-    f25: 'Upper eyelid 2',
-    f26: 'Upper eyelid 3',
-    f27: 'Lower eyelid 1',
-    f28: 'Lower eyelid 2',
-    f29: 'Lower eyelid 3',
-    f30: 'Eye height',
-    f31: 'Eye spacing',
-    f32: 'Eye depth',
-    f33: 'Eye tilt',
-    f34: 'Eye vertical size',
-    f35: 'Eye horizontal size',
-    f36: 'Inner corner position',
-    f37: 'Outer corner height',
-    f38: 'Nose tip height',
-    f39: 'Nose position',
-    f40: 'Nose bridge height',
-    f41: 'Mouth height',
-    f42: 'Mouth width',
-    f43: 'Mouth depth',
-    f44: 'Upper lip shape',
-    f45: 'Lower lip shape',
-    f46: 'Mouth corner shape',
-    f47: 'Ear size',
-    f48: 'Ear angle (Y axis)',
-    f49: 'Ear angle (Z axis)',
-    f50: 'Upper ear shape',
-    f51: 'Lower ear shape',
-    f6: 'Lower jaw height',
-    f7: 'Lower jaw depth',
-    f8: 'Chin height',
-    f9: 'Chin width',
-    f10: 'Chin depth',
-    f11: 'Chin tip height',
-    f12: 'Chin tip depth',
-    f13: 'Chin tip width',
-    b2: 'Neck width',
-    b3: 'Neck depth',
-    b14: 'Shoulder torso width',
-    b15: 'Shoulder torso depth',
-    b16: 'Upper torso width',
-    b17: 'Upper torso depth',
-    b18: 'Lower torso width',
-    b19: 'Lower torso depth',
-    b20: 'Waist height',
-    b21: 'Abdomen',
-    b22: 'Upper waist width',
-    b23: 'Upper waist depth',
-    b24: 'Lower waist width',
-    b25: 'Lower waist depth',
-    b26: 'Hip size',
-    b27: 'Hip angle',
-    b28: 'Upper thigh width',
-    b29: 'Upper thigh depth',
-    b30: 'Lower thigh width',
-    b31: 'Lower thigh depth',
-    b32: 'Below-knee width',
-    b33: 'Below-knee depth',
-    b34: 'Calf size',
-    b35: 'Ankle width',
-    b36: 'Ankle depth',
-    b37: 'Shoulder width',
-    b38: 'Shoulder depth',
-    b39: 'Upper arm width',
-    b40: 'Upper arm depth',
-    b41: 'Elbow width',
-    b42: 'Elbow depth',
-    b43: 'Forearm size',
-  },
-  reset: 'Reset',
-  percentage: (name) => name + ' (%)',
+    display: {
+      title: one('CvsDraw/tglPopup/textMenuTop'),
+      background: draw('txtBack'),
+      previous: 'Previous background',
+      next: 'Next background',
+      empty: labels('CvsDraw/Top/grpBackNo/btnSelect/text', 1, true)[0]!,
+    },
+  }
 }

@@ -9,14 +9,13 @@ import {
 } from '../../../document/maker'
 import type { Field, Workspace } from '../../../document/workspace'
 import type { SliderLimits } from '../../../formats/kk/sliderUnlocker'
-import type { MakerMessages } from '../../i18n/maker'
 
 interface Props {
   workspace: Workspace
   field: Field
   reset: number
   label: string
-  messages: MakerMessages
+  resetLabel: string
   limits: SliderLimits | undefined
   highlight: ((field?: string) => void) | undefined
 }
@@ -217,7 +216,7 @@ export function ExpressionSlider({
 }
 
 export function ShapeSlider(props: Props) {
-  const { workspace, label, reset, messages, limits } = props
+  const { workspace, label, reset, resetLabel, limits } = props
   const [draft, setDraft] = useState<string | null>(null)
   const editing = useRef<ReturnType<Workspace['capture']> | null>(null)
   const { slider, percent, assign } = useSlider(props, shapeTrack, true, () => {
@@ -239,7 +238,7 @@ export function ShapeSlider(props: Props) {
       {slider}
       <input
         className="kk-number"
-        aria-label={messages.percentage(label)}
+        aria-label={label + ' (%)'}
         inputMode="numeric"
         value={draft ?? String(percent)}
         autoComplete="off"
@@ -260,7 +259,7 @@ export function ShapeSlider(props: Props) {
         onBlur={submit}
       />
       <button className="kk-reset" type="button" onClick={() => assign(reset)}>
-        {messages.reset}
+        {resetLabel}
       </button>
     </div>
   )

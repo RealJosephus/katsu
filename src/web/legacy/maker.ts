@@ -7,6 +7,7 @@ import { makerPresets } from '../../document/maker'
 import type { MakerLiveBindings } from '../../document/makerAssembly'
 import { snapshot } from '../../io/patch'
 import { run } from '../client'
+import { makerMessages } from '../i18n/maker'
 export { replaceMakerCard } from '../../document/maker'
 export {
   createMakerWardrobeSources,
@@ -48,6 +49,13 @@ export type { MakerMessages } from '../i18n/maker'
 export type { ForegroundSettings } from '../../formats/kk/foreground'
 export type { AccessorySettings } from '../../formats/kk/wardrobeDetail'
 export type { WardrobeOptions } from '../../assets/wardrobeSources'
+
+export async function loadMakerMessages(scene: File, signal: AbortSignal) {
+  if (scene.name !== 'level2') throw new Error('Select the Maker scene from the player data')
+  const { captions } = await run({ kind: 'makerCaptions', source: snapshot(scene) }, signal)
+  signal.throwIfAborted()
+  return makerMessages(captions)
+}
 
 export async function loadMakerPreset(archive: File, sex: 0 | 1, signal: AbortSignal) {
   if (archive.name !== makerPresets[sex].archive)

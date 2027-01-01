@@ -26,7 +26,7 @@ import {
 } from '../../../document/maker'
 import type { Asset, Field, Workspace } from '../../../document/workspace'
 import type { SliderLimits } from '../../../formats/kk/sliderUnlocker'
-import { englishMaker, type MakerMessages } from '../../i18n/maker'
+import type { MakerMessages } from '../../i18n/maker'
 import {
   categories,
   pages,
@@ -59,9 +59,14 @@ export interface MakerOptions {
   readonly highlight?: (field?: string) => void
   /** Initial characters supplied by the library, one per available profile. */
   readonly defaults: readonly Asset[]
-  readonly messages?: MakerMessages
+  readonly messages: MakerMessages
   readonly sliderUnlocker?: SliderLimits
-  readonly page?: MakerPage
+  /** Restore the owner's open shape panels. These are not the startup menus. */
+  readonly selection: {
+    readonly category: MakerCategory
+    readonly face: (typeof categories.face)[number]
+    readonly body: (typeof categories.body)[number]
+  }
   readonly expandMaleMaker?: ExpandMaleMaker
 }
 
@@ -101,7 +106,7 @@ function Foreground({
   workspace: Workspace
   field: Field
   title: string
-  choices: MakerMessages['foreground']['choices']
+  choices: MakerMessages['foreground']['eyes']['choices']
 }) {
   const name = useId()
   const item = workspace.selected
@@ -138,13 +143,11 @@ function Maker({
   profiles: Profiles
 }) {
   useSyncExternalStore(workspace.subscribe, workspace.viewVersion)
-  const { skin, messages = englishMaker, sliderUnlocker, page = 'ears' } = options
-  const [category, choose] = useState<MakerCategory>(
-    categories.face.some((id) => id === page) ? 'face' : 'body',
-  )
+  const { skin, messages, sliderUnlocker, selection } = options
+  const [category, choose] = useState<MakerCategory>(selection.category)
   const [active, select] = useState<Record<MakerCategory, MakerPage>>({
-    face: category === 'face' ? page : 'ears',
-    body: category === 'body' ? page : 'upper',
+    face: selection.face,
+    body: selection.body,
   })
   const host = useRef<HTMLDivElement>(null)
   const textures = useMemo(() => skinProperties(skin), [skin])
@@ -210,20 +213,21 @@ function Maker({
     (id !== 'eyes' || !!foreground || !!pupils) &&
     pages[id].fields.every((field) => fields?.has(field) && profile?.has(field))
   function slider(id: MakerControl) {
+    const caption = messages.shape(current, id)
     return (
       <ShapeSlider
         key={id}
         highlight={options.highlight}
         workspace={workspace}
         field={fields!.get(id)!}
-        messages={messages}
-        label={messages.shape[id]}
+        resetLabel={caption.reset}
+        label={caption.label}
         limits={sliderUnlocker}
         reset={profile!.reset(id)}
       />
     )
   }
-  function preset(action: keyof typeof messages.presets) {
+  function preset(action: keyof typeof messages.overview.faceShapes.presets) {
     if (!overview || !profile || workspace.preview || workspace.selected !== item) return
     const order = overviewOrder(overview, male && !options.expandMaleMaker?.height)
     workspace.commitFields(
@@ -291,7 +295,13 @@ function Maker({
                     aria-pressed={id === current}
                     onClick={() => select({ ...active, [category]: id })}
                   >
-                    {messages.menu[id]}
+                    <span
+                      className={
+                        id === 'faceShapes' || id === 'bodyShapes' ? 'kk-summary-name' : undefined
+                      }
+                    >
+                      {messages.menu[id]}
+                    </span>
                   </button>
                 ))}
               </div>
@@ -312,11 +322,11 @@ function Maker({
                       label={messages.menu[current]}
                       length={76 + (groups.length - 1) * 10 + groups.flat().length * 36}
                     >
-                      <div className="kk-summary">{messages.summary}</div>
+                      <div className="kk-summary">{messages.overview[overview].summary}</div>
                       <div className="kk-presets">
                         {(['minimum', 'defaults', 'maximum'] as const).map((action) => (
                           <button type="button" key={action} onClick={() => preset(action)}>
-                            {messages.presets[action]}
+                            {messages.overview[overview].presets[action]}
                           </button>
                         ))}
                       </div>
@@ -343,10 +353,7 @@ function Maker({
                       <Foreground
                         workspace={workspace}
                         field={current === 'eyes' ? foreground.eyes : foreground.brows}
-                        title={
-                          current === 'eyes' ? messages.foreground.eyes : messages.foreground.brows
-                        }
-                        choices={messages.foreground.choices}
+                        {...messages.foreground[current === 'eyes' ? 'eyes' : 'brows']}
                       />
                       <div className="kk-divider" />
                     </>
@@ -447,9 +454,17 @@ function Maker({
   )
 }
 
-/** Mount the native shape menus over the editor viewport. The host owns the
- * workspace, history, file operations and selection for the entire session. */
+/** Mount an already selected pair of shape panels over the editor viewport. */
 export function mountMakerShapes(host: HTMLElement, workspace: Workspace, options: MakerOptions) {
+  const { selection, messages } = options
+  if (
+    !selection ||
+    !messages ||
+    !Object.hasOwn(categories, selection.category) ||
+    !categories.face.includes(selection.face) ||
+    !categories.body.includes(selection.body)
+  )
+    throw new Error('Missing Maker scene captions or shape selection')
   const profiles = new Map<number, ReturnType<typeof makerDefaults>>()
   for (const entry of options.defaults) {
     const profile = makerDefaults(entry)

@@ -89,9 +89,20 @@
   pointer-events: auto;
   border: 6px solid transparent;
   border-image: var(--kk-sm_base) 6 fill stretch;
-  font-size: 21px;
-  line-height: 20px;
+  font-size: 24px;
+  line-height: 24px;
   white-space: nowrap;
+}
+.kk-maker .kk-menu button span {
+  position: absolute;
+  left: -1px;
+  top: -2px;
+  width: 110px;
+  height: 24px;
+  pointer-events: none;
+}
+.kk-maker .kk-menu .kk-summary-name {
+  font-size: 22.75px;
 }
 .kk-maker .kk-menu button[aria-pressed='true'] {
   border-width: 6px 6px 5px;
@@ -189,7 +200,8 @@
 .kk-maker .kk-summary {
   height: 40px;
   padding: 2px 8px;
-  line-height: 36px;
+  white-space: pre;
+  line-height: 18px;
   color: #ff5c5c;
 }
 .kk-maker .kk-presets {
@@ -238,7 +250,7 @@
   touch-action: manipulation;
 }
 .kk-maker .kk-foreground label:first-of-type {
-  font-size: 13px;
+  font-size: 15.55px;
 }
 .kk-maker .kk-foreground input {
   width: 24px;

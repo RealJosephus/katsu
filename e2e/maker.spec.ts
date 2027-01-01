@@ -4,6 +4,7 @@ import type { Workspace } from '../src/document/workspace'
 import { sampleCard, trackingCard } from '../tests/fixtures/kk'
 import { patternMenus, characterList } from '../tests/assets/patternFixture'
 import { makerSkinFiles } from '../tests/fixtures/maker'
+import { makerSceneFile } from '../tests/fixtures/makerScene'
 import { openRuntime } from './browser'
 
 declare global {
@@ -26,17 +27,22 @@ async function openMaker(
   await openRuntime(page)
   const { assets, resource } = makerSkinFiles()
   await page.evaluate(
-    async ({ index, stream, card, unlock, images, expression, patterns, pupils }) => {
+    async ({ index, stream, scene, card, unlock, images, expression, patterns, pupils }) => {
       const path = '/web/legacy/maker.js'
       const {
         loadMakerTracking,
         loadMakerProfile,
         loadMakerPatterns,
         loadMakerSkin,
+        loadMakerMessages,
         mountMakerShapes,
       }: typeof import('../src/web/legacy/maker') = await import(path)
       const controller = new AbortController()
       const { signal } = controller
+      const messages = await loadMakerMessages(
+        new File([Uint8Array.from(atob(scene), (c) => c.charCodeAt(0))], 'level2'),
+        signal,
+      )
       const name = 'sharedassets2.assets'
       const skin = await loadMakerSkin(
         new File([Uint8Array.from(index)], name),
@@ -117,6 +123,8 @@ async function openMaker(
         w,
         {
           defaults: [asset],
+          messages,
+          selection: { category: 'face', face: 'ears', body: 'upper' },
           ...(expression && {
             expressions: {
               asset: original,
@@ -154,6 +162,7 @@ async function openMaker(
           ? { menus: Array.from(patternMenus()), characters: Array.from(characterList()) }
           : undefined,
       index: Array.from(assets),
+      scene: makerSceneFile().toString('base64'),
       stream: Array.from(resource),
       images,
       expression,
