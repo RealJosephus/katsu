@@ -23,7 +23,12 @@ import { snapshot } from '../../io/patch'
 import { run } from '../client'
 import { makerMessages } from '../i18n/maker'
 import { linearMakerChannel } from '../../scene/makerColor'
-export { replaceMakerCard } from '../../document/maker'
+export { makerBustStatus, replaceMakerCard } from '../../document/maker'
+export {
+  makerLoadedBustMask,
+  makerBustAfterEdit,
+  type MakerBustMask,
+} from '../../scene/makerBustShape'
 export {
   createMakerWardrobeSources,
   loadMakerWardrobe,

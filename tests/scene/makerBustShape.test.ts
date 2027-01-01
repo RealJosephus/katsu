@@ -1,4 +1,9 @@
 import { expect, it } from 'vitest'
+import {
+  makerBustAfterEdit,
+  makerLoadedBustMask,
+  type MakerBustMask,
+} from '../../src/scene/makerBustShape'
 import { createMakerPose } from '../../src/scene/makerPose'
 import { makerShapeFixture } from '../fixtures/makerBody'
 
@@ -70,4 +75,65 @@ it('compensates nested scales on the attachment branch and rejects singular inpu
   constant('bnip02', 8, 0)
   const invalid = createMakerPose(nodes, curves, [], { body, sex: 0 })
   expect(() => invalid(values)).toThrow('Non-finite Maker body scale')
+})
+
+it('samples active masks without overwriting card values or advancing on redraw', () => {
+  const { nodes, body, curves, values, transform } = makerShapeFixture()
+  for (const [name, axis] of [
+    ['bust_L_tx', 0],
+    ['bust_R_tx', 0],
+    ['bnip01', 2],
+    ['bnipacc_stand', 2],
+  ] as const) {
+    const row = curves.body.tracks.get('cf_a_' + name)!
+    for (let i = 0; i < 25; i++) row[i * 9 + axis] = i / 24
+  }
+  values[7] = 0.125
+  values[11] = 0.75
+  values[13] = 0.25
+  const original = values.slice()
+  const status = { left: 4 | 64, right: 256, standRate: 0.5 }
+  const bind = (bustMask: MakerBustMask) =>
+    createMakerPose(nodes, curves, [], { body, sex: 1, bustMask })
+  const side = (local: Float64Array, tag: string) => [
+    transform(local, 'd_bust01_' + tag)[0],
+    transform(local, 'd_bnip01_' + tag)[2],
+    transform(local, 's_bnipacc_' + tag)[2],
+  ]
+  const loaded = bind(makerLoadedBustMask(status))(values)
+  for (const tag of ['L', 'R']) expect(side(loaded.local, tag)).toEqual([0.125, 0.75, 0.625])
+  const active = bind(status)
+  for (let i = 0; i < 2; i++) {
+    const { local } = active(values)
+    expect(side(local, 'L')).toEqual([0.5, 0, 0.625])
+    expect(side(local, 'R')).toEqual([0.125, 0.75, 0.5])
+  }
+  const ordinary = makerBustAfterEdit(status, [16])
+  expect(ordinary).toEqual({ left: 256, right: 256, standRate: 0.5 })
+  const next = bind(ordinary)(values)
+  for (const tag of ['L', 'R']) expect(side(next.local, tag)).toEqual([0.125, 0.75, 0.5])
+  expect(makerBustAfterEdit(ordinary, [13])).toEqual(makerLoadedBustMask(status))
+  expect(values).toEqual(original)
+})
+
+it('only replaces sources touched by a subsequent body update', () => {
+  const active = { left: 0, right: 511, standRate: 0.25 }
+  expect(makerBustAfterEdit(active, [])).toEqual({ ...active, left: 511 })
+  expect(makerBustAfterEdit(active, [0, 4, 5, 11, 13, 14, 43])).toEqual({
+    left: 190,
+    right: 190,
+    standRate: 0.25,
+  })
+  for (const invalid of [-1, 44, 5.5, NaN])
+    expect(() => makerBustAfterEdit(active, [invalid])).toThrow()
+  const { nodes, body, curves } = makerShapeFixture()
+  for (const bustMask of [
+    { ...active, left: 512 },
+    { ...active, right: -1 },
+    { ...active, standRate: NaN },
+  ]) {
+    expect(() => createMakerPose(nodes, curves, [], { body, sex: 0, bustMask })).toThrow(
+      'Invalid Maker bust mask',
+    )
+  }
 })

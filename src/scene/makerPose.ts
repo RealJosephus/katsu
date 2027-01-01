@@ -226,7 +226,7 @@ export function createMakerPose(
       }
       if (rotate) local.set(makerEuler(factor[3]!, factor[4]!, factor[5]!), offset + 3)
     }
-    if (source) source.apply(body, local)
+    if (source) source.apply(body, local, values)
     else calibratedCompounds(body, offsets, local)
     const world: Float64Array[] = []
     for (const [i, node] of nodes.entries()) {

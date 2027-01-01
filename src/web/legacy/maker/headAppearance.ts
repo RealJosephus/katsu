@@ -1,11 +1,12 @@
 import type { MakerIdle } from '../../../assets/makerIdle'
 import type { Workspace } from '../../../document/workspace'
-import { makerExpressionState, makerShapeState } from '../../../document/maker'
+import { makerBustStatus, makerExpressionState, makerShapeState } from '../../../document/maker'
 import { bindForegroundControls } from '../../../document/makerForeground'
 import { bindPupilControls } from '../../../document/makerPupils'
 import { bindSkinColors } from '../../../document/makerSkinColors'
 import { bindSkinLighting } from '../../../document/makerSkinLighting'
 import { bindMakerBodyTongue } from '../../../scene/makerBodyTongue'
+import { makerLoadedBustMask } from '../../../scene/makerBustShape'
 import type { MakerLineSettings } from '../../../scene/makerEyeLight'
 import type { EyeRates } from '../../../scene/makerGaze'
 import { bindMakerEyes } from '../../../scene/makerEyes'
@@ -168,6 +169,7 @@ export async function loadMakerHeadLibrary(
     const { asset, selection, check } = candidate
     check()
     const shape = makerShapeState(selection)
+    const bustStatus = makerBustStatus(selection)
     const expression = makerExpressionState(selection)
     const colors = bindSkinColors(asset).select(selection)
     const lighting = bindSkinLighting(asset).select(selection).face
@@ -239,6 +241,7 @@ export async function loadMakerHeadLibrary(
     const headPose = createMakerPose(head.nodes, curves, [], {
       body: skeleton.body,
       sex: asset.makerSex,
+      ...(bustStatus && { bustMask: makerLoadedBustMask(bustStatus) }),
       ...(idle && { idle }),
     })
     return {

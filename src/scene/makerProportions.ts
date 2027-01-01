@@ -1,18 +1,19 @@
 import type { ShapeTable } from '../assets/makerCurves'
 import type { MakerNode } from './makerPose'
-import type { ShapeFactors } from './shapeCurves'
+import type { ShapeFactors, ShapeValues } from './shapeCurves'
 import type { MakerBoneList } from './wardrobeBones'
 import { makerBodyTracks } from './makerBodyTracks'
 import { bindMakerBodyHits } from './makerBodyHits'
 import { bindMakerBodyShape } from './makerBodyShape'
 import { bindMakerSkirtShape } from './makerSkirtShape'
-import { bindMakerBustShape } from './makerBustShape'
+import { bindMakerBustShape, type MakerBustMask } from './makerBustShape'
 
 /** Original high-poly body skeleton. Resolve the transforms before
  * attachments can introduce additional nodes with the same names. */
 export interface MakerProportions {
   readonly body: MakerBoneList
   readonly sex: 0 | 1
+  readonly bustMask?: MakerBustMask
 }
 
 const f = Math.fround
@@ -20,7 +21,7 @@ const f = Math.fround
 export function bindMakerProportions(
   nodes: readonly MakerNode[],
   table: ShapeTable,
-  { body, sex }: MakerProportions,
+  { body, sex, bustMask }: MakerProportions,
 ) {
   if (
     body.kind !== 'body' ||
@@ -79,11 +80,11 @@ export function bindMakerProportions(
   const shape = bindMakerBodyShape(tracks)
   const hits = bindMakerBodyHits(tracks)
   const skirt = bindMakerSkirtShape(tracks)
-  const bust = bindMakerBustShape(tracks)
+  const bust = bindMakerBustShape(tracks, table, bustMask)
 
   return {
     targets,
-    apply(factors: ShapeFactors, local: Float64Array) {
+    apply(factors: ShapeFactors, local: Float64Array, values: ShapeValues) {
       const size = factors.get('cf_a_height')!
       const aid = factors.get('cf_a_height_aid')!
       const skull = factors.get('cf_a_head')!
@@ -107,7 +108,7 @@ export function bindMakerProportions(
       shape(factors, local)
       hits(factors, local)
       skirt(factors, local)
-      for (const apply of bust) apply(factors, local)
+      bust(factors, local, values)
 
       // The high-poly controller restores these three axes after every
       // Animator evaluation, even when no shape control has changed.
