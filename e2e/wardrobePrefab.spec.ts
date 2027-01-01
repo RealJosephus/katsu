@@ -44,6 +44,7 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
       WardrobeIndex,
       createMakerWardrobeSources,
       createMakerBoneList,
+      wardrobeVisibility,
       accessoryReferences,
       loadMakerWardrobePackage,
       loadMakerAccessorySettings,
@@ -111,6 +112,37 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
         const body = createMakerBoneList([{ name: 'Main', parent: -1 }], 'body', 0, 0)
         const assigned = model.assign({ body })
         const mounted = model.mount({ body, firstNode: 1, bodyTop: 0 })
+        const visibility = wardrobeVisibility([
+          mounted.layer,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+        ])
+        const status = { clothesState: Array<number>(9).fill(0), shoesType: 0, showAccessory: [] }
+        const controls = {
+          parts: [{ sleevesType: 1 }],
+          hideBraOpt: [false, false],
+          hideShortsOpt: [false, false],
+        }
+        const initial = visibility.evaluate(status, controls)
+        const clothesState = visibility.states.change(status.clothesState, {
+          kind: 'previous',
+          slot: 0,
+        })
+        const hidden = initial.update({ ...status, clothesState }, controls)
+        if (
+          clothesState[0] !== 3 ||
+          initial.channels.join() !== '1,1' ||
+          hidden.channels.join() !== '1,1' ||
+          hidden.update({ ...status, clothesState }, controls, true).channels.join() !== '0,0' ||
+          initial.garments[0]?.nodes.size !== mounted.indices.size
+        )
+          throw new Error('Changed mounted wardrobe visibility')
         const { roots, nodes } = model.scene.hierarchy
         const branch = nodes.get(roots[0]!)!.children[0]!
         if (

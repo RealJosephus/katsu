@@ -2,7 +2,7 @@ import type { Wardrobe } from '../formats/kk/wardrobeLinks'
 import type { PrefabScene } from './unity'
 
 type Group = 'objOpt01' | 'objOpt02' | 'objSleeves01' | 'objSleeves02' | 'objSleeves03'
-type Targets = Readonly<Record<Group, readonly (bigint | null)[] | null>>
+export type GarmentTargets = Readonly<Record<Group, readonly (bigint | null)[] | null>>
 type Clothes = Wardrobe['outfits'][number]['clothes']
 export interface GarmentOptions {
   readonly parts: readonly Pick<Clothes['parts'][number], 'hideOpt' | 'sleevesType'>[]
@@ -29,20 +29,19 @@ type Writes = ReadonlyMap<bigint, { writer: Group; activeSelf: boolean }>
  * This is the activity of the chosen prefab before outfit-wide masking. */
 export function evaluateGarmentOptions(
   scene: PrefabScene,
-  targets: Targets,
+  targets: GarmentTargets,
   clothes: GarmentOptions,
   slot: number,
 ): Activity {
   return evaluate(scene, targets, clothes, slot, new Map())
 }
 
-function evaluate(
-  scene: PrefabScene,
-  targets: Targets,
+export function garmentOptionWrites(
+  targets: GarmentTargets,
   clothes: GarmentOptions,
   slot: number,
-  previous: Writes,
-): Activity {
+  previous?: Writes,
+) {
   if (!Number.isInteger(slot) || slot < 0 || slot >= 9 || !clothes.parts[slot])
     throw new Error('Invalid garment slot')
   const garment = clothes.parts[slot]!
@@ -71,6 +70,17 @@ function evaluate(
     apply('objSleeves03', type === 2)
   }
 
+  return writes
+}
+
+function evaluate(
+  scene: PrefabScene,
+  targets: GarmentTargets,
+  clothes: GarmentOptions,
+  slot: number,
+  previous: Writes,
+): Activity {
+  const writes = garmentOptionWrites(targets, clothes, slot, previous)
   // The prefab traversal is parent first. A local write under a hidden
   // parent must still take effect when the parent becomes active again.
   const nodes = new Map<bigint, ObjectState>()

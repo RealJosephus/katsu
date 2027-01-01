@@ -1,5 +1,7 @@
 import type { WardrobeRegistration } from '../../../assets/wardrobeIndex'
 import { wardrobeWeightTarget } from '../../../formats/kk/wardrobeDetail'
+import { garmentRegistration } from '../../../formats/kk/wardrobeGarment'
+import { wardrobeLayer } from '../../../scene/wardrobeLayer'
 import type { MakerBoneList } from '../../../scene/wardrobeBones'
 import { mountWardrobe, type WardrobeMount } from '../../../scene/wardrobeMount'
 import { materialTextureRef } from '../../../assets/materialTexture'
@@ -267,17 +269,21 @@ export function createMakerWardrobeSources(
     }
     const bind = (profile: KKProfile | undefined = options.profile) =>
       bindMakerWardrobe(scene, profile)
+    let binding: ReturnType<typeof bind> | undefined
+    const selectedBinding = () => (binding ??= bind())
     /** Select KK's skin assignment path independently of attachment offsets. */
     function assign(skeletons: { body?: MakerBoneList; head?: MakerBoneList }, firstNode?: number) {
       if (weights === 'local')
         return { kind: weights, retained: scene.parts, lines: scene.lines } as const
       const target = skeletons[weights]
       if (target?.kind !== weights) throw new Error('Expected Maker ' + weights + ' skeleton')
-      const result = bind().assignWeights(target, firstNode)
+      const result = selectedBinding().assignWeights(target, firstNode)
       const lines = scene.lines.filter((line) => !result.removed.has(line.rig.transformId))
       return { kind: weights, ...result, lines } as const
     }
-    function mount(host: WardrobeMount & { body?: MakerBoneList; head?: MakerBoneList }) {
+    function mount(
+      host: WardrobeMount & { body?: MakerBoneList; head?: MakerBoneList; runtimeId?: number },
+    ) {
       const assignment = assign(host, host.firstNode)
       const instance = mountWardrobe(
         scene,
@@ -287,7 +293,24 @@ export function createMakerWardrobeSources(
         host,
         assignment.kind === 'local' ? undefined : assignment,
       )
-      return { ...instance, assignment }
+      const garment =
+        weights !== 'body'
+          ? null
+          : resource.defaultSlot === 0
+            ? garmentRegistration(table.category, ['StateType'], ['3'], 0)
+            : garmentRegistration(table.category, table.columns, row.fields, host.runtimeId)
+      const controller =
+        garment &&
+        selectedBinding().components.find(
+          (c) => c?.kind === 'clothes' && c.source.transformId === scene.hierarchy.roots[0],
+        )
+      const layer = wardrobeLayer(
+        scene,
+        instance,
+        garment,
+        controller?.kind === 'clothes' ? controller.fields : undefined,
+      )
+      return { ...instance, assignment, layer }
     }
     return { ...resource, scene, materialTexture, bind, weights, assign, mount }
   }

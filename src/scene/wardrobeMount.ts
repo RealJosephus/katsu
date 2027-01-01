@@ -142,5 +142,5 @@ export function mountWardrobe(
     inputs.set(renderer, input)
     return input
   }
-  return { root, parent, accessory, moves, nodes, indices, pose, skin }
+  return { firstNode, root, parent, accessory, moves, nodes, indices, pose, skin }
 }

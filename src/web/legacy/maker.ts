@@ -20,6 +20,12 @@ export { createMakerBoneList, type MakerBoneList } from '../../scene/wardrobeBon
 export { accessoryReferences } from '../../formats/kk/wardrobeParent'
 export type { WardrobeMount } from '../../scene/wardrobeMount'
 export {
+  wardrobeVisibility,
+  type WardrobeStatus,
+  type WardrobeFrame,
+} from '../../scene/wardrobeVisibility'
+export type { WardrobeLayer, WardrobeActivity } from '../../scene/wardrobeLayer'
+export {
   accessoryStates,
   wardrobeStates,
   type GarmentChange,
