@@ -1,5 +1,5 @@
-import { span, type ByteSource, type Span } from '../io/source'
-import { readSerializedFile } from './serialized'
+import { readSpans, span, type ByteSource, type Span } from '../io/source'
+import { readSerializedFile, type SerializedObject } from './serialized'
 
 const widths = {
   mm_face: 64,
@@ -153,11 +153,24 @@ export async function readMakerSkin(
     throw new Error('Unsupported Maker resource layout')
   const ranges = new Map<Texture, { range: Span; pathId: bigint }>()
   const sprites = new Map<Dropdown, NonNullable<ReturnType<typeof dropdown>>>()
-  let count = 0
-  for (const { classId, range, pathId } of file.objects.values()) {
+  const records: SerializedObject[] = []
+  for (const record of file.objects.values()) {
+    const { classId, range } = record
     if ((classId !== 28 && classId !== 213) || range.length < 4 || range.length > 512) continue
-    if (++count > 4096) throw new RangeError('Too many Maker texture descriptors')
-    const bytes = await assets.read(range.offset, range.length, signal)
+    if (records.length === 4096) throw new RangeError('Too many Maker texture descriptors')
+    records.push(record)
+  }
+  // The object table bounds this batch to 2 MiB. Keep the much larger
+  // pixel stream untouched until every required descriptor has been checked.
+  const metadata = await readSpans(
+    assets,
+    records.map((record) => record.range),
+    signal,
+  )
+  let offset = 0
+  for (const { classId, range, pathId } of records) {
+    const bytes = metadata.subarray(offset, offset + range.length)
+    offset += range.length
     if (classId === 213) {
       const sprite = dropdown(bytes)
       if (!sprite) continue
@@ -177,8 +190,15 @@ export async function readMakerSkin(
   if (!atlas || dropdowns.some((name) => sprites.get(name)?.texture !== atlas.pathId))
     throw new Error('Missing or mismatched Maker dropdown atlas')
   const textures = new Map<MakerSprite, MakerTexture>()
+  const data = await readSpans(
+    stream,
+    Array.from(ranges.values(), (entry) => entry.range),
+    signal,
+  )
+  offset = 0
   for (const [name, { range }] of ranges) {
-    const pixels = await stream.read(range.offset, range.length, signal)
+    const pixels = data.subarray(offset, offset + range.length)
+    offset += range.length
     if (name === atlasName) {
       for (const { name, x, y } of sprites.values())
         textures.set(name, crop(pixels, atlasWidth, x, y, 32, 32))

@@ -1,7 +1,28 @@
 import { expect, it } from 'vitest'
 import { readMakerSkin } from '../../src/assets/makerSkin'
-import { memorySource } from '../../src/io/source'
+import { memorySource, readSpans, type Span } from '../../src/io/source'
 import { makerSkinFiles } from '../fixtures/maker'
+
+it('batches the selected descriptors and pixel windows without changing any sprite', async () => {
+  const { assets, resource } = makerSkinFiles()
+  const expected = await readMakerSkin(memorySource(assets), memorySource(resource))
+  const batches: string[] = []
+  function input(name: string, bytes: Uint8Array) {
+    const source = memorySource(bytes)
+    return {
+      ...source,
+      readBatch(ranges: readonly Span[], signal?: AbortSignal) {
+        batches.push(name)
+        return readSpans(source, ranges, signal)
+      },
+    }
+  }
+  const actual = await readMakerSkin(input('index', assets), input('pixels', resource))
+  expect(batches).toEqual(['index', 'pixels'])
+  expect([...actual.keys()]).toEqual([...expected.keys()])
+  for (const [name, image] of actual)
+    expect(Buffer.from(image.rgba).equals(Buffer.from(expected.get(name)!.rgba))).toBe(true)
+})
 
 it('resolves the full menu set from the selected sibling and flips texture rows once', async () => {
   const { assets, resource } = makerSkinFiles()
