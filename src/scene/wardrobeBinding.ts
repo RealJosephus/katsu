@@ -2,6 +2,7 @@ import type { KKProfile } from '../assets/kkProfile'
 import type { PrefabLine } from '../assets/lineRenderer'
 import type { WardrobeBehaviour } from '../assets/wardrobeControllers'
 import { evaluateGarmentOptions, type GarmentOptions } from './garmentOptions'
+import { assignWardrobeWeights, type MakerBoneList } from './wardrobeBones'
 import type { PrefabPart, PrefabScene } from './unity'
 
 const implantPlugin = 'com.rclcircuit.bepinex.modboneimplantor'
@@ -123,5 +124,6 @@ export function bindMakerWardrobe(scene: Scene, profile?: KKProfile) {
     if (component?.kind !== 'clothes') throw new Error('Expected a bound clothing controller')
     return evaluateGarmentOptions(scene, component.fields, clothes, slot)
   }
-  return { components, issues, options } as const
+  const assignWeights = (target: MakerBoneList) => assignWardrobeWeights(scene, target)
+  return { components, issues, options, assignWeights } as const
 }

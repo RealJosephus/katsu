@@ -36,6 +36,7 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
     const {
       WardrobeIndex,
       createMakerWardrobeSources,
+      createMakerBoneList,
       loadMakerWardrobePackage,
       loadMakerAccessorySettings,
       loadMakerProfile,
@@ -95,8 +96,25 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
     const open = async (slot: number) => {
       const r = index.resolve({ guid: 'closet', category: 105, slot }).candidates[0]!
       const { scene, binding, materialTexture, bind } = await source.prefab(r, signal)
-      const { components, issues, options } = bind()
+      const { components, issues, options, assignWeights } = bind()
       if (slot === 5) {
+        const skeleton = createMakerBoneList(
+          [
+            { name: 'Main', parent: -1 },
+            { name: 'Trim', parent: 0 },
+          ],
+          'body',
+          0,
+          0,
+        )
+        const weights = assignWeights(skeleton)
+        const input = weights.assigned.get(901n)?.skin()
+        if (
+          weights.assigned.size !== 1 ||
+          input?.bones.join(',') !== '1,0' ||
+          input.positions !== scene.parts[0]!.mesh.positions
+        )
+          throw new Error('Changed Maker skin binding')
         const accessory = components[2]
         if (
           accessory?.kind !== 'accessory' ||
