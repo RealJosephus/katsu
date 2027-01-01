@@ -37,6 +37,8 @@ export interface UnityRig<Material = bigint | null> {
   readonly rootBone: bigint | null
   readonly materials: readonly Material[]
   readonly blendShapeWeights: Float32Array
+  /** Unity keeps the casting mode and reception flag on the renderer. */
+  readonly shadows?: { readonly casting: number; readonly receive: boolean }
   /** File state before assignment. Mesh bounds and the live renderer's
    * pose-dependent local bounds are separate quantities. */
   readonly savedBounds: SavedSkinBounds | null
@@ -227,6 +229,7 @@ export function createRigReader(source: ByteSource, file: SerializedFile) {
     const rootBone = renderer.pointer('m_RootBone', 'Transform')
     const bones = renderer.pointers('m_Bones', 'Transform')
     const materials = links(renderer)
+    const shadows = renderer.shadows()
     const blendShapeWeights = renderer.weights()
     const owner = await gameObject(gameObjectId, signal)
     if (!owner.components.includes(rendererId))
@@ -247,6 +250,7 @@ export function createRigReader(source: ByteSource, file: SerializedFile) {
         rootBone,
         bones,
         materials,
+        ...(shadows && { shadows }),
         blendShapeWeights,
         savedBounds: renderer.savedBounds(),
         nodes,

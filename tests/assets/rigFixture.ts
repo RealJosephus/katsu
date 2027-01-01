@@ -50,7 +50,7 @@ const label: Field = [
   ],
 ]
 
-export function rigFixture(little = true, bounds = false) {
+export function rigFixture(little = true, bounds = false, shadows = false) {
   const b = Buffer.alloc(8192)
   const view = new DataView(b.buffer, b.byteOffset, b.byteLength)
   let pos = 20
@@ -137,8 +137,15 @@ export function rigFixture(little = true, bounds = false) {
     ['AABB', 'm_AABB', 24, [tuple('m_Center', 'xyz'), tuple('m_Extent', 'xyz')]],
     ['bool', 'm_DirtyAABB', 1, [], true],
   ]
+  const flags: Field[] = shadows
+    ? [
+        ['bool', 'm_Enabled', 1],
+        ['UInt8', 'm_CastShadows', 1],
+        ['UInt8', 'm_ReceiveShadows', 1, [], true],
+      ]
+    : [['bool', 'm_Enabled', 1, [], true]]
   type(137, 'SkinnedMeshRenderer', [
-    ['bool', 'm_Enabled', 1, [], true],
+    ...flags,
     ptr('GameObject', 'm_GameObject'),
     ptr('Mesh', 'm_Mesh'),
     vector('m_Bones', ptr('Transform', 'data')),

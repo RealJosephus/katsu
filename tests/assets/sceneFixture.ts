@@ -144,8 +144,8 @@ function wrap(file: Uint8Array, cab: string) {
   return new Uint8Array(Buffer.concat([header, directory, file]))
 }
 
-export function sceneRecords() {
-  const rig = rigFixture()
+export function sceneRecords(shadows = false) {
+  const rig = rigFixture(true, false, shadows)
   const { prefix, records, next } = types(rig.bytes)
   const count = rig.bytes.readUInt32LE(next)
   const oldTable = Math.ceil((next + 4) / 4) * 4

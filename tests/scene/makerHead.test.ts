@@ -108,6 +108,7 @@ it('routes two controllers and identically named joints through the selected pre
       if (part.kind !== 'skinned') throw new Error('Expected a skinned head')
       expect(part.rig.bones).toEqual([base + 101n + BigInt(i), base + 101n])
       expect(part.slots).toEqual([0, 1])
+      expect(part.rig.shadows).toEqual({ casting: i, receive: i !== 1 })
       expect(part.rig.materials).toMatchObject([
         { fileId: 1, pathId: -9007199254740995n, external: { path: 'archive:/shared/eyes' } },
       ])
@@ -145,6 +146,8 @@ it('rejects crossed tracks, controllers, duplicate joints and foreign expression
     ['foreignBone', 'outside its prefab'],
     ['outsideBone', 'Invalid Maker head skin binding'],
     ['badSlot', 'Missing weighted slot'],
+    ['casting', 'Invalid shadow casting mode'],
+    ['receive', 'Invalid receive shadows flag'],
   ] as const) {
     const source = memorySource(headFixture(fault))
     await expect(readMakerHeadRig(source, masks, selection(200), decode)).rejects.toThrow(reason)

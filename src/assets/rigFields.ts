@@ -156,6 +156,14 @@ function fields(
   }
   return {
     flag,
+    shadows() {
+      if (!offsets.has('m_CastShadows') && !offsets.has('m_ReceiveShadows')) return null
+      const casting = view.getUint8(section('m_CastShadows', 'UInt8').start)
+      const receive = view.getUint8(section('m_ReceiveShadows', 'UInt8').start)
+      if (casting > 3) fail('m_CastShadows', 'Invalid shadow casting mode')
+      if (receive > 1) fail('m_ReceiveShadows', 'Invalid receive shadows flag')
+      return Object.freeze({ casting, receive: receive === 1 })
+    },
     savedBounds(): SavedSkinBounds | null {
       if (
         !offsets.has('m_AABB') &&

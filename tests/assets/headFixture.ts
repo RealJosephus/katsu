@@ -64,10 +64,12 @@ export function headFixture(
     | 'empty'
     | 'foreignBone'
     | 'outsideBone'
-    | 'badSlot',
+    | 'badSlot'
+    | 'casting'
+    | 'receive',
   archive?: { name: string; material: string },
 ) {
-  const scene = sceneRecords()
+  const scene = sceneRecords(true)
   const { classes } = scene
   classes[0] = gameObjectType()
   const script = controllerScript('FaceBlendShape')
@@ -181,7 +183,7 @@ export function headFixture(
         id: renderer,
         index: 2,
         data: Buffer.concat([
-          words(1),
+          Buffer.of(1, error === 'casting' ? 4 : i, error === 'receive' ? 2 : Number(i !== 1), 0),
           pointer(object),
           pointer(i === 1 ? 44n : 43n),
           words(2),
