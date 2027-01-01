@@ -130,6 +130,7 @@ async function parse(
             ...card.expressions,
             ...card.patterns,
             ...card.tracking,
+            ...card.bustStatus,
             ...card.skinColors,
             ...card.garmentColors,
             ...card.garmentPatterns,

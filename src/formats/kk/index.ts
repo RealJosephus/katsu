@@ -10,6 +10,7 @@ import {
   type GarmentPatternField,
 } from './garmentColors'
 import { PackedReader } from './pack'
+import { bustStatusFields } from './bustStatus'
 import { trackingFields, type LookField } from './tracking'
 import { editions, pngEnd } from './png'
 import { readCharacterResolver, type CharacterResolver } from './resolver'
@@ -62,13 +63,14 @@ export interface CharacterCard {
   readonly eyesShakingOffset?: number
   readonly foreground: readonly ChoiceField[]
   readonly expressions: readonly ExpressionField[]
+  readonly bustStatus: readonly ExpressionField[]
   readonly patterns: readonly PatternField[]
   readonly tracking: readonly LookField[]
 }
 
 /** Only expose the complete set of fixed-width controls. Preserve other
  * Status layouts and nonstandard numeric encodings as opaque card data. */
-const opaqueStatus = { expressions: [], patterns: [], tracking: [] } as const
+const opaqueStatus = { expressions: [], patterns: [], tracking: [], bustStatus: [] } as const
 
 async function statusFields(
   source: ByteSource,
@@ -77,7 +79,13 @@ async function statusFields(
 ): Promise<
   Pick<
     CharacterCard,
-    'expressions' | 'patterns' | 'tracking' | 'eyesShaking' | 'eyesShakingOffset' | 'coordinateType'
+    | 'expressions'
+    | 'patterns'
+    | 'tracking'
+    | 'eyesShaking'
+    | 'eyesShakingOffset'
+    | 'coordinateType'
+    | 'bustStatus'
   >
 > {
   if (block.formatVersion !== '0.0.0' || block.length > 1024 * 1024) return opaqueStatus
@@ -86,6 +94,7 @@ async function statusFields(
   const fields: ExpressionField[] = []
   const patterns: PatternField[] = []
   const tracking = trackingFields()
+  const bustStatus = bustStatusFields(bytes, block.offset)
   let shake: { eyesShaking: boolean; eyesShakingOffset: number } | undefined
   let eye: PatternField | undefined
   let mouth: PatternField | undefined
@@ -152,7 +161,7 @@ async function statusFields(
           encoding: 'f32be',
           unit: 'weight',
         })
-    } else if (!tracking.read(key, reader)) reader.skip()
+    } else if (!tracking.read(key, reader) && !bustStatus.read(key, reader)) reader.skip()
   })
   reader.finish()
   if (version !== block.formatVersion) return opaqueStatus
@@ -166,6 +175,7 @@ async function statusFields(
     expressions: fields.length === 3 ? fields : [],
     patterns,
     tracking: tracking.finish(),
+    bustStatus: bustStatus.finish(),
     ...(coordinateType !== undefined && { coordinateType }),
     ...shake,
   }

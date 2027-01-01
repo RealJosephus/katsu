@@ -1,6 +1,7 @@
 import type { SliderLimits } from '../formats/kk/sliderUnlocker'
 import type { PupilKey } from '../formats/kk/labels'
 import { lookControls } from '../formats/kk/tracking'
+import { bustMaskKeys, standRateKey } from '../formats/kk/bustStatus'
 import { currentValue, fieldIndex, type Asset, type Field, type Workspace } from './workspace'
 import type { MakerExpression } from '../scene/makerFace'
 
@@ -70,6 +71,22 @@ const eyeKey = 'status.eyesOpenMax'
 const mouthKey = 'status.mouthOpenMax'
 const blinkKey = 'status.eyesBlink'
 
+/** Reading the stored mask is distinct from requesting a masked update. */
+export function makerBustStatus(workspace: MakerSelection) {
+  const item = workspace.selected
+  if (!item) throw new Error('Missing Maker selection')
+  const fields = makerFields(item.asset)
+  const rate = fields.get(standRateKey)
+  if (!rate) return
+  const masks = [0, 0]
+  for (const [i, id] of bustMaskKeys.entries()) {
+    const field = fields.get(id)
+    if (!field) throw new Error('Incomplete Maker bust mask')
+    if (makerValue(workspace, field)) masks[Math.floor(i / 9)]! |= 1 << (i % 9)
+  }
+  return { left: masks[0]!, right: masks[1]!, standRate: makerValue(workspace, rate) }
+}
+
 export function expressionFields(fields: ReadonlyMap<string, Field>) {
   const eyes = fields.get(eyeKey),
     mouth = fields.get(mouthKey),
@@ -133,6 +150,13 @@ export function replaceMakerCard(
   })
   const eyes = { field: eyeKey, value: state.eyes }
   const blink = { field: blinkKey, value: Number(state.blink) }
+  const bust =
+    active.has(standRateKey) && makerFields(asset).has(standRateKey)
+      ? [...bustMaskKeys, standRateKey].map((field) => ({
+          field,
+          value: makerValue(workspace, active.get(field)!),
+        }))
+      : []
   workspace.replace(asset, intent, [
     ...(state.eyesLast ? [blink, eyes] : [eyes, blink]),
     { field: mouthKey, value: state.mouth },
@@ -144,6 +168,7 @@ export function replaceMakerCard(
       ? []
       : [{ field: mouthPatternKey, value: state.mouthPattern }]),
     ...tracking,
+    ...bust,
   ])
 }
 
