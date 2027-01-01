@@ -19,6 +19,12 @@ export { WardrobeIndex } from '../../assets/wardrobeIndex'
 export { createMakerBoneList, type MakerBoneList } from '../../scene/wardrobeBones'
 export { accessoryReferences } from '../../formats/kk/wardrobeParent'
 export type { WardrobeMount } from '../../scene/wardrobeMount'
+export {
+  accessoryStates,
+  wardrobeStates,
+  type GarmentChange,
+  type AccessoryChange,
+} from '../../scene/wardrobeState'
 export { wardrobeLocalBounds, wardrobeWorldBounds } from '../../scene/wardrobeBounds'
 export { makerGazeRates } from '../../scene/makerGaze'
 export { createMakerLight } from '../../scene/makerLight'
