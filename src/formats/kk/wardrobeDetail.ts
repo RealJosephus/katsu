@@ -19,6 +19,26 @@ export async function readAccessorySettings(
   }
 }
 
+// ListInfoBase overwrites repeated keys and uses Int32.TryParse.
+function integer(columns: readonly string[], fields: readonly string[], key: string) {
+  const raw = fields[columns.lastIndexOf(key)]?.trim()
+  return raw && /^[+-]?\d+$/.test(raw) ? Number(raw) : -1
+}
+
+/** KK's top and bra loaders request stock ID zero when the registered
+ * model is incompatible. The saved ID and registration do not change. */
+export function wardrobeDefault(
+  category: number,
+  columns: readonly string[],
+  fields: readonly string[],
+  sex: 0 | 1 | undefined,
+) {
+  if (sex === undefined || (category !== 105 && category !== 107)) return
+  const value = integer(columns, fields, 'Sex')
+  if ((sex === 0 && value === 3) || (sex === 1 && value === 2))
+    return { slot: 0, path: 'abdata/chara/etc.unity3d', asset: 'p_dummy' } as const
+}
+
 /** KK first decides whether to instantiate an accessory at all. Surviving
  * accessories always request their original asset, including in low detail.
  * The Force High Poly patch runs later at the bundle loader. */
@@ -31,19 +51,14 @@ export function wardrobeModelName(
   settings: AccessorySettings = defaults,
   forceHighPoly = false,
 ) {
-  function isOne(column: string) {
-    // ListInfoBase overwrites repeated keys and uses Int32.TryParse.
-    const raw = fields[columns.lastIndexOf(column)]
-    return raw !== undefined && /^\+?0*1$/.test(raw.trim())
-  }
   if (detail === 'low') {
     if (category >= 121 && category <= 130) {
-      if (
-        !settings.loadAllAccessory &&
-        !(category === 123 && isOne('Kind')) &&
-        !(category === 122 && (isOne('HideHair') || (settings.loadHeadAccessory && isOne('Kind'))))
-      )
-        return
+      const kind = integer(columns, fields, 'Kind')
+      const face = category === 123 && kind === 1
+      const head =
+        category === 122 &&
+        (integer(columns, fields, 'HideHair') === 1 || (settings.loadHeadAccessory && kind === 1))
+      if (!settings.loadAllAccessory && !face && !head) return
     } else asset += '_low'
   }
   return forceHighPoly && asset.endsWith('_low') ? asset.slice(0, -4) : asset

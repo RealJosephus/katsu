@@ -189,7 +189,14 @@ export function createMakerWardrobeSources(
     }
     const bundle = await bundleFor(provider, signal)
     signal.throwIfAborted()
-    return { kind: 'bundle' as const, binding, target, bundle, assetName: result.assetName }
+    return {
+      kind: 'bundle' as const,
+      binding,
+      target,
+      bundle,
+      assetName: result.assetName,
+      defaultSlot: result.defaultSlot,
+    }
   }
 
   async function texture(

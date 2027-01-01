@@ -1,5 +1,9 @@
 import { libraryPath } from '../formats/kk/pluginList'
-import { wardrobeModelName, type AccessorySettings } from '../formats/kk/wardrobeDetail'
+import {
+  wardrobeDefault,
+  wardrobeModelName,
+  type AccessorySettings,
+} from '../formats/kk/wardrobeDetail'
 import { assertOrigin, type Origin } from '../io/source'
 import { matchBundleExports, type BundleExports, type BundleObjectRef } from './bundleObject'
 import type { AssetPackage } from './records'
@@ -66,6 +70,7 @@ function sameProvider(provider: WardrobeProvider, selected: WardrobeProvider) {
 export interface WardrobeLookup {
   readonly status: 'missing' | 'ambiguous' | 'resolved' | 'unavailable' | 'suppressed'
   readonly assetName: string
+  readonly defaultSlot?: 0
   readonly reason?: 'path' | 'object' | 'registration' | 'selection' | 'unreadable'
   readonly path: string
   readonly candidates: readonly WardrobeBinding[]
@@ -73,6 +78,8 @@ export interface WardrobeLookup {
 }
 
 export interface WardrobeOptions {
+  /** Omit to inspect a registration independently of a character. */
+  readonly sex?: 0 | 1
   readonly detail?: 'high' | 'low'
   readonly accessories?: AccessorySettings
   readonly profile?: KKProfile
@@ -192,26 +199,38 @@ export class WardrobeSources {
     const candidates: WardrobeBinding[] = []
     const failures: { provider: WardrobeProvider; message: string }[] = []
     const texture = wardrobeTexture(table.category, usage)
-    const { detail, accessories, profile } = this.#options
+    const { detail, accessories, profile, sex } = this.#options
+    const fallback = texture
+      ? undefined
+      : wardrobeDefault(table.category, table.columns, row.fields, sex)
     const assetName = texture
       ? target.asset
       : wardrobeModelName(
           table.category,
           table.columns,
           row.fields,
-          target.asset,
+          fallback?.asset ?? target.asset,
           detail,
           accessories,
           profile?.forceHighPoly,
         )
-    const result = { candidates, failures, assetName: assetName ?? target.asset }
+    const result = {
+      candidates,
+      failures,
+      assetName: assetName ?? target.asset,
+      ...(fallback && { defaultSlot: fallback.slot }),
+    }
     if (assetName === undefined) return { ...result, status: 'suppressed', path: target.path ?? '' }
-    if (!target.path || (!target.member && target.ordinals.length))
+    const requested = fallback?.path ?? target.path
+    if (!requested || (!fallback && !target.member && target.ordinals.length))
       return { ...result, status: 'unavailable', reason: 'registration', path: target.path ?? '' }
     const classId = texture ? 28 : 1
-    let path = libraryPath(target.path)
+    let path = libraryPath(requested)
     let providers = this.#paths.get(path) ?? []
-    if (target.member) {
+    if (fallback) {
+      // The stock default is never taken from a same-named archive member.
+      providers = providers.filter((p) => !p.member)
+    } else if (target.member) {
       // An explicit local binding must not be repaired by an unrelated copy.
       const member = target.member
       assertOrigin(source, member.record)

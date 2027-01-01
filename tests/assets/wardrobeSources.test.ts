@@ -101,6 +101,64 @@ it('skips low detail accessories before opening any provider, even with Force Hi
   expect(inspections).toBe(1)
 })
 
+it('resolves incompatible tops and bras to stock zero without changing the saved target', async () => {
+  const stock = { ...base, path: 'abdata/chara/etc.unity3d' }
+  for (const [category, sex, value] of [
+    [105, 0, 3],
+    [107, 1, 2],
+  ] as const) {
+    const sheet = Buffer.from(
+      category +
+        '\n1\n\nID,Sex,MainAB,MainData,ThumbAB,ThumbTex\n5,' +
+        value +
+        ',shared/cloth.unity3d,Blue,shared/cloth.unity3d,Blue',
+    )
+    const a = await pack('registered', [
+      { name: wardrobeSheet, bytes: sheet },
+      { name: path },
+      { name: stock.path },
+    ])
+    const table = a.lists[0]!
+    const r = { source: a.source, table, row: table.rows[0]! }
+    const inspect = async () => ({
+      ordinal: 2,
+      entries: [
+        ...directory().entries,
+        ...directory(28).entries,
+        { key: 'objects/p_dummy_low.prefab', fileId: 0, pathId: 3n, classId: 1 },
+      ],
+    })
+    const lib = new WardrobeSources([a], [stock], inspect, { sex, detail: 'low' })
+    const choice = await lib.resolve(r, 'main', signal)
+    expect(choice).toMatchObject({
+      status: 'resolved',
+      path: stock.path,
+      assetName: 'p_dummy_low',
+      defaultSlot: 0,
+      candidates: [{ provider: stock, pathId: 3n }],
+    })
+    expect(r.row).toMatchObject({ slot: 5, main: { asset: 'Blue', path } })
+    expect(await lib.resolve(r, 'thumbnail', signal)).toMatchObject({
+      status: 'resolved',
+      path,
+      assetName: 'Blue',
+    })
+    expect(
+      await new WardrobeSources([a], [], inspect, { sex }).resolve(r, 'main', signal),
+    ).toMatchObject({ status: 'missing', reason: 'path', defaultSlot: 0 })
+    const compatible = new WardrobeSources([a], [stock], inspect, { sex: sex === 1 ? 0 : 1 })
+    expect(await compatible.resolve(r, 'main', signal)).toMatchObject({
+      status: 'resolved',
+      path,
+      assetName: 'Blue',
+    })
+    expect(await compatible.resolve(r, 'main', signal, choice.candidates[0])).toMatchObject({
+      status: 'unavailable',
+      reason: 'selection',
+    })
+  }
+})
+
 it('filters by exact library path and type, retaining source identity even for identical export keys and IDs', async () => {
   const { a, r } = await owner()
   const b = await pack('provider', [{ name: path.replaceAll('/', '\\') }])
