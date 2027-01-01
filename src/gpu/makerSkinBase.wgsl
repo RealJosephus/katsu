@@ -22,8 +22,6 @@ struct Layers {
 }
 
 @group(0) @binding(0) var<uniform> layers: Layers;
-@group(0) @binding(1) var mainSampler: sampler;
-@group(0) @binding(2) var base: texture_2d<f32>;
 @group(0) @binding(3) var maskSampler: sampler;
 @group(0) @binding(4) var mask: texture_2d<f32>;
 @group(0) @binding(5) var paintSampler: sampler;
@@ -38,21 +36,6 @@ struct Layers {
 @group(0) @binding(14) var lip: texture_2d<f32>;
 @group(0) @binding(15) var moleSampler: sampler;
 @group(0) @binding(16) var mole: texture_2d<f32>;
-
-struct Pixel {
-    @builtin(position) clip: vec4f,
-    @location(0) uv: vec2f,
-}
-
-@vertex
-fn cover(@builtin(vertex_index) i: u32) -> Pixel {
-    let uv = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
-    return Pixel(vec4f(uv * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0), 0.0, 1.0), uv);
-}
-
-fn transform(uv: vec2f, st: vec4f) -> vec2f {
-    return uv * st.xy + st.zw;
-}
 
 fn place(uv: vec2f, placement: vec4f) -> vec2f {
     let angle = placement.z * 6.28318530718;
@@ -105,11 +88,4 @@ fn body(p: Pixel) -> @location(0) vec4f {
     let secondary = mix(vec3f(1.0), layers.secondary.rgb, m.g * layers.secondary.a);
     let dyed = paint(p.uv, image * primary * secondary);
     return vec4f(dyed * mix(vec3f(1.0), layers.lip.rgb, m.b), 1.0);
-}
-
-// The render target is shaded in linear space, but automatic mipmaps
-// average the stored sRGB bytes. Reduction views use the UNORM format.
-@fragment
-fn reduce(p: Pixel) -> @location(0) vec4f {
-    return textureSampleLevel(base, mainSampler, p.uv, 0.0);
 }
