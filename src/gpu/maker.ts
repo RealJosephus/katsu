@@ -31,6 +31,8 @@ import { checkVector } from './skinInput'
 import type { MakerSkinMaterial } from '../scene/makerSkin'
 import { createSkinBindings, createSkinLighting, type SkinBinding } from './makerSkin'
 import type { MakerGarmentMaterial } from '../scene/makerGarment'
+import type { MakerGarmentSource } from '../scene/makerGarmentBase'
+import { createGarmentPainter } from './makerGarmentBase'
 import { createGarmentBindings, createGarmentLighting, type GarmentBinding } from './makerGarment'
 import type { MakerSkinSource } from '../scene/makerSkinBase'
 import { createSkinPainter } from './makerSkinBase'
@@ -80,8 +82,8 @@ export interface MakerSurface {
   readonly layer?: MakerLayer
   readonly hair?: MakerHair
   readonly item?: MakerItemMaterial
-  /** Garments use main alpha in addition to the mask. Omit albedo only
-   * for an unbound main slot (white for garments, clear for emblems). */
+  /** Garments use main alpha in addition to the mask. An unbound main
+   * slot without a painted base defaults to white for garments and clear for emblems. */
   readonly clothingCoverage?: MakerClothingCoverage
   readonly garment?: MakerGarmentMaterial
   readonly skinCoverage?: MakerSkinCoverage
@@ -116,7 +118,8 @@ export interface MakerMesh extends SkinSource {
 }
 
 interface Part {
-  bases?: Map<number, (source: MakerSkinSource) => void>
+  skinBases?: Map<number, (source: MakerSkinSource) => void>
+  garmentBases?: Map<number, (source: MakerGarmentSource) => void>
   eyelineShadow?: GPUBuffer
   slot: number
   skin: SkinPart
@@ -208,6 +211,7 @@ export async function createMakerRenderer(
   let litGarment = false
   let litSkin = false
   let paintSkin = false
+  let paintGarment = false
   for (const [slot, mesh] of meshes.entries()) {
     if (mesh.surfaces.some((surface) => surface.layer === 'eyelineShadow')) {
       const [line, shadow] = mesh.surfaces
@@ -264,9 +268,15 @@ export async function createMakerRenderer(
         if (material.base) paintSkin = true
       }
       if (garment) {
-        if (!mesh.basis || clothingCoverage?.kind !== 'garment' || !environment?.garment)
+        if (
+          !mesh.basis ||
+          clothingCoverage?.kind !== 'garment' ||
+          !environment?.garment ||
+          (garment.base && albedo)
+        )
           throw new Error('Missing or incompatible Maker garment inputs')
         litGarment = true
+        if (garment.base) paintGarment = true
       }
       const clip = clothingCoverage ?? skinCoverage
       if (clip) {
@@ -538,25 +548,33 @@ export async function createMakerRenderer(
     let initial: { buffer: GPUBuffer; view: GPUBindGroup } | undefined
     const noShadow = shadowGroup([0, 0, 0, 0], neutral, sampler)
     const screenShadows = settings || litEmblem ? createScreenShadows(device, neutral) : undefined
-    const [painter, hairPipelines, skinLighting, itemPipelines, emblemPipeline, garmentPipelines] =
-      await Promise.all([
-        paintSkin ? createSkinPainter(device) : undefined,
-        hasHair && screenShadows
-          ? createHairPipelines(device, pipelines.camera, screenShadows.layout)
-          : undefined,
-        litSkin && screenShadows
-          ? createSkinLighting(device, pipelines.camera, pipelines.surface, screenShadows.layout)
-          : undefined,
-        hasItem && screenShadows
-          ? createItemPipelines(device, pipelines.camera, screenShadows.layout)
-          : undefined,
-        litEmblem && screenShadows
-          ? createEmblemPipeline(device, pipelines.camera, pipelines.surface, screenShadows.layout)
-          : undefined,
-        litGarment && screenShadows
-          ? createGarmentLighting(device, pipelines.camera, pipelines.surface, screenShadows.layout)
-          : undefined,
-      ])
+    const [
+      skinPainter,
+      garmentPainter,
+      hairPipelines,
+      skinLighting,
+      itemPipelines,
+      emblemPipeline,
+      garmentPipelines,
+    ] = await Promise.all([
+      paintSkin ? createSkinPainter(device) : undefined,
+      paintGarment ? createGarmentPainter(device) : undefined,
+      hasHair && screenShadows
+        ? createHairPipelines(device, pipelines.camera, screenShadows.layout)
+        : undefined,
+      litSkin && screenShadows
+        ? createSkinLighting(device, pipelines.camera, pipelines.surface, screenShadows.layout)
+        : undefined,
+      hasItem && screenShadows
+        ? createItemPipelines(device, pipelines.camera, screenShadows.layout)
+        : undefined,
+      litEmblem && screenShadows
+        ? createEmblemPipeline(device, pipelines.camera, pipelines.surface, screenShadows.layout)
+        : undefined,
+      litGarment && screenShadows
+        ? createGarmentLighting(device, pipelines.camera, pipelines.surface, screenShadows.layout)
+        : undefined,
+    ])
     const bindSkin =
       skinLighting && skinSettings
         ? createSkinBindings(device, skinLighting, skinSettings, buffer, own)
@@ -768,13 +786,20 @@ export async function createMakerRenderer(
             : 0
         let color: GPUTextureView
         let filtering = sampler
-        if (surface.skin?.base && painter && environment?.skin) {
-          const base = own(painter(surface.skin.base, environment.skin.quality))
+        if (surface.skin?.base && skinPainter && skinSettings) {
+          const base = own(skinPainter(surface.skin.base, skinSettings.quality))
           color = base.texture.createView()
-          filtering = makerSampler(device, false, makerAnisotropy(1, environment.skin.quality))
+          filtering = makerSampler(device, false, makerAnisotropy(1, skinSettings.quality))
           flags[18] = 1
-          part.bases ??= new Map()
-          part.bases.set(surfaceIndex, base.update)
+          part.skinBases ??= new Map()
+          part.skinBases.set(surfaceIndex, base.update)
+        } else if (surface.garment?.base && garmentPainter && garmentSettings) {
+          const base = own(garmentPainter(surface.garment.base, garmentSettings.quality))
+          color = base.texture.createView()
+          filtering = makerSampler(device, false, makerAnisotropy(1, garmentSettings.quality))
+          flags[18] = 1
+          part.garmentBases ??= new Map()
+          part.garmentBases.set(surfaceIndex, base.update)
         } else if (!albedo && clothingCoverage?.kind === 'emblem') {
           // A new zero-initialized texture matches the transparent black default.
           clear ??= own(
@@ -1130,8 +1155,15 @@ export async function createMakerRenderer(
     function updateSkin(slot: number, source: MakerSkinSource, surfaceIndex = 0) {
       signal?.throwIfAborted()
       if (disposed) throw new Error('Inactive Maker renderer')
-      const update = parts[slot]?.bases?.get(surfaceIndex)
+      const update = parts[slot]?.skinBases?.get(surfaceIndex)
       if (!update) throw new Error('Missing Maker skin base')
+      update(source)
+    }
+    function updateGarment(slot: number, source: MakerGarmentSource, surfaceIndex = 0) {
+      signal?.throwIfAborted()
+      if (disposed) throw new Error('Inactive Maker renderer')
+      const update = parts[slot]?.garmentBases?.get(surfaceIndex)
+      if (!update) throw new Error('Missing Maker garment base')
       update(source)
     }
     function updateEyelineShadow(slot: number, tint: Color) {
@@ -1143,7 +1175,15 @@ export async function createMakerRenderer(
       checkVector(color, 4, 'eyeline shadow color')
       queue.writeBuffer(target, 0, color)
     }
-    return { draw, drawShadows, updateSkin, updateEyelineShadow, hasAnimatedItems, destroy }
+    return {
+      draw,
+      drawShadows,
+      updateSkin,
+      updateGarment,
+      updateEyelineShadow,
+      hasAnimatedItems,
+      destroy,
+    }
   } catch (error) {
     destroy()
     throw error

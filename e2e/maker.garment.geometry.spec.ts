@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import type { MakerMesh, MakerSurface } from '../src/gpu/maker'
 import type { MakerGarmentMaterial } from '../src/scene/makerGarment'
+import type { MakerGarmentSource } from '../src/scene/makerGarmentBase'
 import type { MakerEnvironment } from '../src/scene/makerHair'
 import type { MakerDirectLight } from '../src/scene/makerEyeLight'
 import { openRuntime } from './browser'
@@ -201,6 +202,87 @@ for (const level of ['core', 'compatibility'] as const) {
           read.unmap()
         }
         renderer.destroy()
+        const dye = { color: [1, 0, 0, 1], patternColor: unit, scale: [1, 1] } as const
+        const source: MakerGarmentSource = {
+          kind: 'garment',
+          width: 8,
+          height: 1,
+          main: map([255, 255, 255, 255]),
+          mask: map([255, 0, 0, 255]),
+          dyes: [dye, dye, dye],
+        }
+        const painted = mesh({ base: source })
+        const { albedo: finished, ...surface } = painted.surfaces[0]!
+        const live = await create([{ ...painted, surfaces: [surface] }, mesh()])
+        const depth = d.createTexture({
+          size: [8, 1],
+          format: 'depth32float',
+          usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+        })
+        const hidden = new Set([1])
+        const repaints: number[][] = []
+        async function repaint() {
+          live.drawShadows(
+            {
+              depth,
+              loadOp: 'clear',
+              views: [{ clip, rect: [0, 0, 8, 1], bias: 0, nearClamp: 0 }],
+            },
+            world,
+            undefined,
+            hidden,
+          )
+          live.draw(
+            target,
+            clip,
+            world,
+            undefined,
+            undefined,
+            hidden,
+            undefined,
+            undefined,
+            light,
+            { position: [0.5, 0.5, -1], initialLight: [0, 1, 0] },
+          )
+          const enc = d.createCommandEncoder()
+          enc.copyTextureToBuffer({ texture: target }, { buffer: read, bytesPerRow: 256 }, [8, 1])
+          enc.copyTextureToBuffer(
+            { texture: depth, aspect: 'depth-only' },
+            { buffer: read, offset: 128, bytesPerRow: 256 },
+            [8, 1],
+          )
+          d.queue.submit([enc.finish()])
+          await read.mapAsync(GPUMapMode.READ)
+          repaints.push(Array.from(new Float32Array(read.getMappedRange(), 0, 40)))
+          read.unmap()
+        }
+        await repaint()
+        live.updateGarment(0, { ...source, dyes: [{ ...dye, color: [0, 1, 0, 1] }, dye, dye] })
+        await repaint()
+        live.updateGarment(0, { ...source, main: map([255, 255, 255, 128]) })
+        await repaint()
+        const failures = []
+        for (const attempt of [
+          () => live.updateGarment(0, source, 1),
+          () => live.updateGarment(1, source),
+          () => live.updateGarment(0, { ...source, width: 4 }),
+        ]) {
+          try {
+            attempt()
+          } catch (e) {
+            failures.push(String(e))
+          }
+        }
+        await repaint()
+        live.updateGarment(0, source)
+        await repaint()
+        live.destroy()
+        try {
+          live.updateGarment(0, source)
+        } catch (e) {
+          failures.push(String(e))
+        }
+        depth.destroy()
         const errors = []
         const noBasis = mesh()
         const { basis: removed, ...withoutBasis } = noBasis
@@ -213,6 +295,7 @@ for (const level of ['core', 'compatibility'] as const) {
           mesh({ normal: map([0, 128, 255, 128], true) }),
           mesh({ detailRamp: NaN }),
           mesh({ liquid: { ...liquid, normal: map([0, 128, 255, 128], true) } }),
+          painted,
         ]) {
           try {
             const bad = await create([invalid])
@@ -221,7 +304,13 @@ for (const level of ['core', 'compatibility'] as const) {
             errors.push(String(e))
           }
         }
-        return { frames, errors, validation: (await d.popErrorScope())?.message }
+        return {
+          frames,
+          errors,
+          repaints,
+          failures,
+          validation: (await d.popErrorScope())?.message,
+        }
       } finally {
         d.destroy()
       }
@@ -237,6 +326,7 @@ for (const level of ['core', 'compatibility'] as const) {
         'garment maps',
         'Non-finite garment material',
         'garment maps',
+        'garment inputs',
       ].map((x) => expect.stringContaining(x)),
     )
     const base = [0.6, 0.2, 0.4],
@@ -244,6 +334,26 @@ for (const level of ['core', 'compatibility'] as const) {
     const lit = (values: number[]) => [...values, 1]
     const line = shade.map((v, i) => v * 0.5 + (base[i]! - v * 0.5) * 0.188)
     const blank = [0, 0, 0, 0]
+    expect(result.failures).toEqual(
+      [
+        'Missing Maker garment base',
+        'Missing Maker garment base',
+        'Incompatible Maker garment base target',
+        'Inactive Maker renderer',
+      ].map((x) => expect.stringContaining(x)),
+    )
+    const paintedRed = [1, 0, 0, 1],
+      paintedGreen = [0, 1, 0, 1]
+    expect(result.repaints).toHaveLength(5)
+    for (const [j, pixel] of [paintedRed, paintedGreen, blank, blank, paintedRed].entries()) {
+      const sample = result.repaints[j]!
+      const expected = [
+        ...Array.from({ length: 8 }, () => pixel).flat(),
+        ...Array(8).fill(pixel === blank ? 1 : 0.5),
+      ]
+      const delta = sample.map((v, i) => Math.abs(v - expected[i]!))
+      expect(Math.max(...delta), 'repaint ' + j).toBeLessThan(1e-6)
+    }
     const solid = (values: number[]) => Array.from({ length: 8 }, () => lit(values))
     const expected = [
       [0, 128, 255, 255, 0, 0, 0, 0].map((a) =>
