@@ -99,6 +99,9 @@ test('resolves external wardrobe textures, requires a source choice and opens re
       const icon = await sources.texture(registration, 'thumbnail', false, signal)
       const dual = index.resolve({ guid: 'owner', category: 430, slot: 6 }).candidates[0]!
       const bySource = await sources.resolve(dual, 'main', signal, b.source)
+      const staleMember = structuredClone(bySource.candidates[0]!)
+      Object.assign(staleMember.provider.member!.record, { version: 'old' })
+      const nested = await reject(sources.open(dual, 'main', signal, staleMember))
       const keys = []
       for (const binding of bySource.candidates) {
         const selected = await sources.texture(dual, 'main', true, signal, structuredClone(binding))
@@ -119,6 +122,7 @@ test('resolves external wardrobe textures, requires a source choice and opens re
         choices,
         icon: icon.kind,
         bySource: bySource.status,
+        nested,
         keys,
         unique: unique.status,
       }
@@ -129,6 +133,7 @@ test('resolves external wardrobe textures, requires a source choice and opens re
     owner: 'unavailable',
     status: 'ambiguous',
     bySource: 'ambiguous',
+    nested: expect.stringMatching(/unavailable/),
     keys: [
       ['labels/dual.png', '2', 'Internal'],
       ['patches/dual.tga', '3', 'Other'],

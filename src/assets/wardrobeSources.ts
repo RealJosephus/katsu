@@ -32,16 +32,32 @@ export type WardrobeBinding = {
 /** A source can still contain several matching keys or archive records. */
 export type WardrobeSelection = Origin | WardrobeBinding
 
+function sameMember(a: WardrobeMember | undefined, b: WardrobeMember | undefined) {
+  if (!a || !b) return a === b
+  return (
+    a.path === b.path &&
+    a.ordinal === b.ordinal &&
+    a.offset === b.offset &&
+    a.kind === b.kind &&
+    a.record.token === b.record.token &&
+    a.record.version === b.record.version &&
+    a.record.size === b.record.size &&
+    a.record.offset === b.record.offset &&
+    a.record.length === b.record.length
+  )
+}
+
 function sameProvider(provider: WardrobeProvider, selected: WardrobeProvider) {
-  const a = provider.member,
-    b = selected.member
+  const { source } = selected
+  // A labeled package may gain a digest after the initial scan. A digest
+  // already pinned by a choice, however, must still match.
   return (
     provider.path === selected.path &&
-    a?.ordinal === b?.ordinal &&
-    a?.offset === b?.offset &&
-    a?.kind === b?.kind &&
-    a?.record.offset === b?.record.offset &&
-    a?.record.length === b?.record.length
+    source.guid === provider.source.guid &&
+    source.manifestVersion === provider.source.manifestVersion &&
+    (source.digest === provider.source.digest ||
+      (source.digest === undefined && !!source.guid?.trim())) &&
+    sameMember(provider.member, selected.member)
   )
 }
 
@@ -173,13 +189,7 @@ export class WardrobeSources {
       const member = target.member
       assertOrigin(source, member.record)
       providers = providers.filter(
-        (p) =>
-          p.source.token === source.token &&
-          p.member?.ordinal === member.ordinal &&
-          p.member.kind === member.kind &&
-          p.member.offset === member.offset &&
-          p.member.record.offset === member.record.offset &&
-          p.member.record.length === member.record.length,
+        (p) => p.source.token === source.token && sameMember(p.member, member),
       )
       if (providers.length !== 1) throw new Error('Mismatched wardrobe member')
     } else if (texture) {

@@ -208,6 +208,50 @@ it('revalidates the full archive record and typed export after an explicit choic
   }
 })
 
+it('rejects explicit choices with stale nested records or a conflicting manifest identity', async () => {
+  const { a, r } = await owner()
+  const packB = await pack('provider', [{ name: path }, { name: png }])
+  const b = { ...packB, source: { ...packB.source, digest: 'a'.repeat(64) } }
+  const lib = new WardrobeSources([a, b], [], async () => directory())
+  for (const usage of ['main', 'thumbnail'] as const) {
+    const choice = (await lib.resolve(r, usage, signal)).candidates[0]!
+    const { provider } = choice
+    const { source } = provider,
+      member = provider.member!
+    for (const delta of [
+      { member: { ...member, path: 'abdata/elsewhere' } },
+      { member: { ...member, record: { ...member.record, version: 'old' } } },
+      { member: { ...member, record: { ...member.record, token: 'other' } } },
+      { member: { ...member, record: { ...member.record, size: member.record.size + 1 } } },
+      { source: { ...source, guid: 'other' } },
+      { source: { ...source, manifestVersion: 'other' } },
+      { source: { ...source, digest: 'b'.repeat(64) } },
+    ]) {
+      expect(
+        await lib.resolve(r, usage, signal, { ...choice, provider: { ...provider, ...delta } }),
+      ).toMatchObject({
+        status: 'unavailable',
+        reason: 'selection',
+        candidates: [],
+      })
+    }
+    expect((await lib.resolve(r, usage, signal, structuredClone(choice))).status).toBe('resolved')
+    const beforeDigest = new WardrobeSources([a, packB], [], async () => directory())
+    const older = (await beforeDigest.resolve(r, usage, signal)).candidates[0]!
+    expect((await lib.resolve(r, usage, signal, older)).status).toBe('resolved')
+    expect((await beforeDigest.resolve(r, usage, signal, choice)).reason).toBe('selection')
+  }
+})
+
+it('rejects a stale local member path even when its offset still matches', async () => {
+  const { a, r } = await owner([{ name: path }])
+  const stale = structuredClone(r)
+  Object.assign(stale.row.main.member!, { path: 'abdata/other.bundle' })
+  const lib = new WardrobeSources([a], [], async () => directory())
+  await expect(lib.resolve(stale, 'main', signal)).rejects.toThrow('member')
+  expect((await lib.resolve(r, 'main', signal)).status).toBe('resolved')
+})
+
 it('disallows implicit unlabelled sources, unsupported entries, aliases and unselected owners', async () => {
   const { a, r } = await owner()
   const b = await pack('', [{ name: path }])
