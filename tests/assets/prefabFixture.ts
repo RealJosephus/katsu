@@ -52,7 +52,10 @@ type Fault =
   | 'shader'
 
 /** One inactive root with skins and a rigid child, plus an independent empty root. */
-export function prefabFixture(fault?: Fault) {
+export function prefabFixture(
+  fault?: Fault,
+  addScripts?: (scene: ReturnType<typeof sceneRecords>) => bigint[],
+) {
   const scene = sceneRecords()
   const { classes, objects } = scene
   classes[0] = record(1, 'GameObject')
@@ -127,5 +130,6 @@ export function prefabFixture(fault?: Fault) {
   )
   if (fault === 'bone') get(renderer).data.writeBigInt64LE(72n, 36)
   if (fault === 'brokenChild') get(child).data.writeBigInt64LE(0n, 60)
-  return assembleScene(scene).bundle
+  const scripts = addScripts?.(scene)
+  return assembleScene(scene, scripts).bundle
 }

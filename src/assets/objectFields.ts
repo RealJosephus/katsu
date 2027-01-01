@@ -116,8 +116,11 @@ export async function readObjectFields(
       if (size > 1024 * 1024) fail(field, 'Oversized string')
       return utf8.decode(new Uint8Array(bytes.buffer, bytes.byteOffset + 4, size))
     },
-    count(field: string) {
-      return get(field, 'Array').bytes.getInt32(0, little)
+    count(field: string, element?: string) {
+      const { layout, bytes } = get(field, 'Array')
+      if (element && layout.children[1]!.node.type !== element)
+        fail(field, 'Expected an array of ' + element)
+      return bytes.getInt32(0, little)
     },
     int(field: string) {
       return get(field, 'int').bytes.getInt32(0, little)

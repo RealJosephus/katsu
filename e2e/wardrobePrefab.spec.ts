@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { openRuntime } from './browser'
 import { archive } from '../tests/assets/archive'
-import { prefabFixture } from '../tests/assets/prefabFixture'
+import { controllerFixture, controllerId } from '../tests/assets/wardrobeControllerFixture'
 import { wardrobeSheet } from '../tests/fixtures/wardrobePackage'
 
 test('opens just the chosen wardrobe prefab and transfers both renderer types from its own bundle', async ({
@@ -19,7 +19,11 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
         '105\n1\n\nID,Name,MainAB,MainData\n5,Coat,items/wardrobe.bundle,Coat\n6,Empty,items/wardrobe.bundle,Empty',
       ),
     },
-    { name: 'abdata/items/wardrobe.bundle', bytes: Buffer.from(prefabFixture()), method: 8 },
+    {
+      name: 'abdata/items/wardrobe.bundle',
+      bytes: Buffer.from(controllerFixture({ layout: 'sleeves' }, { layout: 'implant' })),
+      method: 8,
+    },
   ]).bytes
   const result = await page.evaluate(async (data) => {
     const module = '/web/legacy/maker.js'
@@ -54,6 +58,12 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
       }
       return {
         pixels,
+        scripts: scene.behaviours.map(({ pathId, slot, controller }) => [
+          pathId.toString(),
+          slot,
+          controller.kind,
+          controller.kind === 'clothes' ? controller.fields.rendNormal01.map(String) : null,
+        ]),
         key: binding.key,
         materials: [...scene.materials.values()].map((m) => [
           m.name,
@@ -77,6 +87,10 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
   expect(result).toEqual([
     {
       key: 'items/coat.prefab',
+      scripts: [
+        [controllerId.toString(), 4, 'clothes', ['901', 'null', '23', '901']],
+        [(controllerId - 1n).toString(), 5, 'implant', null],
+      ],
       pixels: [[0, 248, 0, 0, 0, 0, 0, 0], Array(16).fill([255, 0, 0, 255]).flat()],
       materials: [
         [
@@ -98,6 +112,13 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
         ['rigid', false, 15, [0, 1, 2, 2, 4, 3], 16, 2],
       ],
     },
-    { key: 'items/empty.prefab', materials: [], pixels: [], names: ['Empty'], parts: [] },
+    {
+      key: 'items/empty.prefab',
+      materials: [],
+      pixels: [],
+      names: ['Empty'],
+      parts: [],
+      scripts: [],
+    },
   ])
 })

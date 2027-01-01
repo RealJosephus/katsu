@@ -164,7 +164,10 @@ export function sceneRecords() {
   return { prefix, classes, objects }
 }
 
-export function assembleScene({ prefix, classes, objects }: ReturnType<typeof sceneRecords>) {
+export function assembleScene(
+  { prefix, classes, objects }: ReturnType<typeof sceneRecords>,
+  scripts: readonly bigint[] = [],
+) {
   prefix.writeUInt32LE(classes.length, prefix.length - 4)
   const typesAndCount = Buffer.concat([prefix, ...classes, word(objects.length)])
   const table = Buffer.alloc(objects.length * 20)
@@ -183,7 +186,8 @@ export function assembleScene({ prefix, classes, objects }: ReturnType<typeof sc
     typesAndCount,
     Buffer.alloc((4 - (typesAndCount.length % 4)) % 4),
     table,
-    word(0),
+    word(scripts.length),
+    ...scripts.map(pointer),
     word(0),
     Buffer.alloc(1),
   ])
