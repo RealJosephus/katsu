@@ -1,5 +1,6 @@
 import type { MakerCurves } from '../assets/makerCurves'
 import { multiplyRotation, transformMatrix, type Quaternion } from '../assets/transforms'
+import { bindMakerProportions, type MakerProportions } from './makerProportions'
 import { shapeInterval, shapeSampler, type ShapeFactors, type ShapeValues } from './shapeCurves'
 
 /** Parent-first local transforms in position, xyzw rotation, scale order. */
@@ -165,6 +166,7 @@ export function createMakerPose(
   nodes: readonly MakerNode[],
   curves: MakerCurves,
   calibration: readonly BodyResponse[],
+  proportions?: MakerProportions,
 ) {
   if (!nodes.length || nodes.length > 65536) throw new Error('Invalid Maker hierarchy')
   const basis = new Float64Array(nodes.length * 10)
@@ -182,6 +184,7 @@ export function createMakerPose(
     if (ambiguous.has(name)) throw new Error('Ambiguous Maker transform: ' + name)
     return offsets.get(name)
   }
+  const source = proportions && bindMakerProportions(nodes, curves.body, proportions)
   const seen = new Set<string>()
   const drives = calibration
     .map((response) => {
@@ -193,6 +196,8 @@ export function createMakerPose(
       check(neutral, 10)
       check(samples, 270)
       const offset = unique(name)
+      if (offset !== undefined && source?.targets.has(offset))
+        throw new Error('Duplicate Maker proportion driver: ' + name)
       const shared = control === 23 && /^cf_d_sk_0[1357]_00$/.test(name)
       return { response, offset, shared }
     })
@@ -204,7 +209,7 @@ export function createMakerPose(
     masks.set(name, mask)
   }
   const face = Array.from(masks, ([name, axes]) => ({ name, axes, offset: unique(name) }))
-  const sampleBody = shapeSampler(curves.body),
+  const sampleBody = shapeSampler(curves.body, source ? 'single' : 'continuous'),
     sampleHead = shapeSampler(curves.head)
   return (values: ShapeValues, widthLast = false) => {
     const body = sampleBody(values, widthLast)
@@ -225,6 +230,7 @@ export function createMakerPose(
       }
       if (rotate) local.set(makerEuler(factor[3]!, factor[4]!, factor[5]!), offset + 3)
     }
+    source?.apply(body, local)
     compound(body, offsets, local)
     const world: Float64Array[] = []
     for (const [i, node] of nodes.entries()) {

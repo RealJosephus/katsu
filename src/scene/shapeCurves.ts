@@ -2,16 +2,20 @@ import type { ShapeTable, ShapeBinding } from '../assets/makerCurves'
 
 export type ShapeValues = Float32Array | Float64Array
 export type ShapeFactors = ReadonlyMap<string, Float64Array>
-export function shapeInterval(value: number) {
-  const pos = value * 24
+type KeyTime = 'continuous' | 'single'
+
+export function shapeInterval(value: number, time: KeyTime = 'continuous') {
+  // The original body controller stores the cursor as a single before
+  // selecting an interval. Calibrated response curves use continuous time.
+  const pos = time === 'single' ? Math.fround(value * 24) : value * 24
   const key = Math.max(0, Math.min(23, Math.floor(pos)))
   return { key, fraction: pos - key }
 }
 
-function evaluate(binding: ShapeBinding, value: number, factors: Float64Array) {
+function evaluate(binding: ShapeBinding, value: number, factors: Float64Array, time: KeyTime) {
   const { name, control, axes, keys } = binding
   const outside = value < 0 || value > 1
-  const { key, fraction } = outside ? { key: 0, fraction: value } : shapeInterval(value)
+  const { key, fraction } = outside ? { key: 0, fraction: value } : shapeInterval(value, time)
   const left = key * 9
   const right = outside ? 24 * 9 : left + 9
   for (const axis of axes) {
@@ -38,7 +42,7 @@ function evaluate(binding: ShapeBinding, value: number, factors: Float64Array) {
 
 /** Cache the reverse index for repeated edits. A dirty track is composed
  * from every contributing control, including the last writer on shared axes. */
-export function shapeSampler(table: ShapeTable) {
+export function shapeSampler(table: ShapeTable, time: KeyTime = 'continuous') {
   const factors = new Map<string, Float64Array>()
   const rows = new Map<string, ShapeBinding[]>()
   const dependencies = new Map<number, Set<string>>()
@@ -68,7 +72,8 @@ export function shapeSampler(table: ShapeTable) {
       const list = rows.get(name)!
       for (let i = 0; i < list.length; i++) {
         const row = list[widthLast ? list.length - 1 - i : i]!
-        evaluate(row, values[row.control]!, result)
+        const value = values[row.control]!
+        evaluate(row, time === 'single' ? Math.fround(value) : value, result, time)
       }
       factors.set(name, result)
     }

@@ -10,6 +10,7 @@ import type { EyeRates } from '../../../scene/makerGaze'
 import { bindMakerEyes } from '../../../scene/makerEyes'
 import { bindMakerFace, bindMakerPatterns } from '../../../scene/makerFace'
 import { makerHeadSlots } from '../../../scene/makerHeadSlots'
+import { createMakerPose } from '../../../scene/makerPose'
 import { bindDetailOptions } from './skinDetails'
 import {
   bindMakerFaceLines,
@@ -144,8 +145,8 @@ export async function loadMakerHeadLibrary(
   }
 
   /** Prepare the face in character space. The caller supplies the last
-   * completed look rates and can finish the body and
-   * device resources before publishing the replacement. */
+   * completed look rates and finishes body animation and device resources
+   * before publishing the replacement. */
   async function prepare(
     workspace: Workspace,
     action: MakerHeadAction,
@@ -230,6 +231,13 @@ export async function loadMakerHeadLibrary(
     }
     const morph = bindMakerFace(face, meshes)
     const controls = bindMakerPatterns(face, meshes.length, expression, eyes)
+    const curves = { body, head: rig.curves }
+    // Sample the face and its body proportions in the prefab's rest frame.
+    // The full character animator owns the parent joints above the socket.
+    const headPose = createMakerPose(head.nodes, curves, [], {
+      body: skeleton.body,
+      sex: asset.makerSex,
+    })
     return {
       asset,
       selection,
@@ -239,7 +247,8 @@ export async function loadMakerHeadLibrary(
       expression,
       state,
       head,
-      curves: { body, head: rig.curves },
+      curves,
+      headPose,
       meshes,
       face,
       morph,
