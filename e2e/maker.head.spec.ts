@@ -9,6 +9,7 @@ import {
 import { faceCard, faceRecord } from '../tests/fixtures/facePreset'
 import { characterLists } from '../tests/assets/patternFixture'
 import { textureArchive } from '../tests/assets/textureFixture'
+import { skeletonFixture } from '../tests/assets/skeletonFixture'
 import { faceLayerLists } from '../tests/fixtures/appearance'
 import { wardrobeCard, wardrobeCoordinate } from '../tests/fixtures/wardrobe'
 import { openRuntime } from './browser'
@@ -18,13 +19,22 @@ test('keeps the active prefab, expression targets and curve buffers together thr
 }) => {
   await openRuntime(page)
   const result = await page.evaluate(
-    async ({ masks, head, choices, pose }) => {
+    async ({ masks, head, choices, pose, body }) => {
       const path = '/web/legacy/maker.js'
-      const { loadMakerHeadRig, mountMakerHead }: typeof import('../src/web/legacy/maker') =
-        await import(path)
+      const {
+        loadMakerHeadRig,
+        mountMakerHead,
+        loadMakerSkeleton,
+      }: typeof import('../src/web/legacy/maker') = await import(path)
       const source = new File([Uint8Array.from(head)], 'bo_head_50.unity3d')
       const axes = new File([Uint8Array.from(masks)], 'customshape.unity3d')
       const { signal } = new AbortController()
+      const skeleton = await loadMakerSkeleton(
+        new File([Uint8Array.from(body)], 'oo_base.unity3d'),
+        signal,
+      )
+      const attached = []
+      let character = skeleton.nodes
       const rows = []
       const mounts = []
       let nodes: import('../src/scene/makerPose').MakerNode[] = pose.map((n) => ({
@@ -33,6 +43,15 @@ test('keeps the active prefab, expression targets and curve buffers together thr
       }))
       for (const choice of choices) {
         const rig = await loadMakerHeadRig(axes, source, choice, signal)
+        const next = mountMakerHead(rig, character, skeleton.anchor, skeleton.rootBone)
+        character = next.nodes
+        attached.push([
+          next.root === skeleton.nodes.length,
+          next.joints.get('joint0') === skeleton.head.nodes.get('joint0'),
+          character[next.joints.get('joint0')!]!.local[2],
+          skeleton.indices.get(500n) === skeleton.anchor,
+          skeleton.body.nodes.has('cf_J_N_FaceRoot'),
+        ])
         const mounted = mountMakerHead(rig, nodes, 1, 0)
         nodes = mounted.nodes
         const part = mounted.renderers.get(rig.face.targets[1]!.rendererId)!
@@ -72,16 +91,21 @@ test('keeps the active prefab, expression targets and curve buffers together thr
           failures.push(String(e))
         }
       }
-      return { rows, failures, mounts }
+      return { rows, failures, mounts, attached }
     },
     {
       masks: [...headMasks()],
       head: [...headFixture()],
       choices: [selection(200), selection(201)],
       pose: headPose(),
+      body: [...skeletonFixture()],
     },
   )
   const link = expect.objectContaining({ fileId: 1, pathId: -9007199254740995n })
+  expect(result.attached).toEqual([
+    [true, true, 0.25, true, false],
+    [true, true, 0.75, true, false],
+  ])
   expect(result.mounts).toEqual([
     [64, 68, 0.25, [60, 61], true],
     [64, 68, 0.75, [60, 61], true],

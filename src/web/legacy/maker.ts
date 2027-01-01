@@ -34,6 +34,7 @@ export {
 export { WardrobeIndex } from '../../assets/wardrobeIndex'
 export { createMakerBoneList, type MakerBoneList } from '../../scene/wardrobeBones'
 export { mountMakerHead } from '../../scene/makerHeadMount'
+export type { MakerSkeleton } from '../../scene/makerSkeleton'
 export { bindMakerFaceLines } from '../../scene/makerFaceLines'
 export { makerFaceSource } from '../../scene/makerFaceBase'
 export { bindMakerHeadSkin } from '../../scene/makerHeadSkin'
@@ -604,6 +605,13 @@ export async function loadMakerEyes(
   )
   signal.throwIfAborted()
   return textures
+}
+
+export async function loadMakerSkeleton(base: File, signal: AbortSignal) {
+  if (base.name !== 'oo_base.unity3d') throw new Error('Select the Maker base archive')
+  const { skeleton } = await run({ kind: 'makerSkeleton', source: snapshot(base) }, signal)
+  signal.throwIfAborted()
+  return skeleton
 }
 
 export async function loadMakerHeadRig(
