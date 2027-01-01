@@ -1,4 +1,9 @@
-import type { MakerSkinMaterial, MakerSkinResponse, MakerSkinSettings } from '../scene/makerSkin'
+import type {
+  MakerSkinDetail,
+  MakerSkinMaterial,
+  MakerSkinResponse,
+  MakerSkinSettings,
+} from '../scene/makerSkin'
 import { litVertexBuffers } from './makerLit'
 import { createSurfaceBindings, createSurfacePipelines, validSurfaceLighting } from './makerSurface'
 import { checkVector } from './skinInput'
@@ -104,7 +109,22 @@ export function createSkinBindings(
       checkVector(data, 8, 'skin response')
       device.queue.writeBuffer(uniform, offset, data)
     }
-    return { ...bind(group, uniform, maps), uv, update }
+    // Texture transforms belong to the material, not to the selection.
+    // Publish the new group only after both image uploads have succeeded.
+    function updateDetail(value: MakerSkinDetail | null) {
+      if (value !== null && (value.normal?.srgb !== false || value.line?.srgb !== false))
+        throw new Error('Invalid Maker skin detail maps')
+      const next = maps.slice()
+      next[2] = value
+        ? { image: value.normal, scaleOffset: detailNormal?.scaleOffset ?? flat.scaleOffset }
+        : flat
+      next[4] = value
+        ? { image: value.line, scaleOffset: line?.scaleOffset ?? flat.scaleOffset }
+        : undefined
+      binding.lighting = bind(group, uniform, next).lighting
+    }
+    const binding = { ...bind(group, uniform, maps), uv, update, updateDetail }
+    return binding
   }
 }
 

@@ -1,6 +1,13 @@
 import type { MakerSkinSource, MakerSkinMap, SkinOverlay } from './makerSkinBase'
 import type { MakerLineSettings } from './makerEyeLight'
 import type { MakerSurfaceLighting } from './makerSurface'
+import type { MakerTexture } from '../assets/makerTextures'
+
+/** The two images belong to one choice. Null clears both material slots. */
+export interface MakerSkinDetail {
+  readonly normal: MakerTexture
+  readonly line: MakerTexture
+}
 
 export interface MakerSkinSettings extends MakerLineSettings {
   readonly faceNormal: number

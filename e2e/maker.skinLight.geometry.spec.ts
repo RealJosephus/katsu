@@ -11,7 +11,9 @@ for (const level of ['core', 'compatibility'] as const) {
     'composites and lights Maker skin, including the first shell on ' + level,
     async ({ page }) => {
       await openRuntime(page)
-      const card = [...sampleCard('KK', true, undefined, undefined, { drawAddLine: false })]
+      const card = [
+        ...sampleCard('KK', true, undefined, { detailId: 0 }, { detailId: 0, drawAddLine: false }),
+      ]
       const request = { level, card }
       const result = await page.evaluate(async (input) => {
         const { level, card } = input
@@ -399,7 +401,96 @@ for (const level of ['core', 'compatibility'] as const) {
           workspace.redo()
           const redone = await capture()
           changes.push(live.apply(bound))
+          const flat = map(0, 127, 0, 127).image
+          const tilt = map(0, 127, 0, 255).image
+          const clear = map(0, 0, 0, 0).image
+          const thumbnail = { ...green.image, srgb: true }
+          function choices(ids: number[], face: boolean) {
+            return new Map(
+              ids.map((id) => [
+                id,
+                {
+                  id,
+                  label: String(id),
+                  thumbnail,
+                  maps:
+                    face && id === 0
+                      ? null
+                      : {
+                          normal: id === 2 ? tilt : flat,
+                          line: id === 0 || id === 3 ? green.image : clear,
+                        },
+                },
+              ]),
+            )
+          }
+          const options = {
+            face: choices([0, 2, 3, 5, 1, 4], true),
+            body: choices([0, 1, 2, 3], false),
+          }
+          const detailBinding = bindPreviewSkinLighting(asset, workspace, [body, layered], options)
+          const detailChanges: boolean[] = []
+          async function captureDetail() {
+            detailChanges.push(detailBinding.apply(bound))
+            const pixel = (slot: number) =>
+              read(slot, undefined, front, false, undefined, {
+                renderer: bound,
+                meshes: live.meshes,
+              })
+            return [await pixel(0), await pixel(1)]
+          }
+          const empty = await captureDetail()
+          workspace.begin('face.detailId')
+          workspace.move(3)
+          const stroke = await captureDetail()
+          workspace.cancel()
+          const cancelled = await captureDetail()
+          workspace.commitFields([
+            { field: 'face.detailId', value: 2 },
+            { field: 'body.detailId', value: 1 },
+          ])
+          const tilted = await captureDetail()
+          workspace.undo()
+          const reverted = await captureDetail()
+          workspace.redo()
+          const repeated = await captureDetail()
+          detailChanges.push(detailBinding.apply(bound))
+          const invalidDetails: string[] = []
+          const invalid = { ...options.body.get(0)!, maps: null }
+          for (const action of [
+            () =>
+              bindPreviewSkinLighting(asset, workspace, [body, layered], {
+                ...options,
+                body: new Map(),
+              }),
+            () =>
+              bindPreviewSkinLighting(asset, workspace, [body, layered], {
+                ...options,
+                body: new Map(options.body).set(0, invalid),
+              }),
+            () => bound.updateSkinDetail(1, null, 0),
+            () => bound.updateSkinDetail(0, { normal: thumbnail, line: clear }),
+            () => bound.updateSkinDetail(0, { normal: flat, line: thumbnail }),
+            () =>
+              bound.updateSkinDetail(
+                1,
+                { normal: flat, line: { ...clear, pixels: Uint8Array.of(0) } },
+                1,
+              ),
+          ]) {
+            try {
+              action()
+            } catch (e) {
+              invalidDetails.push(String(e))
+            }
+          }
+          const preserved = await captureDetail()
           bound.destroy()
+          try {
+            bound.updateSkinDetail(1, null, 1)
+          } catch (e) {
+            invalidDetails.push(String(e))
+          }
           const failures: string[] = []
           const incomplete = { ...part() }
           delete incomplete.basis
@@ -455,6 +546,15 @@ for (const level of ['core', 'compatibility'] as const) {
           }
           return {
             frames,
+            detailChanges,
+            empty,
+            stroke,
+            cancelled,
+            tilted,
+            reverted,
+            repeated,
+            preserved,
+            invalidDetails,
             bindingFailures,
             responses,
             changes,
@@ -493,6 +593,25 @@ for (const level of ['core', 'compatibility'] as const) {
       expect(result.lined[1]).toEqual(result.initial[1])
       expect(result.undone).toEqual(result.initial)
       expect(result.redone).toEqual(result.lined)
+      expect(result.detailChanges).toEqual([true, true, true, true, true, true, false, false])
+      expect(result.empty[0]).toEqual(result.lined[0])
+      expect(result.empty[1]![0]).toBeGreaterThan(result.lined[1]![0]!)
+      expect(result.stroke).toEqual(result.lined)
+      expect(result.cancelled).toEqual(result.empty)
+      expect(result.tilted[0]).toEqual(result.initial[0])
+      expect(result.tilted[1]![1]).toBeLessThan(result.empty[1]![1]!)
+      expect(result.reverted).toEqual(result.empty)
+      expect(result.repeated).toEqual(result.tilted)
+      expect(result.preserved).toEqual(result.tilted)
+      expect(result.invalidDetails).toEqual([
+        expect.stringContaining('Incomplete Maker skin details'),
+        expect.stringContaining('Invalid Maker skin detail option'),
+        expect.stringContaining('Missing Maker skin lighting'),
+        expect.stringContaining('Invalid Maker skin detail maps'),
+        expect.stringContaining('Invalid Maker skin detail maps'),
+        expect.stringContaining('texture'),
+        expect.stringContaining('Inactive Maker renderer'),
+      ])
       expect(result.failures[0]).toContain('skin inputs')
       expect(result.failures[1]).toContain('skin maps')
       expect(result.failures[2]).toContain('skin material')

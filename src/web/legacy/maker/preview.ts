@@ -14,6 +14,7 @@ import { makerClip, makerCameraPosition, type MakerCamera } from '../../../scene
 import { bindMakerCamera } from './camera'
 import { bindPreviewSkin } from './skinColors'
 import { bindPreviewSkinLighting } from './skinLighting'
+import type { MakerSkinDetails } from './skinDetails'
 import { bindPreviewGarments, type GarmentBinding } from './garmentColors'
 import { bindPreviewLook, type MakerTracking } from './look'
 import type { SliderHighlight } from '../../../formats/kk/sliderHighlight'
@@ -47,6 +48,7 @@ export type MakerModel = (
   readonly skinColors?: boolean
   /** Resolve detail, gloss and body lines from the selected character. */
   readonly skinLighting?: boolean
+  readonly skinDetails?: MakerSkinDetails
   /** Map the active outfit's clothing parts to their assembled materials. */
   readonly garmentColors?: readonly GarmentBinding[]
   /** Resolved main images keyed by card ID. The empty pattern maps to null. */
@@ -82,6 +84,8 @@ export async function mountMakerPreview(
   if (workspace.selected?.asset !== model.asset) throw new Error('Unbound Maker selection')
   if (model.garmentPatterns && !model.garmentColors)
     throw new Error('Missing Maker garment targets')
+  if (model.skinDetails && !model.skinLighting)
+    throw new Error('Missing Maker skin lighting targets')
   const pose = createMakerPose(model.nodes, model.curves, model.calibration)
   const face = model.face
   const evaluate = face && bindMakerFace(face, model.meshes)
@@ -151,7 +155,7 @@ export async function mountMakerPreview(
     : undefined
   const painted = skinColors?.meshes ?? model.meshes
   const skinLighting = model.skinLighting
-    ? bindPreviewSkinLighting(model.asset, workspace, painted)
+    ? bindPreviewSkinLighting(model.asset, workspace, painted, model.skinDetails)
     : undefined
   const meshes = skinLighting?.meshes ?? painted
   const garmentColors = model.garmentColors
@@ -358,6 +362,7 @@ export async function mountMakerPreview(
       eyeLight,
       skinColors: skinColors?.fields,
       skinLighting: skinLighting?.fields,
+      skinDetails: skinLighting?.details,
       garmentColors: garmentColors?.fields,
       garmentPatterns: garmentColors?.patterns,
       eyeMenu: model.eyes?.catalog.eyes,

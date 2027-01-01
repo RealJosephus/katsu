@@ -30,7 +30,7 @@ import { highlightWeights, type HighlightSelection } from '../scene/sliderHighli
 import type { FaceDelta } from '../scene/makerFace'
 import { createSkinPipeline, skinVertexLayout, type SkinSource, type SkinPart } from './skin'
 import { checkVector } from './skinInput'
-import type { MakerSkinMaterial, MakerSkinResponse } from '../scene/makerSkin'
+import type { MakerSkinDetail, MakerSkinMaterial, MakerSkinResponse } from '../scene/makerSkin'
 import { createSkinBindings, createSkinLighting, type SkinBinding } from './makerSkin'
 import type { MakerGarmentMaterial } from '../scene/makerGarment'
 import type { MakerGarmentSource } from '../scene/makerGarmentBase'
@@ -129,7 +129,7 @@ export interface MakerMesh extends SkinSource {
 interface Part {
   coverage?: Map<number, GPUBuffer>
   skinBases?: Map<number, (source: MakerSkinSource) => void>
-  skinLighting?: Map<number, SkinBinding['update']>
+  skinLighting?: Map<number, SkinBinding>
   garmentBases?: Map<number, (source: MakerGarmentSource) => void>
   eyelineShadow?: GPUBuffer
   slot: number
@@ -869,7 +869,7 @@ export async function createMakerRenderer(
           const skinGroup = bindSkin!(surface.skin, group, count)
           binding = skinGroup
           part.skinLighting ??= new Map()
-          part.skinLighting.set(surfaceIndex, skinGroup.update)
+          part.skinLighting.set(surfaceIndex, skinGroup)
         } else if (surface.garment) binding = bindGarment!(surface.garment, group)
         else if (emblem && emblemPipeline) binding = { emblem: emblemPipeline, group }
         commands.push({
@@ -1200,12 +1200,18 @@ export async function createMakerRenderer(
       if (!update) throw new Error('Missing Maker skin base')
       update(source)
     }
-    function updateSkinLighting(slot: number, values: MakerSkinResponse, surfaceIndex = 0) {
+    function skinBinding(slot: number, surfaceIndex: number) {
       signal?.throwIfAborted()
       if (disposed) throw new Error('Inactive Maker renderer')
-      const update = parts[slot]?.skinLighting?.get(surfaceIndex)
-      if (!update) throw new Error('Missing Maker skin lighting')
-      update(values)
+      const binding = parts[slot]?.skinLighting?.get(surfaceIndex)
+      if (!binding) throw new Error('Missing Maker skin lighting')
+      return binding
+    }
+    function updateSkinLighting(slot: number, values: MakerSkinResponse, surfaceIndex = 0) {
+      skinBinding(slot, surfaceIndex).update(values)
+    }
+    function updateSkinDetail(slot: number, value: MakerSkinDetail | null, surfaceIndex = 0) {
+      skinBinding(slot, surfaceIndex).updateDetail(value)
     }
     function updateGarment(slot: number, source: MakerGarmentSource, surfaceIndex = 0) {
       signal?.throwIfAborted()
@@ -1243,6 +1249,7 @@ export async function createMakerRenderer(
       drawShadows,
       updateSkin,
       updateSkinLighting,
+      updateSkinDetail,
       updateGarment,
       updateCoverage,
       updateEyelineShadow,

@@ -1,7 +1,8 @@
 import type { MakerPatternCatalog } from '../../assets/makerPatterns'
 import type { MakerTexture } from '../../assets/makerTextures'
 import type { GarmentPattern } from '../../formats/kk/garmentPatterns'
-import type { AppearanceResource } from '../../formats/kk/appearance'
+import type { AppearanceLists, AppearanceResource, DetailChoice } from '../../formats/kk/appearance'
+import type { MakerSkinDetails } from './maker/skinDetails'
 import type { PackageInput } from '../../assets/catalog'
 import { changes, type Asset, type Workspace } from '../../document/workspace'
 import { makerPresets } from '../../document/maker'
@@ -48,6 +49,7 @@ export type { MakerCamOptions } from './maker/slots'
 export type { MakerBackgrounds } from './maker/display'
 export type { MakerOptions } from './maker/view'
 export type { MakerMessages } from '../i18n/maker'
+export type { MakerSkinDetails } from './maker/skinDetails'
 export type {
   AppearanceLists,
   AppearanceResource,
@@ -289,6 +291,42 @@ export async function loadMakerAppearanceImages(
     signal,
     'appearance',
   )
+}
+
+/** The UI needs decoded thumbnails even when the device accepts native BC textures. */
+export async function loadMakerSkinDetails(
+  lists: Pick<AppearanceLists, 'face' | 'body'>,
+  archives: ReadonlyMap<string, File>,
+  compressed: boolean,
+  signal: AbortSignal,
+): Promise<MakerSkinDetails> {
+  const rows = [...lists.face.values(), ...lists.body.values()]
+  const thumbnails = await loadMakerAppearanceImages(
+    archives,
+    rows.map((row) => row.thumbnail),
+    false,
+    signal,
+  )
+  const images = await loadMakerAppearanceImages(
+    archives,
+    rows.flatMap(({ maps }) => (maps ? [maps.normal, maps.line] : [])),
+    compressed,
+    signal,
+  )
+  function resolve(list: ReadonlyMap<number, DetailChoice>) {
+    return new Map(
+      Array.from(list, ([id, { label, thumbnail, maps }]) => [
+        id,
+        {
+          id,
+          label,
+          thumbnail: thumbnails.get(thumbnail)!,
+          maps: maps ? { normal: images.get(maps.normal)!, line: images.get(maps.line)! } : null,
+        },
+      ]),
+    )
+  }
+  return { face: resolve(lists.face), body: resolve(lists.body) }
 }
 
 export async function loadMakerGarmentTextures(
