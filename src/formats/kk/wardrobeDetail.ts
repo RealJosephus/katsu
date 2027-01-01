@@ -19,16 +19,26 @@ export async function readAccessorySettings(
   }
 }
 
-// ListInfoBase overwrites repeated keys and uses Int32.TryParse.
-function integer(columns: readonly string[], fields: readonly string[], key: string) {
-  const raw = fields[columns.lastIndexOf(key)]?.trim()
-  return raw && /^[+-]?\d+$/.test(raw) ? Number(raw) : -1
+// ListInfoBase overwrites repeated keys and returns "0" for missing fields.
+// Explicit empty cells still go through Int32.TryParse.
+export function wardrobeInteger(
+  columns: readonly string[],
+  fields: readonly string[],
+  key: string,
+) {
+  const raw = fields[columns.lastIndexOf(key)]?.trim() ?? '0'
+  const value = Number(raw)
+  return /^[+-]?\d+$/.test(raw) && value >= -0x80000000 && value <= 0x7fffffff ? value : -1
 }
 
 export function accessoryRegistration(columns: readonly string[], fields: readonly string[]) {
+  const flag = wardrobeInteger(columns, fields, 'HideHair')
   return {
-    parent: fields[columns.lastIndexOf('Parent')] ?? '',
-    hideHair: integer(columns, fields, 'HideHair') === 1,
+    parent: fields[columns.lastIndexOf('Parent')] ?? '0',
+    // SetHideHairAccessory accepts any nonzero value. Only a literal
+    // integer one also resets the two local movement transforms.
+    hideHair: flag !== 0,
+    resetMovement: flag === 1,
   }
 }
 
@@ -41,7 +51,7 @@ export function wardrobeDefault(
   sex: 0 | 1 | undefined,
 ) {
   if (sex === undefined || (category !== 105 && category !== 107)) return
-  const value = integer(columns, fields, 'Sex')
+  const value = wardrobeInteger(columns, fields, 'Sex')
   if ((sex === 0 && value === 3) || (sex === 1 && value === 2))
     return { slot: 0, path: 'abdata/chara/etc.unity3d', asset: 'p_dummy' } as const
 }
@@ -78,11 +88,12 @@ export function wardrobeModelName(
 ) {
   if (detail === 'low') {
     if (category >= 121 && category <= 130) {
-      const kind = integer(columns, fields, 'Kind')
+      const kind = wardrobeInteger(columns, fields, 'Kind')
       const face = category === 123 && kind === 1
       const head =
         category === 122 &&
-        (integer(columns, fields, 'HideHair') === 1 || (settings.loadHeadAccessory && kind === 1))
+        (wardrobeInteger(columns, fields, 'HideHair') === 1 ||
+          (settings.loadHeadAccessory && kind === 1))
       if (!settings.loadAllAccessory && !face && !head) return
     } else asset += '_low'
   }

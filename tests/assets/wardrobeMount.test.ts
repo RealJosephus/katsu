@@ -70,6 +70,24 @@ it('resolves parent and head membership using their respective enum values', () 
   expect(() => accessoryParent('2147483648')).toThrow('number')
 })
 
+it('distinguishes a missing parent column from an explicitly empty cell', () => {
+  expect(mountWardrobe(scene, 121, [], [], config('a_n_mouth'))).toMatchObject({
+    parent: null,
+    accessory: { status: 'locked', partsOfHead: true },
+  })
+  expect(mountWardrobe(scene, 121, ['Parent'], [''], config('a_n_mouth')).parent).toBe(2)
+})
+
+it('keeps the movement offsets for nonzero hair flags other than one', () => {
+  for (const flag of ['2', '-1', '', 'bad', '2147483648']) {
+    const mounted = mountWardrobe(movingPrefab(), 121, columns, ['a_n_neck', flag], config(''))
+    expect(mounted.accessory).toMatchObject({ hideHair: true, resetMovement: false })
+    expect(mounted.nodes[mounted.indices.get(child)! - host.firstNode]!.local[0]).toBe(1)
+  }
+  const missing = mountWardrobe(scene, 121, ['Parent'], ['a_n_neck'], config(''))
+  expect(missing.accessory).toMatchObject({ hideHair: false, resetMovement: false })
+})
+
 it('mounts a new accessory from the registration or the explicit coordinate key', () => {
   const mount = (registered: string, key: string) =>
     mountWardrobe(scene, 121, columns, [registered, '0'], config(key))

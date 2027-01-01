@@ -55,12 +55,19 @@ function attachment(
         : 'attached'
   return {
     parent: target ?? initial,
-    accessory: { key, reference, partsOfHead, status, hideHair: registration.hideHair } as const,
+    accessory: {
+      key,
+      reference,
+      partsOfHead,
+      status,
+      hideHair: registration.hideHair,
+      resetMovement: registration.resetMovement,
+    } as const,
   }
 }
 
-function movement(values: Movement, hideHair: boolean) {
-  if (hideHair) return Float32Array.of(0, 0, 0, 0, 0, 0, 1, 1, 1, 1)
+function movement(values: Movement, reset: boolean) {
+  if (reset) return Float32Array.of(0, 0, 0, 0, 0, 0, 1, 1, 1, 1)
   if (
     values.length !== 3 ||
     values.some((v) => v.length !== 3 || !v.every((n) => Number.isFinite(Math.fround(n))))
@@ -108,7 +115,7 @@ export function mountWardrobe(
       const i = name === 'N_move' ? 0 : 1
       if (moves[i] === null) {
         moves[i] = id
-        local = movement(host.accessory!.addMove[i], accessory.hideHair)
+        local = movement(host.accessory!.addMove[i], accessory.resetMovement)
       }
     }
     indices.set(id, firstNode + nodes.length)
