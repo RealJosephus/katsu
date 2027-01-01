@@ -39,6 +39,24 @@ export function wardrobeDefault(
     return { slot: 0, path: 'abdata/chara/etc.unity3d', asset: 'p_dummy' } as const
 }
 
+/** ChangeAccessory uses the registered Parent, before any user-selected
+ * attachment point. Only the literal "null" requests head reassignment. */
+export function wardrobeWeightTarget(
+  category: number,
+  columns: readonly string[],
+  fields: readonly string[],
+) {
+  if (category >= 121 && category <= 130)
+    return fields[columns.lastIndexOf('Parent')] === 'null' ? 'head' : 'local'
+  if (
+    (category >= 105 && category <= 112) ||
+    (category >= 200 && category <= 202) ||
+    (category >= 210 && category <= 212)
+  )
+    return 'body'
+  throw new Error('Expected a wardrobe model category')
+}
+
 /** KK first decides whether to instantiate an accessory at all. Surviving
  * accessories always request their original asset, including in low detail.
  * The Force High Poly patch runs later at the bundle loader. */

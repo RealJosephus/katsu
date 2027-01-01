@@ -20,6 +20,12 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
       ),
     },
     {
+      name: 'abdata/list/characustom/accessory.csv',
+      bytes: Buffer.from(
+        '123\n1\n\nID,Parent,MainAB,MainData\n1,Pin,items/wardrobe.bundle,Coat\n2,null,items/wardrobe.bundle,Coat',
+      ),
+    },
+    {
       name: 'abdata/items/wardrobe.bundle',
       bytes: Buffer.from(
         controllerFixture(
@@ -95,7 +101,7 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
     }
     const open = async (slot: number) => {
       const r = index.resolve({ guid: 'closet', category: 105, slot }).candidates[0]!
-      const { scene, binding, materialTexture, bind } = await source.prefab(r, signal)
+      const { scene, binding, materialTexture, bind, assign } = await source.prefab(r, signal)
       const { components, issues, options, assignWeights } = bind()
       if (slot === 5) {
         const skeleton = createMakerBoneList(
@@ -108,6 +114,13 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
           0,
         )
         const weights = assignWeights(skeleton)
+        const outfit = assign({ body: skeleton })
+        if (
+          outfit.kind !== 'body' ||
+          outfit.assigned.get(901n)?.rootBone !== 0 ||
+          outfit.lines[0] !== scene.lines[0]
+        )
+          throw new Error('Changed body assignment')
         const input = weights.assigned.get(901n)?.skin()
         if (
           weights.assigned.size !== 1 ||
@@ -177,6 +190,27 @@ test('opens just the chosen wardrobe prefab and transfers both renderer types fr
           p.kind === 'skinned' ? p.rig.world.length : p.rig.materials.length,
         ]),
       }
+    }
+    for (const slot of [1, 2]) {
+      const r = index.resolve({ guid: 'closet', category: 123, slot }).candidates[0]!
+      const model = await source.prefab(r, signal)
+      const head = createMakerBoneList(
+        [
+          { name: 'Trim', parent: -1 },
+          { name: 'Main', parent: 0 },
+        ],
+        'head',
+        0,
+        1,
+      )
+      const linked = model.assign({ head })
+      if (slot === 1 && (linked.kind !== 'local' || linked.retained !== model.scene.parts))
+        throw new Error('Changed local attachment')
+      if (
+        slot === 2 &&
+        (linked.kind !== 'head' || linked.assigned.get(901n)?.skin().bones.join(',') !== '0,1')
+      )
+        throw new Error('Changed head assignment')
     }
     return [await open(5), await open(6)]
   }, Array.from(input))

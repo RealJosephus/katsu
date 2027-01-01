@@ -1,4 +1,6 @@
 import type { WardrobeRegistration } from '../../../assets/wardrobeIndex'
+import { wardrobeWeightTarget } from '../../../formats/kk/wardrobeDetail'
+import { assignWardrobeWeights, type MakerBoneList } from '../../../scene/wardrobeBones'
 import { materialTextureRef } from '../../../assets/materialTexture'
 import type { BundleObjectRef } from '../../../assets/bundleObject'
 import {
@@ -233,6 +235,8 @@ export function createMakerWardrobeSources(
     const resource = await open(registration, 'main', signal, selection)
     if (resource.kind !== 'bundle' || resource.binding.classId !== 1)
       throw new Error('Expected a wardrobe GameObject')
+    const { table, row } = registration
+    const weights = wardrobeWeightTarget(table.category, table.columns, row.fields)
     const { ordinal, key, pathId } = resource.binding
     const { scene } = await run(
       {
@@ -262,7 +266,17 @@ export function createMakerWardrobeSources(
     }
     const bind = (profile: KKProfile | undefined = options.profile) =>
       bindMakerWardrobe(scene, profile)
-    return { ...resource, scene, materialTexture, bind }
+    /** Select KK's skin assignment path independently of attachment offsets. */
+    function assign(skeletons: { body?: MakerBoneList; head?: MakerBoneList }) {
+      if (weights === 'local')
+        return { kind: weights, retained: scene.parts, lines: scene.lines } as const
+      const target = skeletons[weights]
+      if (target?.kind !== weights) throw new Error('Expected Maker ' + weights + ' skeleton')
+      const result = assignWardrobeWeights(scene, target)
+      const lines = scene.lines.filter((line) => !result.removed.has(line.rig.transformId))
+      return { kind: weights, ...result, lines } as const
+    }
+    return { ...resource, scene, materialTexture, bind, weights, assign }
   }
   return { resolve: sources.resolve.bind(sources), open, texture, prefab }
 }

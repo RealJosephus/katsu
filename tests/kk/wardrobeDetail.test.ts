@@ -1,5 +1,9 @@
 import { expect, it } from 'vitest'
-import { readAccessorySettings, wardrobeModelName } from '../../src/formats/kk/wardrobeDetail'
+import {
+  readAccessorySettings,
+  wardrobeModelName,
+  wardrobeWeightTarget,
+} from '../../src/formats/kk/wardrobeDetail'
 import { memorySource } from '../../src/io/source'
 
 it('uses the initialized Etc settings, without accepting nested or repeated overrides', async () => {
@@ -56,4 +60,16 @@ it('appends a literal suffix for each clothing category and patches only one ter
     expect(wardrobeModelName(category, [], [], 'A_LOW', 'high', undefined, true)).toBe('A_LOW')
     expect(wardrobeModelName(category, [], [], 'a/B.prefab', 'low')).toBe('a/B.prefab_low')
   }
+})
+
+it('selects the bundle skin path by category and exact registered accessory parent', () => {
+  for (const category of [105, 106, 107, 108, 109, 110, 111, 112, 200, 201, 202, 210, 211, 212])
+    expect(wardrobeWeightTarget(category, ['Parent'], ['null'])).toBe('body')
+  for (let category = 121; category <= 130; category++) {
+    expect(wardrobeWeightTarget(category, ['Parent'], ['null'])).toBe('head')
+    expect(wardrobeWeightTarget(category, [], [])).toBe('local')
+    for (const value of ['Null', 'null ', '', 'Face', '0'])
+      expect(wardrobeWeightTarget(category, ['Parent'], [value])).toBe('local')
+  }
+  expect(() => wardrobeWeightTarget(430, [], [])).toThrow('category')
 })
