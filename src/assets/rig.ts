@@ -1,6 +1,6 @@
 import { jointPalette, type TransformNode, type Quaternion, type Vector } from './transforms'
 import { assertOrigin, type ByteSource, type Origin } from '../io/source'
-import { rigFields } from './rigFields'
+import { rigFields, type SavedSkinBounds } from './rigFields'
 import { locateObject, type SerializedFile, type SerializedObject } from './serialized'
 
 export interface RigNode extends TransformNode {
@@ -37,6 +37,9 @@ export interface UnityRig {
   readonly rootBone: bigint | null
   readonly materials: readonly (bigint | null)[]
   readonly blendShapeWeights: Float32Array
+  /** File state before assignment. Mesh bounds and the live renderer's
+   * pose-dependent local bounds are separate quantities. */
+  readonly savedBounds: SavedSkinBounds | null
   /** Original slots, including duplicate Transform references and explicit nulls. */
   readonly bones: readonly (bigint | null)[]
   /** Ancestors precede their children. PathIDs are local to origin. */
@@ -240,6 +243,7 @@ export function createRigReader(source: ByteSource, file: SerializedFile) {
         bones,
         materials,
         blendShapeWeights,
+        savedBounds: renderer.savedBounds(),
         nodes,
       },
       matrices,

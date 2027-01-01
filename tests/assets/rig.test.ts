@@ -26,6 +26,7 @@ test.each([true, false])(
     expect(rig.bones).toEqual([child, null, parent, child])
     expect(rig.materials).toEqual([21n, null])
     expect([...rig.blendShapeWeights]).toEqual([-8, 152])
+    expect(rig.savedBounds).toBeNull()
     expect([...rig.nodes.keys()]).toEqual([parent, child])
     expect(rig.nodes.get(child)).toEqual({
       id: child,
@@ -71,6 +72,77 @@ test.each([true, false])(
     expect((await reader.read(second)).nodes.get(child)).toBe(hierarchy.nodes.get(child))
   },
 )
+
+test.each([true, false])(
+  'reads saved skin bounds independently of pose, little endian = %s',
+  async (little) => {
+    const { reader } = await open(rigFixture(little, true).bytes)
+    const rig = await reader.read(renderer)
+    expect(rig.savedBounds).toEqual({
+      box: { center: [-1, 0, 3.5], extent: [0, 1, 2] },
+      reason: null,
+      dirty: false,
+      updateWhenOffscreen: true,
+    })
+    expect(poseRig(rig, new Map([[child, [0, 0, 0, 1]]])).savedBounds).toBe(rig.savedBounds)
+    expect((await reader.read(second)).savedBounds).toEqual({
+      box: null,
+      reason: 'nan',
+      bits: Array.from({ length: 6 }, (_, i) => 0xffc00000 + i),
+      dirty: true,
+      updateWhenOffscreen: false,
+    })
+  },
+)
+
+test.each([true, false])(
+  'keeps negative extents out of usable volumes, little endian = %s',
+  async (little) => {
+    const { bytes, box } = rigFixture(little, true)
+    new DataView(bytes.buffer, bytes.byteOffset, bytes.length).setFloat32(box + 16, -1, little)
+    const { reader } = await open(bytes)
+    const rig = await reader.read(renderer)
+    expect(rig.bones).toEqual([child, null, parent, child])
+    expect(rig.savedBounds).toEqual({
+      box: null,
+      reason: 'negative',
+      bits: [0xbf800000, 0, 0x40600000, 0xbf800000, 0x3f800000, 0x40000000],
+      dirty: false,
+      updateWhenOffscreen: true,
+    })
+  },
+)
+
+test('rejects bad renderer bounds and flags without applying them to the rig', async () => {
+  for (const [offset, value] of [
+    [4, NaN],
+    [8, Infinity],
+    [16, -Infinity],
+  ] as const) {
+    const { bytes, box } = rigFixture(true, true)
+    bytes.writeFloatLE(value, box + offset)
+    await expect((await open(bytes)).reader.read(renderer)).rejects.toThrow('m_AABB')
+  }
+  for (const offset of [0, 28]) {
+    const { bytes, box } = rigFixture(true, true)
+    bytes[box + offset] = 2
+    await expect((await open(bytes)).reader.read(renderer)).rejects.toThrow('Invalid flag')
+  }
+  const { bytes } = rigFixture(true, true)
+  const { source, file } = await open(bytes)
+  const types = file.types.map((t) => ({
+    ...t,
+    nodes: t.nodes?.map((n) => (n.name === 'm_Center' ? { ...n, name: 'm_Extent' } : n)) ?? null,
+  }))
+  await expect(readRig(source, { ...file, types }, renderer)).rejects.toThrow('bounds layout')
+  const missing = file.types.map((t) => ({
+    ...t,
+    nodes: t.nodes?.map((n) => (n.name === 'm_DirtyAABB' ? { ...n, name: 'other' } : n)) ?? null,
+  }))
+  await expect(readRig(source, { ...file, types: missing }, renderer)).rejects.toThrow(
+    'm_DirtyAABB',
+  )
+})
 
 test('whole hierarchy rejects contradictory parents, missing reverse links and detached cycles', async () => {
   const { root, joint } = rigFixture()

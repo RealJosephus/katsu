@@ -50,7 +50,7 @@ const label: Field = [
   ],
 ]
 
-export function rigFixture(little = true) {
+export function rigFixture(little = true, bounds = false) {
   const b = Buffer.alloc(8192)
   const view = new DataView(b.buffer, b.byteOffset, b.byteLength)
   let pos = 20
@@ -132,6 +132,11 @@ export function rigFixture(little = true) {
     vector('m_Children', ptr('Transform', 'data')),
     ptr('Transform', 'm_Father'),
   ])
+  const boundsFields: Field[] = [
+    ['bool', 'm_UpdateWhenOffscreen', 1, [], true],
+    ['AABB', 'm_AABB', 24, [tuple('m_Center', 'xyz'), tuple('m_Extent', 'xyz')]],
+    ['bool', 'm_DirtyAABB', 1, [], true],
+  ]
   type(137, 'SkinnedMeshRenderer', [
     ['bool', 'm_Enabled', 1, [], true],
     ptr('GameObject', 'm_GameObject'),
@@ -140,6 +145,7 @@ export function rigFixture(little = true) {
     vector('m_Materials', ptr('Material', 'data')),
     vector('m_BlendShapeWeights', ['float', 'data', 4]),
     ptr('Transform', 'm_RootBone'),
+    ...(bounds ? boundsFields : []),
   ])
   type(43, 'Mesh', [label])
   type(21, 'Material', [label])
@@ -187,6 +193,7 @@ export function rigFixture(little = true) {
     array()
     link(parent)
   })
+  let box = 0
   const skin = object(2, renderer, () => {
     b[pos++] = 1
     align(4)
@@ -197,6 +204,13 @@ export function rigFixture(little = true) {
     word(2)
     floats(-8, 152)
     link(parent)
+    if (bounds) {
+      box = pos
+      word(0)
+      b[box] = 1
+      floats(-1, 0, 3.5, 0, 1, 2)
+      word(0)
+    }
   })
   object(2, second, () => {
     b[pos++] = 1
@@ -207,10 +221,17 @@ export function rigFixture(little = true) {
     array(21n)
     word(0)
     link(0n)
+    if (bounds) {
+      word(0)
+      // Write explicit payloads so the host cannot canonicalize the NaNs.
+      for (let i = 0; i < 6; i++) word(0xffc00000 + i)
+      b[pos++] = 1
+      align(4)
+    }
   })
   object(3, 43n, () => string('First'))
   object(3, 44n, () => string('Second'))
   object(4, 21n, () => string('Mat'))
   view.setUint32(4, pos)
-  return { bytes: b.subarray(0, pos), go, root, joint, skin }
+  return { bytes: b.subarray(0, pos), go, root, joint, skin, box }
 }

@@ -1,4 +1,5 @@
 import { assertOrigin, type ByteSource } from '../io/source'
+import type { MeshBounds } from './mesh'
 import { objectLayout, type FieldLayout } from './objectLinksLayout'
 import { locateObject, type SerializedFile } from './serialized'
 
@@ -16,6 +17,15 @@ const targets = { GameObject: 1, Transform: 4, Material: 21, Mesh: 43, Component
 interface Section {
   readonly layout: FieldLayout
   readonly start: number
+}
+
+type SkinBox =
+  | { readonly box: MeshBounds; readonly reason: null }
+  | { readonly box: null; readonly reason: 'nan' | 'negative'; readonly bits: readonly number[] }
+
+export type SavedSkinBounds = SkinBox & {
+  readonly dirty: boolean
+  readonly updateWhenOffscreen: boolean
 }
 
 /** The supported component trees contain fixed fields, strings and flat vectors. */
@@ -109,12 +119,55 @@ function fields(
     if (!Number.isFinite(value)) fail(field, 'Non-finite value')
     return value
   }
+  function flag(field: string) {
+    const { start } = section(field, 'bool')
+    const n = view.getUint8(start)
+    if (n > 1) fail(field, 'Invalid flag')
+    return n === 1
+  }
+  function rendererBox(): SkinBox {
+    const field = 'm_AABB'
+    const { layout, start } = section(field, 'AABB')
+    if (
+      layout.node.byteSize !== 24 ||
+      layout.children.length !== 2 ||
+      layout.children.some(
+        (v, i) =>
+          v.node.type !== 'Vector3f' ||
+          v.node.name !== (i === 0 ? 'm_Center' : 'm_Extent') ||
+          v.children.length !== 3 ||
+          v.children.some(({ node }, j) => node.type !== 'float' || node.name !== 'xyz'[j]),
+      )
+    )
+      fail(field, 'Invalid renderer bounds layout')
+    const values = Array.from({ length: 6 }, (_, i) => view.getFloat32(start + 4 * i, little))
+    // Both encodings occur on populated skins. Preserve the file values
+    // for diagnostics without exposing an invalid volume to the renderer.
+    function unusable(reason: 'nan' | 'negative'): SkinBox {
+      const bits = Array.from({ length: 6 }, (_, i) => view.getUint32(start + 4 * i, little))
+      return { box: null, reason, bits: Object.freeze(bits) }
+    }
+    if (values.every(Number.isNaN)) return unusable('nan')
+    if (!values.every(Number.isFinite)) fail(field, 'Invalid renderer bounds')
+    if (values.slice(3).some((n) => n < 0)) return unusable('negative')
+    const vector = (i: number) =>
+      Object.freeze([values[i]!, values[i + 1]!, values[i + 2]!] as const)
+    return { box: Object.freeze({ center: vector(0), extent: vector(3) }), reason: null }
+  }
   return {
-    flag(field: string) {
-      const { start } = section(field, 'bool')
-      const n = view.getUint8(start)
-      if (n > 1) fail(field, 'Invalid flag')
-      return n === 1
+    flag,
+    savedBounds(): SavedSkinBounds | null {
+      if (
+        !offsets.has('m_AABB') &&
+        !offsets.has('m_DirtyAABB') &&
+        !offsets.has('m_UpdateWhenOffscreen')
+      )
+        return null
+      return Object.freeze({
+        ...rendererBox(),
+        dirty: flag('m_DirtyAABB'),
+        updateWhenOffscreen: flag('m_UpdateWhenOffscreen'),
+      })
     },
     layer() {
       const layer = view.getUint32(section('m_Layer', 'unsigned int').start, little)
