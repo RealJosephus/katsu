@@ -6,7 +6,7 @@ import { readMakerHeadRig } from '../../src/scene/makerHead'
 import { mountMakerHead } from '../../src/scene/makerHeadMount'
 import type { HeadMaterial } from '../../src/scene/makerHeadMaterials'
 import { bindMakerFaceLines } from '../../src/scene/makerFaceLines'
-import { faceTemplate } from '../../src/scene/makerFaceTemplate'
+import { bodyTemplate, faceTemplate } from '../../src/scene/makerSkinTemplate'
 import { makerFaceSource } from '../../src/scene/makerFaceBase'
 import { bindMakerSclera } from '../../src/scene/makerSclera'
 import { bindMakerIrises } from '../../src/scene/makerHeadIrises'
@@ -432,6 +432,17 @@ it('uses the compositor mask, transforms and placement with the selected head an
     images: names.map((n) => (n === '_paintmask' ? base.images[0]! : null)),
   }
   const template = faceTemplate(entry)
+  expect(() => bodyTemplate(entry)).toThrow('material')
+  const body = bodyTemplate({
+    ...entry,
+    shader: { ...entry.shader, name: 'Shader Forge/create_body' },
+  })
+  expect(body.paintMask).toEqual(template.paintMask)
+  expect(body.paints).toEqual([
+    [1, 1, 0, 2 / 16],
+    [1, 1, 0, 5 / 16],
+  ])
+  expect(body.tan).toEqual([1, 1, 0, 3 / 16])
   expect(template.paintMask.image).toBe(base.images[0]!.texture)
   expect(template.paintMask.scaleOffset).toEqual([1, 1, 0, 7 / 16])
   const head = { id: 200, main: lineMaps.eyebrow, mask: lineMaps.shadow }

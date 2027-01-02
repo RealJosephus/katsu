@@ -35,7 +35,7 @@ import { readMakerHeadRig, type MakerHeadSelection } from '../scene/makerHead'
 import { readMakerSkeleton } from '../scene/makerSkeleton'
 import { readMakerIdle } from '../assets/makerIdle'
 import { readMakerBody } from '../scene/makerBodyTongue'
-import { readMakerFaceTemplate } from '../scene/makerFaceTemplate'
+import { bodyTemplate, faceTemplate, readMakerSkinTemplate } from '../scene/makerSkinTemplate'
 import { readKKProfile, type PluginHost } from '../assets/kkProfile'
 import type { PackageInput } from '../assets/catalog'
 import { inspectFile, inspectMember, prepareCopy } from '../document/files'
@@ -114,6 +114,7 @@ export type Request =
   | { kind: 'makerBodyAppearance'; source: Snapshot }
   | { kind: 'makerHeadState'; source: Snapshot; config: Snapshot }
   | { kind: 'makerFaceTemplate'; source: Snapshot; compressed: boolean }
+  | { kind: 'makerBodyTemplate'; source: Snapshot; compressed: boolean }
   | { kind: 'makerFaceLayers'; source: Snapshot; additional: Snapshot }
   | { kind: 'makerBodyLayers'; source: Snapshot; additional: Snapshot }
   | { kind: 'makerAppearance'; source: Snapshot; additional: Snapshot }
@@ -235,14 +236,18 @@ export async function execute(request: Request) {
       )
       return { kind: request.kind, state }
     }
+    case 'makerBodyTemplate':
     case 'makerFaceTemplate': {
-      const template = await readMakerFaceTemplate(
+      const entry = await readMakerSkinTemplate(
+        request.kind === 'makerFaceTemplate' ? 'face' : 'body',
         blobSource(source.blob, source.token, source.version),
         decodeUnityBlock,
         request.compressed,
         (format, bytes, width, height) => decodeTexture(format, bytes, width, height, 'kkMask'),
       )
-      return { kind: request.kind, template }
+      if (request.kind === 'makerFaceTemplate')
+        return { kind: request.kind, template: faceTemplate(entry) }
+      return { kind: request.kind, template: bodyTemplate(entry) }
     }
     case 'makerBodyLayers':
     case 'makerFaceLayers':

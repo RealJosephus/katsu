@@ -65,6 +65,7 @@ export {
 } from '../../scene/makerIdle'
 export { bindMakerFaceLines } from '../../scene/makerFaceLines'
 export { makerFaceSource } from '../../scene/makerFaceBase'
+export { makerBodySource } from '../../scene/makerBodyBase'
 export { bindMakerHeadSkin } from '../../scene/makerHeadSkin'
 export { bindMakerSclera, makerScleraSource } from '../../scene/makerSclera'
 export { bindMakerIrises } from '../../scene/makerHeadIrises'
@@ -480,6 +481,34 @@ export async function loadMakerFaceTemplate(
   )
   signal.throwIfAborted()
   return template
+}
+
+export async function loadMakerBodyTemplate(
+  archive: File,
+  compressed: boolean,
+  signal: AbortSignal,
+) {
+  const { template } = await run(
+    { kind: 'makerBodyTemplate', source: snapshot(archive), compressed },
+    signal,
+  )
+  signal.throwIfAborted()
+  return template
+}
+
+/** Both high-poly profiles share the base image. The color mask follows
+ * the body profile independently of the selected head. */
+export async function loadMakerBodyBase(
+  archive: File,
+  sex: number,
+  compressed: boolean,
+  signal: AbortSignal,
+) {
+  if (sex !== 0 && sex !== 1) throw new Error('Unsupported Maker body base')
+  const main = 'cf_body_00_t'
+  const mask = sex === 1 ? 'cf_body_00_mc' : 'cm_body_00_mc'
+  const images = await loadMakerTextures(archive, [main, mask], compressed, signal)
+  return { sex, main: images.get(main)!, mask: images.get(mask)! }
 }
 
 export async function loadMakerBodyLayers(

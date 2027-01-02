@@ -1,6 +1,6 @@
 import type { MakerTexture } from '../assets/makerTextures'
 import type { readFaceAppearance } from '../formats/kk/facePreset'
-import type { faceTemplate } from './makerFaceTemplate'
+import type { faceTemplate } from './makerSkinTemplate'
 import { linearHeadColor } from './makerHeadSurface'
 import { makerLerp as lerp } from './makerMath'
 import type { MakerFaceBase } from './makerSkinBase'
