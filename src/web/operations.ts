@@ -1,4 +1,5 @@
 import { baseFaceLayers, extraFaceLayers, readFaceLayerLists } from '../formats/kk/faceLayers'
+import { baseBodyLayers, extraBodyLayers, readBodyLayerLists } from '../formats/kk/bodyLayers'
 import { matchesMakerAssembly, type MakerLiveBindings } from '../document/makerAssembly'
 import { readMakerPreset } from '../document/makerPreset'
 import { baseAppearance, extraAppearance, readAppearanceLists } from '../formats/kk/appearance'
@@ -112,6 +113,7 @@ export type Request =
   | { kind: 'makerHeadState'; source: Snapshot; config: Snapshot }
   | { kind: 'makerFaceTemplate'; source: Snapshot; compressed: boolean }
   | { kind: 'makerFaceLayers'; source: Snapshot; additional: Snapshot }
+  | { kind: 'makerBodyLayers'; source: Snapshot; additional: Snapshot }
   | { kind: 'makerAppearance'; source: Snapshot; additional: Snapshot }
   | { kind: 'makerFaceReset'; source: Snapshot; name: string; list: Snapshot; archive: Snapshot }
   | { kind: 'makerHeadChange'; source: Snapshot; name: string; head: number }
@@ -234,10 +236,16 @@ export async function execute(request: Request) {
       )
       return { kind: request.kind, template }
     }
+    case 'makerBodyLayers':
     case 'makerFaceLayers':
     case 'makerAppearance': {
       const scripts = (file: Snapshot, names: readonly string[]) =>
         readMakerScripts(blobSource(file.blob, file.token, file.version), names, decodeUnityBlock)
+      if (request.kind === 'makerBodyLayers') {
+        const base = await scripts(source, baseBodyLayers)
+        const extra = await scripts(request.additional, extraBodyLayers)
+        return { kind: request.kind, catalog: readBodyLayerLists(base, extra) }
+      }
       if (request.kind === 'makerFaceLayers') {
         const base = await scripts(source, baseFaceLayers)
         const extra = await scripts(request.additional, extraFaceLayers)

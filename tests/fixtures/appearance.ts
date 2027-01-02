@@ -3,7 +3,7 @@ import { faceListBytes } from './facePreset'
 
 type Fault = 'preset' | 'archive' | 'empty' | 'missing' | 'category'
 
-function list(
+export function list(
   script: string,
   category: number,
   rows: Record<string, string>[],

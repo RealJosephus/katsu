@@ -1,5 +1,4 @@
-import { choice, common, resource, thumb, type AppearanceResource } from './appearanceRow'
-import { readCharacterList } from './characterList'
+import { readLayerChoices, type AppearanceResource } from './appearanceRow'
 import { makerHeadIds, type FaceFeatures } from './facePreset'
 
 const definitions = {
@@ -69,6 +68,7 @@ const definitions = {
   iris: { name: 'mt_eye', category: 408, column: 'EyeTex', baseCount: 77, extraCount: 18 },
   gradient: {
     name: 'mt_eye_gradation',
+    source: 'ColorMaskAB',
     category: 409,
     column: 'ColorMaskTex',
     baseCount: 4,
@@ -90,6 +90,7 @@ const definitions = {
   },
   upper: {
     name: 'mt_eyeline_up',
+    shadow: 'EyelineShadowTex',
     category: 412,
     column: 'EyelineUpTex',
     baseCount: 53,
@@ -97,6 +98,7 @@ const definitions = {
   },
   lower: {
     name: 'mt_eyeline_down',
+    emptyThumbnail: 21,
     category: 413,
     column: 'EyelineDownTex',
     baseCount: 22,
@@ -113,61 +115,8 @@ export function readFaceLayerLists(
   base: ReadonlyMap<string, Uint8Array>,
   extra: ReadonlyMap<string, Uint8Array>,
 ) {
-  function rows(part: keyof typeof definitions, distribution: 0 | 50) {
-    const definition = definitions[part]
-    const { name, category, column, baseCount, extraCount } = definition
-    const additional = distribution === 50
-    const possess = additional ? 2 : 1
-    const script = name + (additional ? '_50' : '_00')
-    const records = additional ? extra : base
-    const count = additional ? extraCount : baseCount
-    const archive = 'chara/' + script + '.unity3d'
-    const source = part === 'gradient' ? 'ColorMaskAB' : 'MainAB'
-    const bytes = records.get(script)
-    if (!bytes) throw new Error('Missing Maker face layer list: ' + script)
-    return readCharacterList(
-      bytes,
-      {
-        category,
-        distribution,
-        script,
-        columns: [
-          ...common,
-          source,
-          column,
-          ...(part === 'upper' ? ['EyelineShadowTex' as const] : []),
-          ...thumb,
-        ] as const,
-        ids: Array.from({ length: count }, (_, id) => (additional ? 200 + id : id)),
-      },
-      (id, get) => {
-        const empty = 'empty' in definition && id === definition.empty
-        const none = empty || (part === 'lower' && id === 21)
-        const row = choice(
-          id,
-          get,
-          none ? 'chara/etc.unity3d' : 'chara/thumb/' + script + '.unity3d',
-        )
-        const path = get(source)
-        if (
-          get('Possess') !== String(possess) ||
-          (none && row.thumbnail.name !== 'thumb_none') ||
-          (empty && (path !== '0' || get(column) !== '0'))
-        )
-          throw new Error('Invalid Maker face layer entry: ' + id)
-        // The lower line's empty thumbnail still selects a real texture.
-        const main = empty ? null : resource(path, get(column), archive)
-        const shadow = part === 'upper' ? resource(path, get('EyelineShadowTex'), archive) : null
-        if (shadow && shadow.name === main?.name) throw new Error('Duplicate Maker eyeline shadow')
-        return { ...row, possess, main, shadow } as const
-      },
-    )
-  }
   function list(part: keyof typeof definitions) {
-    const records = rows(part, 0)
-    if (definitions[part].extraCount)
-      for (const [id, value] of rows(part, 50)) records.set(id, value)
-    return records
+    return readLayerChoices(base, extra, definitions[part], 'face')
   }
   return {
     eyeshadow: list('eyeshadow'),
