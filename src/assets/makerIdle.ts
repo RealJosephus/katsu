@@ -3,6 +3,8 @@ import { assertOrigin, type ByteSource } from '../io/source'
 import { readTransformClip, type TransformClip } from './animationClip'
 import { defaultAnimatorMotion, readAnimatorController, readAnimatorRig } from './animator'
 import { openSerializedBundle, resolveBundleObject } from './bundleObject'
+import { parseMakerMotionIk, selectMakerMotionIk } from './makerMotionIk'
+import { readObjectFields, type ObjectFields } from './objectFields'
 import { createRigReader } from './rig'
 import type { UnityDecoder } from './unity'
 
@@ -100,6 +102,19 @@ export function makerIdleWrites(clip: TransformClip) {
   return { include, finish: () => writes.slice() }
 }
 
+function stateName(controller: ObjectFields, hash: number) {
+  const count = controller.count('m_TOS')
+  let name: string | undefined
+  for (let i = 0; i < count; i++) {
+    const row = 'm_TOS[' + i + '].'
+    if (controller.uint(row + 'first') !== hash) continue
+    if (name !== undefined) throw new Error('Ambiguous Maker pose name')
+    name = controller.text(row + 'second')
+  }
+  if (!name) throw new Error('Missing Maker pose name')
+  return name
+}
+
 /** Maker assigns the pose controller after loading the body. The clip
  * reference and its byte range therefore belong to the pose archive. */
 export async function readMakerIdle(
@@ -115,6 +130,10 @@ export async function readMakerIdle(
     const fields = await readAnimatorController(stream, file, controller.pathId, signal)
     const motion = defaultAnimatorMotion(fields, 'selector')
     const state = { ...motion, controllerId: controller.pathId, range: fields.links.range }
+    const script = await resolveBundleObject(stream, file, 'custom_pose', 49, signal)
+    const data = await readObjectFields(stream, file, script.pathId, signal)
+    const states = parseMakerMotionIk(data.binaryString('m_Script'))
+    const ik = selectMakerMotionIk(states, state.hash, stateName(fields, state.hash))
     const clip = await readTransformClip(stream, file, { ...state, paths: rig.paths }, signal)
     if (
       !state.loop ||
@@ -144,6 +163,7 @@ export async function readMakerIdle(
     return {
       state,
       clip,
+      ik: { ...ik, range: data.links.range },
       writes: channels.finish(),
       body: { range: rig.range, avatarId: rig.avatarId },
     }

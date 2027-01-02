@@ -11,7 +11,10 @@ export type MakerIdleTime = ({ readonly elapsed: Rational } | { readonly normali
 
 /** Sample the body Animator before shape corrections, look tracking and IK.
  * Paths are relative to its prefab root, never to the mounted head. */
-export function bindMakerIdle(nodes: readonly MakerNode[], { state, clip, writes }: MakerIdle) {
+export function bindMakerIdle(
+  nodes: readonly MakerNode[],
+  { state, clip, writes }: Pick<MakerIdle, 'state' | 'clip' | 'writes'>,
+) {
   if (
     writes.length !== clip.bindings.length ||
     clip.bindings.some((_, i) => typeof writes[i] !== 'boolean')
