@@ -51,6 +51,11 @@ export { bindMakerBodyIk, type MakerIkReach } from '../../scene/makerBodyIk'
 export { bindMakerBodyDynamics, type MakerDynamicsState } from '../../scene/makerBodyDynamics'
 export type { MakerPoseTime } from '../../scene/makerPose'
 export {
+  createMakerPlayback,
+  type MakerPlaybackInput,
+  type MakerPlaybackStep,
+} from '../../scene/makerPlayback'
+export {
   advanceMakerIdle,
   bindMakerIdle,
   type MakerIdleStep,

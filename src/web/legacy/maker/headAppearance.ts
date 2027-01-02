@@ -1,6 +1,12 @@
 import type { MakerIdle } from '../../../assets/makerIdle'
 import type { Workspace } from '../../../document/workspace'
-import { makerBustStatus, makerExpressionState, makerShapeState } from '../../../document/maker'
+import {
+  makerBustStatus,
+  makerDynamicState,
+  makerExpressionState,
+  makerShapeState,
+  type MakerSelection,
+} from '../../../document/maker'
 import { bindForegroundControls } from '../../../document/makerForeground'
 import { bindPupilControls } from '../../../document/makerPupils'
 import { bindSkinColors } from '../../../document/makerSkinColors'
@@ -12,6 +18,7 @@ import type { EyeRates } from '../../../scene/makerGaze'
 import { bindMakerEyes } from '../../../scene/makerEyes'
 import { bindMakerFace, bindMakerPatterns } from '../../../scene/makerFace'
 import { makerHeadSlots } from '../../../scene/makerHeadSlots'
+import { createMakerPlayback, type MakerPlaybackStep } from '../../../scene/makerPlayback'
 import { createMakerPose } from '../../../scene/makerPose'
 import { bindDetailOptions } from './skinDetails'
 import {
@@ -236,14 +243,25 @@ export async function loadMakerHeadLibrary(
     const morph = bindMakerFace(face, meshes)
     const controls = bindMakerPatterns(face, meshes.length, expression, eyes)
     const curves = { body, head: rig.curves }
-    // Sample body motion before applying the face and body proportions.
-    // Without an Animator this evaluates the prefab's rest frame.
-    const headPose = createMakerPose(head.nodes, curves, [], {
+    const proportions = {
       body: skeleton.body,
       sex: asset.makerSex,
       ...(bustStatus && { bustMask: makerLoadedBustMask(bustStatus) }),
-      ...(idle && { idle }),
-    })
+    }
+    const actor = idle && createMakerPlayback(head.nodes, curves, { ...proportions, idle })
+    const headPose = actor?.pose ?? createMakerPose(head.nodes, curves, [], proportions)
+    const playback = actor && {
+      advance(step: MakerPlaybackStep, current: MakerSelection = selection) {
+        lifetime.throwIfAborted()
+        if (current.selected?.id !== selection.selected.id || current.selected.asset !== asset)
+          throw new Error('Mismatched Maker playback selection')
+        return actor.advance(
+          { ...makerShapeState(current), controls: makerDynamicState(current) },
+          step,
+        )
+      },
+      reset: actor.reset,
+    }
     return {
       asset,
       selection,
@@ -255,6 +273,7 @@ export async function loadMakerHeadLibrary(
       head,
       curves,
       headPose,
+      playback,
       meshes,
       face,
       morph,
