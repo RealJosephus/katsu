@@ -76,6 +76,48 @@ test('filters inactive chains and rejects incompatible bindings and history', as
   expect(() => bindMakerBodyDynamics(nodes, body, 0)(local, male, 0)).toThrow('Unsupported')
 })
 
+test('seeds the prefab before the first shape pass and refreshes offsets without clearing motion', async () => {
+  const { nodes, body, basis, byName } = await fixture()
+  const solve = bindMakerBodyDynamics(nodes, body, 1)
+  const local = basis()
+  const driven = byName('cf_j_bust02_L') * 10
+  const reference = byName('cf_j_bust02_L_01') * 10
+  const hip = byName('cf_j_siri_L') * 10
+  const id = body.dynamics[1]!.id
+  local[1] = 2
+  local[driven + 2] = 8
+  local[reference + 2] = 0.75
+  local[hip + 2] = 9
+  const loaded = solve.refreshBust(local, controls)
+  expect(local[driven + 2]).toBe(0.75)
+  expect(local[hip + 2]).toBe(9)
+  const left = loaded.get(id)!
+  expect(left.root).toEqual([0, 0, 0])
+  expect(left.particles[1]).toEqual({
+    position: [0, 0, 0.5],
+    previous: [0, 0, 0.5],
+    local: [0, 0, 0.75],
+  })
+  expect(left.particles[2]!.local).toEqual([0, 0, 0.5])
+  const moving = solve(local, controls, 1 / 20, loaded)
+  const saved = structuredClone(moving)
+  const old = moving.get(id)!
+  expect(old.remainder).toBeGreaterThan(0)
+  expect(old.particles[1]!.position).not.toEqual(old.particles[1]!.previous)
+  local[reference + 2] = 0.25
+  const update = solve.refreshBust(local, controls, moving)
+  const next = update.get(id)!
+  expect(next.remainder).toBe(old.remainder)
+  expect(next.root).toEqual(old.root)
+  expect(next.particles[1]).toEqual({ ...old.particles[1], local: [0, 0, 0.25] })
+  expect(next.particles[2]!.local).toEqual([0, 0, 0.5])
+  expect(update.get(body.dynamics[0]!.id)).toEqual(moving.get(body.dynamics[0]!.id))
+  expect(moving).toEqual(saved)
+  const broken = new Map(moving)
+  broken.set(id, { ...old, particles: [] })
+  expect(() => solve.refreshBust(local, controls, broken)).toThrow('history')
+})
+
 test('point conversion preserves signed binary scales while direction ignores them', () => {
   const nodes = [
     { parent: -1, name: 'Base', local: Float32Array.of(1, 2, 3, 0, 0, 0, 1, 0.5, -2, 4) },

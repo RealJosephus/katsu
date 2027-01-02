@@ -170,8 +170,10 @@ export type MakerPoseTime = MakerIdleTime &
         readonly seconds: number
         readonly controls: MakerDynamicControls
         readonly previousReach?: MakerIkReach
-        /** Omit on initial bind, rebind or seek. */
+        /** Omit for a new character or a deliberate simulation reset. */
         readonly previousDynamics?: MakerDynamicsState
+        /** Refresh offsets before IK on character entry and body updates. */
+        readonly refreshBust?: boolean
       }
   )
 
@@ -258,17 +260,21 @@ export function createMakerPose(
     }
     if (source) source.apply(body, local, values)
     else calibratedCompounds(body, offsets, local)
+    let dynamics: MakerDynamicsState | undefined
+    if (time?.stage === 'frameEnd') {
+      if (Math.fround(time.controls.size) !== Math.fround(values[4]!))
+        throw new Error('Mismatched Maker dynamics size')
+      dynamics = time.refreshBust
+        ? simulate!.refreshBust(local, time.controls, time.previousDynamics)
+        : time.previousDynamics
+    }
     track?.(local, values)
     const reach =
       time?.stage === 'afterIk' || time?.stage === 'frameEnd'
         ? solve!(local, time.previousReach)
         : undefined
-    let dynamics: MakerDynamicsState | undefined
-    if (time?.stage === 'frameEnd') {
-      if (Math.fround(time.controls.size) !== Math.fround(values[4]!))
-        throw new Error('Mismatched Maker dynamics size')
-      dynamics = simulate!(local, time.controls, time.seconds, time.previousDynamics)
-    }
+    if (time?.stage === 'frameEnd')
+      dynamics = simulate!(local, time.controls, time.seconds, dynamics)
     const world: Float64Array[] = []
     for (const [i, node] of nodes.entries()) {
       const k = 10 * i

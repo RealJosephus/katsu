@@ -35,20 +35,26 @@ function restore(chain: Chain, local: Float64Array) {
   }
 }
 
+function particleOffset(chain: Chain, space: IkSpace, index: number) {
+  const { particles } = chain.profiles[chain.selected]!
+  const p = particles[index]!
+  const parent = particles[p.parent]
+  return parent && p.reference !== null
+    ? space.inversePoint(parent.reference!, space.worldPosition(p.reference))
+    : zero
+}
+
 export function resetMakerParticles(
   chain: Chain,
   space: IkSpace,
   remainder = 0,
 ): MakerParticleState {
   const profile = chain.profiles[chain.selected]!
-  const particles = profile.particles.map((p) => {
+  const particles = profile.particles.map((p, index) => {
     const parent = profile.particles[p.parent]
     const position =
       p.bone === null ? space.worldPoint(parent!.bone!, p.offset) : space.worldPosition(p.bone)
-    const local =
-      parent && p.reference !== null
-        ? space.inversePoint(parent.reference!, space.worldPosition(p.reference))
-        : zero
+    const local = particleOffset(chain, space, index)
     return { local, position, previous: position }
   })
   return { root: space.worldPosition(chain.root), remainder, particles }
@@ -110,14 +116,8 @@ export function bindMakerBodyDynamics(
   sex: 0 | 1,
 ) {
   let binding: { controls: MakerDynamicControls; chains: MakerDynamicProfiles } | undefined
-  return (
-    local: Float64Array,
-    controls: MakerDynamicControls,
-    seconds: number,
-    previous?: MakerDynamicsState,
-  ) => {
-    if (controls.sex !== sex || !Number.isFinite(Math.fround(seconds)) || seconds < 0)
-      throw new Error('Invalid Maker dynamics input')
+  function resolve(controls: MakerDynamicControls, previous?: MakerDynamicsState) {
+    if (controls.sex !== sex) throw new Error('Invalid Maker dynamics input')
     if (
       !binding ||
       binding.controls.size !== controls.size ||
@@ -136,8 +136,58 @@ export function bindMakerBodyDynamics(
       binding = { controls: { ...controls }, chains }
     }
     const { chains } = binding
-    if (previous && (previous.size !== chains.length || chains.some((c) => !previous.get(c.id))))
+    if (
+      previous &&
+      (previous.size !== chains.length ||
+        chains.some(
+          (c) => previous.get(c.id)?.particles.length !== c.profiles[c.selected]!.particles.length,
+        ))
+    )
       throw new Error('Mismatched Maker particle history')
+    return chains
+  }
+
+  /** Awake seeds world positions on the unshaped prefab. The body update
+   * rebuilds only the bust offsets, before IK, preserving both positions
+   * and the fixed-step remainder even when a shape value is set twice. */
+  function refreshBust(
+    local: Float64Array,
+    controls: MakerDynamicControls,
+    previous?: MakerDynamicsState,
+  ): MakerDynamicsState {
+    const chains = resolve(controls, previous)
+    const space = ikSpace(nodes, local)
+    const prefab = previous
+      ? undefined
+      : ikSpace(nodes, Float64Array.from(nodes.flatMap((node) => Array.from(node.local))))
+    const result = new Map<bigint, MakerParticleState>()
+    for (const chain of chains) {
+      const state = previous?.get(chain.id) ?? resetMakerParticles(chain, prefab!)
+      if (!chain.bust) {
+        result.set(chain.id, state)
+        continue
+      }
+      // Some reference points descend from a driven joint. Restore the
+      // entire branch before measuring any of the new offsets.
+      restore(chain, local)
+      const particles = state.particles.map((particle, i) => ({
+        ...particle,
+        local: particleOffset(chain, space, i),
+      }))
+      result.set(chain.id, { ...state, particles })
+    }
+    return result
+  }
+
+  function simulate(
+    local: Float64Array,
+    controls: MakerDynamicControls,
+    seconds: number,
+    previous?: MakerDynamicsState,
+  ) {
+    if (!Number.isFinite(Math.fround(seconds)) || seconds < 0)
+      throw new Error('Invalid Maker dynamics input')
+    const chains = resolve(controls, previous)
     const result = new Map<bigint, MakerParticleState>()
     for (const chain of chains)
       result.set(
@@ -146,4 +196,5 @@ export function bindMakerBodyDynamics(
       )
     return result
   }
+  return Object.assign(simulate, { refreshBust })
 }
