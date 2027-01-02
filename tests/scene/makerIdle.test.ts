@@ -11,6 +11,7 @@ import { readSerializedFile } from '../../src/assets/serialized'
 import { crc32 } from '../../src/io/crc32'
 import { memorySource } from '../../src/io/source'
 import { advanceMakerIdle, bindMakerEntryNeck, bindMakerIdle } from '../../src/scene/makerIdle'
+import { nextMakerFrame } from '../../src/scene/makerPlayback'
 import { animationId, animatorFile } from '../fixtures/animator'
 
 const local = Float32Array.of(0, 0, 0, 0, 0, 0, 1, 1, 1, 1)
@@ -129,6 +130,40 @@ it('keeps the native loop count separate from the sampled pose and the particle 
   sample(local, played)
   expect(local[20]).toBe(0.5)
   expect(advanceMakerIdle(idle, { seconds: 0.25 }, played.normalized).normalized).toBe(8.625)
+})
+
+it('keeps entry and body updates independent of clip actions and face edits', async () => {
+  const idle = await motion()
+  const input = {
+    values: new Float64Array(96).fill(0.5),
+    controls: { sex: 1 as const, size: 0.5, softness: 0.4, weight: 0.6 },
+    widthLast: false,
+  }
+  const step = { seconds: 0.25 }
+  const first = nextMakerFrame(idle, 1, input, step)
+  expect(first).toMatchObject({ normalized: 0.125, neckTime: 'initial', refreshBust: true })
+  const second = nextMakerFrame(idle, 1, input, { ...step, speed: 0 }, first)
+  expect(second).toMatchObject({ normalized: 0.125, neckTime: 0.25, refreshBust: true })
+  input.values[44] = 0.75
+  input.values[0] = 0.5 + Number.EPSILON
+  const paused = nextMakerFrame(idle, 1, input, { seconds: 0 }, second)
+  expect(paused).toMatchObject({ normalized: 0.125, neckTime: 0.25, refreshBust: false })
+  const rebound = nextMakerFrame(idle, 1, input, { seconds: 2, action: 'rebind' }, paused)
+  expect(rebound).toMatchObject({ normalized: 1, neckTime: 1, refreshBust: false })
+  expect(nextMakerFrame(idle, 1, input, { ...step, bodyUpdated: true }, paused).refreshBust).toBe(
+    true,
+  )
+  input.values[43] = 0.3
+  expect(nextMakerFrame(idle, 1, input, step, paused).refreshBust).toBe(true)
+  input.values[43] = 0.5
+  input.widthLast = true
+  expect(nextMakerFrame(idle, 1, input, step, paused).refreshBust).toBe(true)
+  input.widthLast = false
+  for (const key of ['softness', 'weight'] as const) {
+    const controls = { ...input.controls, [key]: 0.25 }
+    expect(nextMakerFrame(idle, 1, { ...input, controls }, step, paused).refreshBust).toBe(true)
+  }
+  expect(nextMakerFrame(idle, 1, input, step, paused).refreshBust).toBe(false)
 })
 
 it('rejects invalid deltas even when selecting a phase without advancing the clip', async () => {
