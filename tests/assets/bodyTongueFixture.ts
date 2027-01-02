@@ -5,6 +5,17 @@ import { gameObjectType } from './prefabFixture'
 import { assembleScene, floats, label, pointer, sceneRecords } from './sceneFixture'
 import { bundleDirectory } from './textureFixture'
 
+const materialCab = 'CAB-' + 'e'.repeat(32)
+
+/** Reuse the local material and image IDs and names, with red pixels
+ * in the external file and green pixels in the prefab. */
+export function bodyMaterialFixture() {
+  const scene = sceneRecords()
+  scene.objects = scene.objects.filter((o) => o.id === 21n)
+  installMaterial(scene, { spareTexture: paintId, queue: 2350 })
+  return assembleScene(scene, [], [], materialCab).bundle
+}
+
 /** A body export with its own skinned tongue, eight bind poses and a
  * same-named joint outside the palette. The two exports have distinct IDs. */
 export function bodyTongueFixture(
@@ -76,6 +87,8 @@ export function bodyTongueFixture(
       caster = add('o_shadowcaster_cm', fault === 'caster' ? objects : main)
       for (const [j, node] of [main, caster].entries()) {
         const id = renderer + 1n + BigInt(j)
+        const material = pointer(21n)
+        if (j === 0) material.writeInt32LE(1)
         renderers.set(node, id)
         scene.objects.push({
           id,
@@ -87,7 +100,7 @@ export function bodyTongueFixture(
             words(3),
             ...[socket, joint, joints].map((k) => pointer(transform(k))),
             words(1),
-            pointer(21n),
+            material,
             words(0),
             pointer(transform(socket)),
           ]),
@@ -145,5 +158,11 @@ export function bodyTongueFixture(
     index: scene.classes.push(directory.type) - 1,
     data: directory.data,
   })
-  return assembleScene(scene, [], [], 'CAB-' + 'b'.repeat(32)).bundle
+  const path = materialCab.toLowerCase()
+  return assembleScene(
+    scene,
+    [],
+    body ? ['archive:/' + path + '/' + path] : [],
+    'CAB-' + 'b'.repeat(32),
+  ).bundle
 }

@@ -107,7 +107,8 @@ export async function loadMakerHeadLibrary(
     compressed,
     lifetime,
   )
-  const template = await loadMakerFaceTemplate(file('chara/mm_base.unity3d'), compressed, lifetime)
+  const materialsBase = file('chara/mm_base.unity3d')
+  const template = await loadMakerFaceTemplate(materialsBase, compressed, lifetime)
   const details = await loadMakerSkinDetails(catalog, archives, compressed, lifetime)
   const pending = new WeakMap<Workspace, AbortController>()
   type Actor = ReturnType<typeof createMakerPlayback>
@@ -123,7 +124,7 @@ export async function loadMakerHeadLibrary(
   async function bodyRig(sex: 0 | 1, signal: AbortSignal) {
     const known = bodies.get(sex)
     if (known) return known
-    const source = await loadMakerBodyRig(base, sex, compressed, signal)
+    const source = await loadMakerBodyRig(base, sex, compressed, signal, [materialsBase])
     const rig = {
       tongue: bindMakerBodyTongue(source.tongue, skeleton),
       skin: bindMakerBodySkin(source.skin, skeleton),

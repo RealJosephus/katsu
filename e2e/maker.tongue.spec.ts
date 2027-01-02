@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { bodyTongueFixture } from '../tests/assets/bodyTongueFixture'
+import { bodyMaterialFixture, bodyTongueFixture } from '../tests/assets/bodyTongueFixture'
 import { skeletonFixture } from '../tests/assets/skeletonFixture'
 import { openRuntime } from './browser'
 
@@ -89,4 +89,34 @@ test('transfers the body, shadow caster and tongue from a single prefab read', a
     depth: [0, 1, 2, 2, 4, 3],
     images: 8,
   })
+})
+
+test('preserves local and external body images across one worker transfer', async ({ page }) => {
+  await openRuntime(page)
+  const rows = await page.evaluate(
+    async ({ prefab, dependency }) => {
+      const path = '/web/legacy/maker.js'
+      const { loadMakerBodyRig }: typeof import('../src/web/legacy/maker') = await import(path)
+      const base = new File([Uint8Array.from(prefab)], 'oo_base.unity3d')
+      const archive = new File([Uint8Array.from(dependency)], 'mm_base.unity3d')
+      const signal = new AbortController().signal
+      const results = []
+      for (const compressed of [true, false]) {
+        const { skin, tongue } = await loadMakerBodyRig(base, 0, compressed, signal, [archive])
+        const [main, shadow] = skin.parts.map((p) => skin.materials!.get(p.rig.rendererId)![0]!)
+        const local = tongue.materials.get(tongue.parts[0]!.rig.rendererId)![0]!
+        results.push([
+          shadow === local,
+          main!.images[0] === main!.images[2],
+          ...[main!, shadow!].map((m) => [...m.images[0]!.texture.pixels.subarray(0, 4)]),
+        ])
+      }
+      return results
+    },
+    { prefab: [...bodyTongueFixture(undefined, true)], dependency: [...bodyMaterialFixture()] },
+  )
+  expect(rows).toEqual([
+    [true, true, [0, 248, 0, 0], [224, 7, 0, 0]],
+    [true, true, [255, 0, 0, 255], [0, 255, 0, 255]],
+  ])
 })

@@ -36,8 +36,10 @@ worker.onmessage = async ({ data }) => {
       if (response.kind === 'makerHeadRig')
         for (const keys of response.head.curves.tracks.values())
           if (keys.buffer instanceof ArrayBuffer) transfers.add(keys.buffer)
-      if (skin.materials) {
-        for (const slots of skin.materials.values())
+      const body = response.kind === 'makerBodyTongue' ? response.skin : undefined
+      for (const materials of [skin.materials, body?.materials]) {
+        if (!materials) continue
+        for (const slots of materials.values())
           for (const { images } of slots)
             for (const image of images) if (image) transfers.add(image.texture.pixels.buffer)
       }

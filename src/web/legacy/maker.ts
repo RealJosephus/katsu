@@ -678,10 +678,18 @@ export async function loadMakerBodyRig(
   sex: 0 | 1,
   compressed: boolean,
   signal: AbortSignal,
+  dependencies?: readonly File[],
 ) {
   if (base.name !== 'oo_base.unity3d') throw new Error('Select the Maker base archive')
   const { tongue, skin } = await run(
-    { kind: 'makerBodyTongue', source: snapshot(base), sex, compressed, includeSkin: true },
+    {
+      kind: 'makerBodyTongue',
+      source: snapshot(base),
+      sex,
+      compressed,
+      includeSkin: true,
+      ...(dependencies && { dependencies: dependencies.map((d) => snapshot(d)) }),
+    },
     signal,
   )
   signal.throwIfAborted()

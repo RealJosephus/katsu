@@ -104,6 +104,7 @@ export type Request =
       sex: 0 | 1
       compressed: boolean
       includeSkin?: boolean
+      dependencies?: readonly Snapshot[]
     }
   | { kind: 'makerPreset'; source: Snapshot; sex: 0 | 1 }
   | { kind: 'makerFaceFeatures'; source: Snapshot }
@@ -451,11 +452,18 @@ export async function execute(request: Request) {
       return { kind: request.kind, face }
     }
     case 'makerBodyTongue': {
+      const { dependencies } = request
       const body = await readMakerBody(
         blobSource(source.blob, source.token, source.version),
         request.sex,
         decodeUnityBlock,
-        { compressed: request.compressed, expand: decodeTexture },
+        {
+          compressed: request.compressed,
+          expand: decodeTexture,
+          ...(dependencies && {
+            dependencies: dependencies.map((d) => blobSource(d.blob, d.token, d.version)),
+          }),
+        },
         !!request.includeSkin,
       )
       return { kind: request.kind, ...body }

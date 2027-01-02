@@ -59,12 +59,15 @@ export async function readMakerBodyTongue(
 }
 
 /** Share one prefab and hierarchy walk between the body, its shadow
- * caster and the tongue used by the face controller. */
+ * caster and the tongue used by the face controller. Supplying the
+ * material archives also resolves the two body slots in the same pass. */
 export async function readMakerBody(
   source: ByteSource,
   sex: 0 | 1,
   decode: UnityDecoder,
-  images: Omit<HeadMaterialInputs, 'dependencies'>,
+  images: Omit<HeadMaterialInputs, 'dependencies'> & {
+    readonly dependencies?: readonly ByteSource[]
+  },
   includeSkin: boolean,
   signal?: AbortSignal,
 ) {
@@ -76,16 +79,20 @@ export async function readMakerBody(
     const root = await resolveBundleObject(stream, file, name, 1, signal)
     const scene = await readLinkedSkinPrefab(stream, file, root.pathId, signal)
     const part = bodyTonguePart(scene, sex)
-    const parts = [part]
+    const body = includeSkin ? await readMakerBodySkin(bundle, scene, sex, signal) : undefined
+    const surfaces = body && images.dependencies ? body.parts : undefined
     const materials = await readMakerHeadMaterials(
       bundle,
-      parts,
-      { ...images, dependencies: [] },
+      surfaces ? [part, ...surfaces] : [part],
+      { ...images, dependencies: images.dependencies ?? [] },
       decode,
       signal,
     )
-    const tongue = { hierarchy: scene.hierarchy, parts, materials, sex }
-    const skin = includeSkin ? await readMakerBodySkin(bundle, scene, sex, signal) : undefined
+    function slots(parts: Prefab['parts']) {
+      return new Map(parts.map(({ rig }) => [rig.rendererId, materials.get(rig.rendererId)!]))
+    }
+    const tongue = { hierarchy: scene.hierarchy, parts: [part], materials: slots([part]), sex }
+    const skin = body && { ...body, materials: surfaces && slots(surfaces) }
     return { tongue, skin }
   } finally {
     stream.clearCache()

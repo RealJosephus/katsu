@@ -1,6 +1,7 @@
 import { resolveBundleObject, type openSerializedBundle } from '../assets/bundleObject'
 import { readObjectFields } from '../assets/objectFields'
 import { assertOrigin } from '../io/source'
+import { makerMaterialArchive, type HeadMaterial } from './makerHeadMaterials'
 import { makerLerp } from './makerMath'
 import type { MakerSkeleton } from './makerSkeleton'
 import type { readLinkedSkinPrefab } from './unity'
@@ -114,7 +115,9 @@ export async function readMakerBodySkin(
 }
 
 export function bindMakerBodySkin(
-  source: Awaited<ReturnType<typeof readMakerBodySkin>>,
+  source: Awaited<ReturnType<typeof readMakerBodySkin>> & {
+    readonly materials?: ReadonlyMap<bigint, readonly HeadMaterial[]> | undefined
+  },
   skeleton: MakerSkeleton,
 ) {
   const { parts, normals } = source
@@ -123,6 +126,20 @@ export function bindMakerBodySkin(
     const { rig, mesh } = part
     assertOrigin(source.hierarchy.origin, rig.origin)
     assertOrigin(rig.origin, mesh.range)
+    const slots = source.materials?.get(rig.rendererId)
+    const material = slots?.[0]
+    if (source.materials) {
+      const link = rig.materials[0]
+      if (
+        !link ||
+        slots?.length !== 1 ||
+        !material ||
+        material.material.pathId !== (typeof link === 'bigint' ? link : link.pathId) ||
+        (typeof link !== 'bigint' && material.archive !== makerMaterialArchive(link.external.path))
+      )
+        throw new Error('Mismatched Maker body material')
+      if (typeof link === 'bigint') assertOrigin(rig.origin, material.material.range)
+    }
     const binding = assigned.get(rig.rendererId)
     if (
       !binding ||
@@ -136,7 +153,7 @@ export function bindMakerBodySkin(
     // Keep unweighted slots in source order. The male palette contains
     // one more Transform than the mesh has inverse bind matrices.
     const geometry = binding.skin()
-    return { part, geometry, indices: Uint32Array.from(mesh.indices) }
+    return { part, geometry, material, indices: Uint32Array.from(mesh.indices) }
   }
   const skin = bind(parts[0])
   const shadow = bind(parts[1])

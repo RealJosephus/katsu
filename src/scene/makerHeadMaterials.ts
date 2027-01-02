@@ -21,6 +21,8 @@ export interface HeadMaterialInputs {
 }
 
 export interface HeadMaterial {
+  /** CAB owner when resolved from a renderer's material pointer. */
+  readonly archive?: string
   readonly material: UnityMaterial
   readonly shader: ShaderDeclaration
   /** One entry per saved texture property, including unassigned slots. */
@@ -33,7 +35,7 @@ function identifier(path: string) {
   return path.toLowerCase()
 }
 
-function target(path: string) {
+export function makerMaterialArchive(path: string) {
   const match = /^archive:\/([^/]+)\/([^/]+)$/.exec(path)
   if (!match || identifier(match[1]!) !== identifier(match[2]!))
     throw new Error('Invalid Maker head archive reference')
@@ -57,7 +59,7 @@ export async function readMakerHeadMaterials(
   const files = new Map([[owner(head), head]])
   const opened: Bundle[] = []
   function resolve(path: string) {
-    const file = files.get(target(path))
+    const file = files.get(makerMaterialArchive(path))
     if (!file) throw new Error('Missing Maker head dependency: ' + path)
     return file
   }
@@ -135,7 +137,7 @@ export async function readMakerHeadMaterials(
           const source = texture.external ? resolve(texture.external.path) : bundle
           maps.push(texture.kind === 'null' ? null : await image(source, texture.pathId))
         }
-        entries.set(id, { material, shader, images: maps })
+        entries.set(id, { archive: owner(bundle), material, shader, images: maps })
       }
       resolved.set(bundle, entries)
     }
