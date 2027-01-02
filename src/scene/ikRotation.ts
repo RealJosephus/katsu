@@ -121,8 +121,11 @@ export function limitIkDirection(normal: Vector, direction: Vector) {
   const cosine = clamp(f(dot(normal, direction) / f(a * b)), -1, 1)
   const axis = cross(normal, direction)
   const width = f(Math.sqrt(squared(axis)))
-  const [x, y, z] = width > 1e-5 ? divide(axis, width) : perpendicular(u)
-  const step = f(f(Math.acos(cosine)) * t)
+  // Spherical interpolation switches to a stable half-turn sooner
+  // than the shortest-arc rotation used for the subsequent swing.
+  const opposite = cosine < f(-0.99999)
+  const [x, y, z] = !opposite && width > 0 ? divide(axis, width) : perpendicular(u)
+  const step = f(f(opposite ? Math.PI : Math.acos(cosine)) * t)
   const c = f(Math.cos(step)),
     h = f(1 - c)
   const [sx, sy, sz] = scale([x, y, z], f(Math.sin(step)))

@@ -119,6 +119,12 @@ it('limits overextension and composes left then right hand pull using the previo
   near(toward, [Math.sin((t * Math.PI) / 2), Math.cos((t * Math.PI) / 2), 0])
   near(limitIkDirection(up, [0, -1, 0]), up)
   expect(limitIkDirection(up, up)).toBe(up)
+  const opposite = limitIkDirection(right, [-1, 0.003, 0])
+  expect(opposite[2]).toBeLessThan(-0.002)
+  expect(opposite[1]).toBe(0)
+  const offset = limitIkDirection(right, [-1, 0.005, 0])
+  expect(offset[1]).toBeGreaterThan(0.004)
+  expect(offset[2]).toBe(0)
 })
 
 it('solves all four effectors with explicit continuation state and repeatable seeks', () => {
