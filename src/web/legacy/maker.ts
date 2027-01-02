@@ -1,6 +1,7 @@
 import type { MakerPatternCatalog } from '../../assets/makerPatterns'
 import type { MakerHeadSelection } from '../../scene/makerHead'
 import type { MakerTexture } from '../../assets/makerTextures'
+import { selectBodyLayers, type BodyLayerLists } from '../../formats/kk/bodyLayers'
 import {
   selectFaceLayers,
   selectIrisLayers,
@@ -479,6 +480,44 @@ export async function loadMakerFaceTemplate(
   )
   signal.throwIfAborted()
   return template
+}
+
+export async function loadMakerBodyLayers(
+  asset: Asset,
+  lists: BodyLayerLists,
+  archives: ReadonlyMap<string, File>,
+  compressed: boolean,
+  signal: AbortSignal,
+) {
+  if (asset.format !== 'card') throw new Error('Expected a Maker character')
+  const { body } = await run({ kind: 'makerBodyAppearance', source: asset.source }, signal)
+  if (body.sex !== asset.makerSex) throw new Error('Mismatched Maker body selection')
+  const { layouts, first, second, tan, nipple, underhair } = selectBodyLayers(lists, body)
+  const selected = [first, second, tan].filter((ref) => ref !== null)
+  const maps = await loadImages(
+    archives,
+    new Map(selected.map((ref) => [ref, ref])),
+    compressed,
+    signal,
+    'body paint',
+    'kkMask',
+  )
+  const overlays = await loadMakerAppearanceImages(
+    archives,
+    underhair ? [nipple, underhair] : [nipple],
+    compressed,
+    signal,
+  )
+  return {
+    body,
+    layouts,
+    textures: {
+      tan: tan && maps.get(tan)!,
+      paints: [first && maps.get(first)!, second && maps.get(second)!] as const,
+      nipple: overlays.get(nipple)!,
+      underhair: underhair && overlays.get(underhair)!,
+    },
+  }
 }
 
 export async function loadMakerHeadBase(

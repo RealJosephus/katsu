@@ -60,6 +60,7 @@ export function sampleCard(
   coordinates?: readonly Uint8Array[],
   extension?: Uint8Array,
   sex: 0 | 1 = 1,
+  parameterFields: Record<string, unknown> = {},
 ) {
   const preview = samplePreview()
   const sun = edition === 'KKS'
@@ -103,7 +104,11 @@ export function sampleCard(
   const blocks: [string, string, Uint8Array][] = [
     ['Custom', '0.0.0', custom],
     ['Coordinate', '0.0.0', encode(coordinates ?? [outfit])],
-    ['Parameter', '0.0.5', encode({ version: '0.0.5', sex, firstname: 'Sample' })],
+    [
+      'Parameter',
+      '0.0.5',
+      encode({ version: '0.0.5', sex, firstname: 'Sample', ...parameterFields }),
+    ],
     ['Status', '0.0.0', status ?? encode({ version: '0.0.0', coordinateType: 0 })],
   ]
   if (sun) blocks.push(['About', '0.0.0', encode({ version: '0.0.0' })])

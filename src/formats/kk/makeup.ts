@@ -7,10 +7,18 @@ export function vector4(r: PackedReader) {
 
 function pair<T>(read: (r: PackedReader) => T) {
   return (r: PackedReader) => {
-    if (r.array() !== 2) r.fail('Invalid Maker face paint count')
+    if (r.array() !== 2) r.fail('Invalid Maker paint count')
     return [read(r), read(r)] as const
   }
 }
+
+export const paintFields = {
+  paintId: pair((r) => r.int32()),
+  paintColor: pair(vector4),
+  paintLayout: pair(vector4),
+}
+
+export const paintLayoutIds = pair((r) => r.int32())
 
 /** Custom.Face and Coordinate share the makeup payload. Their enclosing
  * readers enforce their own version and unknown-field policies. */
@@ -21,7 +29,5 @@ export const makeupFields = {
   cheekColor: vector4,
   lipId: (r: PackedReader) => r.int32(),
   lipColor: vector4,
-  paintId: pair((r) => r.int32()),
-  paintColor: pair(vector4),
-  paintLayout: pair(vector4),
+  ...paintFields,
 }
