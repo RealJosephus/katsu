@@ -1,6 +1,6 @@
 import type { ShapeTable } from '../assets/makerCurves'
 import { shapeSampler, type ShapeFactors, type ShapeValues } from './shapeCurves'
-import { makerEuler } from './makerRotation'
+import { makerBodyTilt } from './makerRotation'
 import { setBodyScale, type MakerBodyTracks } from './makerBodyTracks'
 
 const f = Math.fround
@@ -123,19 +123,19 @@ export function bindMakerBustShape(
       out[base + 2] = f(
         upper(factors).z + lower(factors).z + leftYaw(factors).z + offset.z + pitch.z,
       )
-      out.set(makerEuler(pitch.rx, 0, 0), base + 3)
+      out.set(makerBodyTilt(pitch.rx), base + 3)
       out[root] = lateral(factors).x
       out[root + 1] = a.y
       out[root + 2] = a.z
-      out.set(makerEuler(a.rx, f(angle.ry + sign * a.ry), 0), root + 3)
+      out.set(makerBodyTilt(a.rx, f(angle.ry + sign * a.ry)), root + 3)
       setBodyScale(out, root, a.sx, a.sy, a.sz)
       out[middle + 1] = b.y
       out[middle + 2] = f(b.z + depth.z)
-      out.set(makerEuler(b.rx, 0, 0), middle + 3)
+      out.set(makerBodyTilt(b.rx), middle + 3)
       setBodyScale(out, middle, b.sx, b.sy, b.sz)
       out[end + 1] = c.y
       out[end + 2] = f(c.z + depth.z / 2)
-      out.set(makerEuler(c.rx, 0, 0), end + 3)
+      out.set(makerBodyTilt(c.rx), end + 3)
       setBodyScale(out, end, c.sx, c.sy, c.sz)
 
       const firstShape = rootShape(factors),
@@ -144,12 +144,12 @@ export function bindMakerBustShape(
       out[first] = sign * firstShape.x
       out[first + 1] = firstShape.y
       out[first + 2] = firstShape.z
-      out.set(makerEuler(firstShape.rx, sign * firstShape.ry, 0), first + 3)
+      out.set(makerBodyTilt(firstShape.rx, sign * firstShape.ry), first + 3)
       setBodyScale(out, first, firstShape.sx, firstShape.sy, depth.sz)
       out[second] = sign * secondShape.x
       out[second + 1] = secondShape.y
       out[second + 2] = secondShape.z
-      out.set(makerEuler(secondShape.rx, sign * secondShape.ry, 0), second + 3)
+      out.set(makerBodyTilt(secondShape.rx, sign * secondShape.ry), second + 3)
       setBodyScale(
         out,
         second,
@@ -159,7 +159,7 @@ export function bindMakerBustShape(
       )
       out[third + 1] = thirdShape.y
       out[third + 2] = thirdShape.z
-      out.set(makerEuler(thirdShape.rx, 0, 0), third + 3)
+      out.set(makerBodyTilt(thirdShape.rx), third + 3)
       setBodyScale(out, third, thirdShape.sx * depth.sx, thirdShape.sy * depth.sy, 1)
       const collider = volume(factors),
         size = radius(factors)
