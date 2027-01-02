@@ -3,6 +3,7 @@ import type { PupilKey } from '../formats/kk/labels'
 import { lookControls } from '../formats/kk/tracking'
 import { bustMaskKeys, standRateKey } from '../formats/kk/bustStatus'
 import { currentValue, fieldIndex, type Asset, type Field, type Workspace } from './workspace'
+import type { MakerDynamicControls } from '../scene/makerDynamicProfiles'
 import type { MakerExpression } from '../scene/makerFace'
 
 const f = Math.fround
@@ -70,6 +71,24 @@ const mouthPatternKey = 'status.mouthPtn'
 const eyeKey = 'status.eyesOpenMax'
 const mouthKey = 'status.mouthOpenMax'
 const blinkKey = 'status.eyesBlink'
+
+/** Read all three physical controls from the same selection, including a live drag. */
+export function makerDynamicState(workspace: MakerSelection): MakerDynamicControls {
+  const item = workspace.selected
+  if (!item) throw new Error('Missing Maker selection')
+  const fields = makerFields(item.asset)
+  function value(id: string) {
+    const field = fields.get(id)
+    if (!field) throw new Error('Missing Maker dynamics control: ' + id)
+    return makerValue(workspace, field)
+  }
+  return {
+    sex: item.asset.makerSex!,
+    size: value('b4'),
+    softness: value('body.bustSoftness'),
+    weight: value('body.bustWeight'),
+  }
+}
 
 /** Reading the stored mask is distinct from requesting a masked update. */
 export function makerBustStatus(workspace: MakerSelection) {

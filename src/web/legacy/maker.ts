@@ -23,7 +23,7 @@ import { snapshot } from '../../io/patch'
 import { run } from '../client'
 import { makerMessages } from '../i18n/maker'
 import { linearMakerChannel } from '../../scene/makerColor'
-export { makerBustStatus, replaceMakerCard } from '../../document/maker'
+export { makerBustStatus, makerDynamicState, replaceMakerCard } from '../../document/maker'
 export {
   makerLoadedBustMask,
   makerBustAfterEdit,
@@ -41,6 +41,11 @@ export { WardrobeIndex } from '../../assets/wardrobeIndex'
 export { createMakerBoneList, type MakerBoneList } from '../../scene/wardrobeBones'
 export { mountMakerHead } from '../../scene/makerHeadMount'
 export type { MakerSkeleton } from '../../scene/makerSkeleton'
+export {
+  makerDynamicProfiles,
+  type MakerDynamicControls,
+  type MakerDynamicProfiles,
+} from '../../scene/makerDynamicProfiles'
 export type { MakerIdle } from '../../assets/makerIdle'
 export { bindMakerBodyIk, type MakerIkReach } from '../../scene/makerBodyIk'
 export type { MakerPoseTime } from '../../scene/makerPose'
