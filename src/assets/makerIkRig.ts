@@ -11,6 +11,86 @@ function reference(record: ObjectFields, field: string, type: string) {
   return p.pathId
 }
 
+function readChains(solver: ObjectFields, paths: ReadonlyMap<bigint, string>) {
+  function joint(field: string) {
+    const path = paths.get(reference(solver, 'solver.' + field, '$Transform'))
+    if (!path) throw new Error('Unbound Maker IK joint: ' + field)
+    return path
+  }
+  function weight(field: string) {
+    const n = solver.float('solver.' + field)
+    if (n < 0 || n > 1) throw new Error('Invalid Maker IK weight: ' + field)
+    return n
+  }
+  const iterations = solver.int('solver.iterations')
+  const root = joint('rootNode')
+  const order = solver.words('solver.chain[0].children', 'int')
+  if (
+    iterations < 1 ||
+    iterations > 32 ||
+    solver.float('timeStep') !== 0 ||
+    weight('IKPositionWeight') !== 1 ||
+    solver.count('solver.chain[0].nodes') !== 1 ||
+    joint('chain[0].nodes[0].transform') !== root ||
+    joint('effectors[0].bone') !== root ||
+    order.length !== 4 ||
+    order.some((x, i) => x !== i + 1) ||
+    solver.count('solver.chain[0].childConstraints') !== 4 ||
+    solver.count('solver.limbMappings') !== 4 ||
+    weight('chain[0].pin') !== 0
+  )
+    throw new Error('Unsupported Maker IK root chain')
+  // The nine serialized weights are separate from the four end weights
+  // selected by MotionIK. Body and proximal controls stay unpinned here.
+  for (let i = 0; i < 9; i++) {
+    const field = 'effectors[' + i + '].'
+    if (
+      weight(field + 'maintainRelativePositionWeight') !== 0 ||
+      (i < 5 && (weight(field + 'positionWeight') !== 0 || weight(field + 'rotationWeight') !== 0))
+    )
+      throw new Error('Unsupported Maker IK effector: ' + i)
+  }
+  const limbs = Array.from(order, (index, i) => {
+    const chain = 'chain[' + index + '].'
+    const mapping = 'limbMappings[' + i + '].'
+    const upper = joint(chain + 'nodes[0].transform')
+    const middle = joint(chain + 'nodes[1].transform')
+    const end = joint(chain + 'nodes[2].transform')
+    if (
+      solver.count('solver.' + chain + 'nodes') !== 3 ||
+      solver.count('solver.' + chain + 'children') ||
+      solver.count('solver.' + chain + 'childConstraints') ||
+      weight(chain + 'pull') !== 1 ||
+      weight(chain + 'push') !== 0 ||
+      weight(chain + 'reach') !== 0 ||
+      !middle.startsWith(upper + '/') ||
+      !end.startsWith(middle + '/') ||
+      joint(mapping + 'bone1') !== upper ||
+      joint(mapping + 'bone2') !== middle ||
+      joint(mapping + 'bone3') !== end ||
+      joint('effectors[' + index + '].bone') !== upper ||
+      joint('effectors[' + (index + 4) + '].bone') !== end
+    )
+      throw new Error('Unsupported Maker IK limb: ' + i)
+    return { upper, middle, end }
+  })
+  if (new Set([root, ...limbs.flatMap((l) => [l.upper, l.middle, l.end])]).size !== 13)
+    throw new Error('Overlapping Maker IK chains')
+  const stiffness = weight('spineStiffness')
+  const links = Array.from(order, (_, i) => {
+    const field = 'chain[0].childConstraints[' + i + '].'
+    const left = joint(field + 'bone1')
+    const right = joint(field + 'bone2')
+    const a = limbs.findIndex((l) => l.upper === left)
+    const b = limbs.findIndex((l) => l.upper === right)
+    if (a < 0 || b < 0 || a === b) throw new Error('Invalid Maker IK constraint: ' + i)
+    // At pose read, spine stiffness overrides the two diagonal compression coefficients.
+    const push = i < 2 ? Math.fround(1 - stiffness) : weight(field + 'pushElasticity')
+    return { a, b, push, pull: weight(field + 'pullElasticity') }
+  })
+  return { root, limbs, iterations, links }
+}
+
 /** Resolve the original component owner and script on the body prefab.
  * Studio's setup component and its saved control numbers do not apply here. */
 export async function readMakerIkRig(
@@ -96,7 +176,14 @@ export async function readMakerIkRig(
   for (let i = 0; i < 9; i++) effectors.push(await target('solver.effectors[' + i + '].target'))
   for (let i = 1; i <= 4; i++)
     poles.push(await target('solver.chain[' + i + '].bendConstraint.bendGoal'))
-  return { range: solver.links.range, initiallyEnabled, effectors, poles }
+  const chains = readChains(solver, paths)
+  if (
+    [chains.root, ...chains.limbs.flatMap((l) => [l.upper, l.middle, l.end])].some(
+      (p) => effectors.includes(p) || poles.includes(p),
+    )
+  )
+    throw new Error('Maker IK target drives its own joint')
+  return { range: solver.links.range, initiallyEnabled, effectors, poles, chains }
 }
 
 export type MakerIkRig = Awaited<ReturnType<typeof readMakerIkRig>>
