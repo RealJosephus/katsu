@@ -1,15 +1,6 @@
-import type { ByteSource } from '../io/source'
-import { readObjectFields, type ObjectFields } from './objectFields'
-import type { PrefabHierarchy, PrefabNode } from './rig'
-import type { SerializedFile } from './serialized'
-
-function reference(record: ObjectFields, field: string, type: string) {
-  const links = record.links.pointers.filter((p) => p.field === field)
-  const p = links[0]
-  if (links.length !== 1 || p?.type !== 'PPtr<' + type + '>' || p.kind !== 'local')
-    throw new Error('Invalid Maker IK reference: ' + field)
-  return p.pathId
-}
+import { makerReference as reference, type MakerComponentReader } from './makerComponents'
+import type { ObjectFields } from './objectFields'
+import type { PrefabHierarchy } from './rig'
 
 function readChains(solver: ObjectFields, paths: ReadonlyMap<bigint, string>) {
   function joint(field: string) {
@@ -132,49 +123,13 @@ function readChains(solver: ObjectFields, paths: ReadonlyMap<bigint, string>) {
 /** Resolve the original component owner and script on the body prefab.
  * Studio's setup component and its saved control numbers do not apply here. */
 export async function readMakerIkRig(
-  source: ByteSource,
-  file: SerializedFile,
+  components: MakerComponentReader,
+  owner: Awaited<ReturnType<MakerComponentReader>>,
   hierarchy: PrefabHierarchy,
   paths: ReadonlyMap<bigint, string>,
-  signal?: AbortSignal,
 ) {
-  const scripts = new Map<bigint, string>()
-  async function components(node: PrefabNode, requested: readonly string[]) {
-    const found = new Map<string, ObjectFields>()
-    for (const entry of node.components) {
-      if (entry?.classId !== 114) continue
-      const record = await readObjectFields(source, file, entry.pathId, signal)
-      const id = reference(record, 'm_Script', 'MonoScript')
-      if (
-        file.objects.get(id)?.classId !== 115 ||
-        reference(record, 'm_GameObject', 'GameObject') !== node.gameObjectId
-      )
-        throw new Error('Mismatched Maker IK component owner or script')
-      let name = scripts.get(id)
-      if (name === undefined) {
-        const script = await readObjectFields(source, file, id, signal)
-        name = script.text('m_Namespace') + '.' + script.text('m_ClassName')
-        scripts.set(id, name)
-      }
-      if (!requested.includes(name)) continue
-      if (found.has(name)) throw new Error('Ambiguous Maker IK component: ' + name)
-      found.set(name, record)
-    }
-    return requested.map((name) => {
-      const record = found.get(name)
-      if (!record) throw new Error('Missing Maker IK component: ' + name)
-      return record
-    })
-  }
-  const owner = hierarchy.nodes.get(hierarchy.roots[0]!)
-  if (!owner?.activeInHierarchy || hierarchy.roots.length !== 1)
-    throw new Error('Invalid Maker IK root')
-  const records = await components(owner, [
-    'RootMotion.FinalIK.FullBodyBipedIK',
-    'Illusion.Component.Correct.IKCorrect',
-  ])
-  const solver = records[0]!
-  const correct = records[1]!
+  const solver = owner.one('RootMotion.FinalIK.FullBodyBipedIK', 'Assembly-CSharp-firstpass.dll')
+  const correct = owner.one('Illusion.Component.Correct.IKCorrect')
   // The prefab stores the solver disabled. A matching motion state enables
   // both the solver and its target processes at runtime.
   const initiallyEnabled = solver.flag('m_Enabled', 'UInt8')
@@ -200,11 +155,10 @@ export async function readMakerIkRig(
     const path = paths.get(id)
     if (!node?.activeInHierarchy || !path || !processes.has(id))
       throw new Error('Invalid Maker IK target: ' + field)
-    const attached = await components(node, [
-      'Illusion.Component.Correct.BaseData',
-      'Illusion.Component.Correct.Process.IKBeforeProcess',
-    ])
-    if (attached[1]!.int('type') !== 1 || attached[1]!.links.pathId !== processes.get(id))
+    const attached = await components(node)
+    attached.one('Illusion.Component.Correct.BaseData')
+    const process = attached.one('Illusion.Component.Correct.Process.IKBeforeProcess')
+    if (process.int('type') !== 1 || process.links.pathId !== processes.get(id))
       throw new Error('Unsupported Maker IK correction: ' + path)
     processes.delete(id)
     return path

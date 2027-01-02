@@ -3,6 +3,8 @@ import { assertOrigin, type ByteSource } from '../io/source'
 import { readTransformClip, type TransformClip } from './animationClip'
 import { defaultAnimatorMotion, readAnimatorController, readAnimatorRig } from './animator'
 import { openSerializedBundle, resolveBundleObject } from './bundleObject'
+import { makerComponentReader } from './makerComponents'
+import { readMakerDynamics } from './makerDynamics'
 import { readMakerIkRig } from './makerIkRig'
 import { parseMakerMotionIk, selectMakerMotionIk } from './makerMotionIk'
 import { readObjectFields, type ObjectFields } from './objectFields'
@@ -58,11 +60,17 @@ async function bodyRig(base: ByteSource, decode: UnityDecoder, signal?: AbortSig
     )
       throw new Error('Mismatched Maker body Animator')
     const mapping = makerAnimationPaths(hierarchy.nodes.values(), rig.paths)
-    const ik = await readMakerIkRig(stream, file, hierarchy, mapping.hierarchy, signal)
+    const root = hierarchy.nodes.get(rig.transformId)!
+    if (!root.activeInHierarchy) throw new Error('Inactive Maker body root')
+    const components = makerComponentReader(stream, file, signal)
+    const ownerScripts = await components(root)
+    const ik = await readMakerIkRig(components, ownerScripts, hierarchy, mapping.hierarchy)
+    const dynamics = readMakerDynamics(ownerScripts.all('DynamicBone_Ver02'), mapping.hierarchy)
     return {
       range: rig.range,
       avatarId: rig.avatarId,
       ik,
+      dynamics,
       paths: mapping.paths,
       present: mapping.present,
     }
@@ -170,7 +178,7 @@ export async function readMakerIdle(
       clip,
       ik: { ...ik, range: data.links.range },
       writes: channels.finish(),
-      body: { range: rig.range, avatarId: rig.avatarId, ik: rig.ik },
+      body: { range: rig.range, avatarId: rig.avatarId, ik: rig.ik, dynamics: rig.dynamics },
     }
   } finally {
     stream.clearCache()
