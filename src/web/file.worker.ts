@@ -25,6 +25,14 @@ worker.onmessage = async ({ data }) => {
       const skin = response.kind === 'makerHeadRig' ? response.head : response.tongue
       // Face targets share their positions and blend shapes with the skinned parts.
       const transfers = new Set(sceneTransfers(skin))
+      if (response.kind === 'makerBodyTongue' && response.skin) {
+        for (const buffer of sceneTransfers(response.skin)) transfers.add(buffer)
+        const normals = response.skin.normals
+        if (normals) {
+          transfers.add(normals.min.buffer)
+          transfers.add(normals.max.buffer)
+        }
+      }
       if (response.kind === 'makerHeadRig')
         for (const keys of response.head.curves.tracks.values())
           if (keys.buffer instanceof ArrayBuffer) transfers.add(keys.buffer)

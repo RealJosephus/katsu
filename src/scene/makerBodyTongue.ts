@@ -1,6 +1,7 @@
 import { openSerializedBundle, resolveBundleObject } from '../assets/bundleObject'
 import type { UnityDecoder } from '../assets/unity'
 import type { ByteSource } from '../io/source'
+import { readMakerBodySkin } from './makerBodySkin'
 import { readMakerHeadMaterials, type HeadMaterialInputs } from './makerHeadMaterials'
 import { bindMakerMouthPart } from './makerHeadMouth'
 import { checkedFacialPart } from './makerHeadSurface'
@@ -54,6 +55,20 @@ export async function readMakerBodyTongue(
   images: Omit<HeadMaterialInputs, 'dependencies'>,
   signal?: AbortSignal,
 ) {
+  return (await readMakerBody(source, sex, decode, images, false, signal)).tongue
+}
+
+/** Share one prefab and hierarchy walk between the body, its shadow
+ * caster and the tongue used by the face controller. */
+export async function readMakerBody(
+  source: ByteSource,
+  sex: 0 | 1,
+  decode: UnityDecoder,
+  images: Omit<HeadMaterialInputs, 'dependencies'>,
+  includeSkin: boolean,
+  signal?: AbortSignal,
+) {
+  if (sex !== 0 && sex !== 1) throw new Error('Invalid Maker body selection')
   const bundle = await openSerializedBundle(source, decode, signal)
   const { stream, file } = bundle
   try {
@@ -69,7 +84,9 @@ export async function readMakerBodyTongue(
       decode,
       signal,
     )
-    return { hierarchy: scene.hierarchy, parts, materials, sex }
+    const tongue = { hierarchy: scene.hierarchy, parts, materials, sex }
+    const skin = includeSkin ? await readMakerBodySkin(bundle, scene, sex, signal) : undefined
+    return { tongue, skin }
   } finally {
     stream.clearCache()
   }

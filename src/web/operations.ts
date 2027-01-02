@@ -32,7 +32,7 @@ import { readMakerFace } from '../assets/makerFace'
 import { readMakerHeadRig, type MakerHeadSelection } from '../scene/makerHead'
 import { readMakerSkeleton } from '../scene/makerSkeleton'
 import { readMakerIdle } from '../assets/makerIdle'
-import { readMakerBodyTongue } from '../scene/makerBodyTongue'
+import { readMakerBody } from '../scene/makerBodyTongue'
 import { readMakerFaceTemplate } from '../scene/makerFaceTemplate'
 import { readKKProfile, type PluginHost } from '../assets/kkProfile'
 import type { PackageInput } from '../assets/catalog'
@@ -98,7 +98,13 @@ export type Request =
   | { kind: 'makerCurves'; source: Snapshot; base: Snapshot; head: Snapshot }
   | { kind: 'makerSkeleton'; source: Snapshot }
   | { kind: 'makerIdle'; source: Snapshot; poses: Snapshot }
-  | { kind: 'makerBodyTongue'; source: Snapshot; sex: 0 | 1; compressed: boolean }
+  | {
+      kind: 'makerBodyTongue'
+      source: Snapshot
+      sex: 0 | 1
+      compressed: boolean
+      includeSkin?: boolean
+    }
   | { kind: 'makerPreset'; source: Snapshot; sex: 0 | 1 }
   | { kind: 'makerFaceFeatures'; source: Snapshot }
   | { kind: 'makerFaceMakeup'; source: Snapshot }
@@ -445,13 +451,14 @@ export async function execute(request: Request) {
       return { kind: request.kind, face }
     }
     case 'makerBodyTongue': {
-      const tongue = await readMakerBodyTongue(
+      const body = await readMakerBody(
         blobSource(source.blob, source.token, source.version),
         request.sex,
         decodeUnityBlock,
         { compressed: request.compressed, expand: decodeTexture },
+        !!request.includeSkin,
       )
-      return { kind: request.kind, tongue }
+      return { kind: request.kind, ...body }
     }
     case 'makerIdle': {
       const { poses } = request
