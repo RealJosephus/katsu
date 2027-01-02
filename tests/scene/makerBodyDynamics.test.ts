@@ -118,6 +118,23 @@ test('seeds the prefab before the first shape pass and refreshes offsets without
   expect(() => solve.refreshBust(local, controls, broken)).toThrow('history')
 })
 
+test('inverse point conversion rounds both reciprocal refinements before scaling', () => {
+  const basis = Float32Array.of(0, 0, 0, 0, 0, 0, 1, 1.03125, -0.5625, 0.6875)
+  const local = Float64Array.from(basis)
+  const space = ikSpace([{ name: 'Root', parent: -1, local: basis }], local)
+  expect(space.inversePoint(0, [1, 1, 1])).toEqual([
+    0.9696969389915466, -1.777777910232544, 1.4545453786849976,
+  ])
+  local.set([1.01, 1.05, 1.125], 7)
+  expect(space.inversePoint(0, [1, 1, 1])).toEqual([
+    0.9900990724563599, 0.9523809552192688, 0.888888955116272,
+  ])
+  local.set([0, -1e-10, 1e-10], 7)
+  expect(space.inversePoint(0, [1, 2, 3])).toEqual([1, 2, 3])
+  local[7] = Infinity
+  expect(() => space.inversePoint(0, [1, 2, 3])).toThrow('scale')
+})
+
 test('point conversion preserves signed binary scales while direction ignores them', () => {
   const nodes = [
     { parent: -1, name: 'Base', local: Float32Array.of(1, 2, 3, 0, 0, 0, 1, 0.5, -2, 4) },

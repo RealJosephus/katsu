@@ -1,6 +1,7 @@
 import { transformRotation, type Quaternion, type Vector } from '../assets/transforms'
 import { add, inverse, subtract, vector } from './lookMath'
 import type { MakerNode } from './makerPose'
+import { inverseScale } from './transformScale'
 
 const f = Math.fround
 
@@ -32,19 +33,6 @@ function turn([x, y, z, w]: Quaternion, [i, j, k]: Vector): Vector {
     row(xy + wz, -xx - zz, yz - wx, j),
     row(xz - wy, yz + wx, -xx - yy, k),
   ]
-}
-
-// Inverse Transform scales use a reciprocal estimate followed by a
-// single Newton step. One rounding unit in hip height affects shoulder swing.
-function reciprocal(value: number) {
-  const n = f(value)
-  const exponent = 2 ** Math.floor(Math.log2(Math.abs(n)))
-  // A power-of-two scale is inverted exactly, including on a single
-  // axis of a nonuniform transform.
-  if (Math.abs(n) === exponent) return 1 / n
-  const midpoint = (Math.floor((Math.abs(n) / exponent) * 2048) + 0.5) / 2048
-  const estimate = (Math.sign(n) * Math.round(8192 / midpoint)) / 8192 / exponent
-  return f(2 * estimate - f(f(estimate * n) * estimate))
 }
 
 /** Read the current hierarchy on each access. A world-space assignment to
@@ -105,9 +93,9 @@ export function ikSpace(nodes: readonly MakerNode[], local: Float64Array) {
       const k = ancestors[j]!
       const r = turn(inverse(rotation(k)), subtract(v, translation(k)))
       v = vector(
-        r[0] * reciprocal(local[k + 7]!),
-        r[1] * reciprocal(local[k + 8]!),
-        r[2] * reciprocal(local[k + 9]!),
+        r[0] * inverseScale(local[k + 7]!),
+        r[1] * inverseScale(local[k + 8]!),
+        r[2] * inverseScale(local[k + 9]!),
       )
     }
     if (!v.every(Number.isFinite)) throw new Error('Invalid Maker IK position or scale')
