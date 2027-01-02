@@ -1,7 +1,8 @@
 import type { MakerIkRig } from '../assets/makerIkRig'
 import type { MakerIkCorrection, MakerMotionIk } from '../assets/makerMotionIk'
-import { multiplyRotation, type Quaternion, type Vector } from '../assets/transforms'
-import { add, clamp, inverse, rotate, subtract, unitRotation, vector } from './lookMath'
+import { ikProduct } from './ikRotation'
+import { ikSpace } from './ikSpace'
+import { add, clamp, rotate } from './lookMath'
 import { makerBodyPaths } from './makerIdle'
 import { makerLerp, makerLerpAngle } from './makerMath'
 import type { MakerNode } from './makerPose'
@@ -24,14 +25,6 @@ export function makerIkOffset(drivers: readonly MakerIkCorrection[], values: Sha
     }
   }
   return result
-}
-
-function rotation(local: Float64Array, k: number): Quaternion {
-  return [local[k + 3]!, local[k + 4]!, local[k + 5]!, local[k + 6]!]
-}
-
-function position(local: Float64Array, k: number) {
-  return vector(local[k]!, local[k + 1]!, local[k + 2]!)
 }
 
 /** Motion names select sources. Only the solver's original Transform links
@@ -61,11 +54,9 @@ export function bindMakerIkTargets(
     if (node && !names.has(node.name)) names.set(node.name, index)
   }
   function ancestry(index: number) {
-    const offsets: number[] = []
     for (let i = index; ;) {
       if (targets.has(i)) throw new Error('Cyclic Maker IK source')
-      offsets.push(i * 10)
-      if (i === root) return offsets
+      if (i === root) return
       const parent = nodes[i]?.parent
       if (parent === undefined || parent < 0 || parent >= i)
         throw new Error('Invalid Maker IK path')
@@ -75,10 +66,10 @@ export function bindMakerIkTargets(
   function bind(name: string, index: number, slot: number) {
     const source = names.get(name)
     if (source === undefined) throw new Error('Missing Maker IK source: ' + name)
-    const chain = ancestry(source)
-    const parents = ancestry(nodes[index]!.parent).reverse()
+    ancestry(source)
+    ancestry(nodes[index]!.parent)
     const drivers = motion.corrections.get(slot) ?? []
-    return { chain, parents, drivers, offset: 10 * index }
+    return { source, index, drivers }
   }
   const links = motion.parts.flatMap(({ target, pole }, i) => [
     bind(target, ends[i + 5]!, 2 * i),
@@ -86,30 +77,20 @@ export function bindMakerIkTargets(
   ])
 
   return (local: Float64Array, values: ShapeValues) => {
-    if (local.length !== 10 * nodes.length) throw new Error('Invalid Maker IK pose buffer')
-    const body = rotation(local, root * 10)
-    for (const { chain, parents, drivers, offset } of links) {
+    const space = ikSpace(nodes, local)
+    const body = space.worldRotation(root)
+    for (const { source, index, drivers } of links) {
       const delta = makerIkOffset(drivers, values)
-      let p: Vector = [0, 0, 0]
-      let q = makerEuler(delta[3]!, delta[4]!, delta[5]!)
-      for (const k of chain) {
-        const r = rotation(local, k)
-        const scaled = vector(p[0] * local[k + 7]!, p[1] * local[k + 8]!, p[2] * local[k + 9]!)
-        p = add(position(local, k), rotate(r, scaled))
-        q = multiplyRotation(r, q)
-      }
       // Translation uses the body axes without its scale. Rotation is
       // post-multiplied in the tracked joint's own basis.
-      p = add(p, rotate(body, [delta[0]!, delta[1]!, delta[2]!]))
-      for (const k of parents) {
-        const r = inverse(rotation(local, k))
-        const v = rotate(r, subtract(p, position(local, k)))
-        p = vector(v[0] / local[k + 7]!, v[1] / local[k + 8]!, v[2] / local[k + 9]!)
-        if (!p.every(Number.isFinite)) throw new Error('Invalid Maker IK target scale')
-        q = multiplyRotation(r, q)
-      }
-      local.set(p, offset)
-      local.set(unitRotation(q), offset + 3)
+      space.setPosition(
+        index,
+        add(space.worldPosition(source), rotate(body, [delta[0]!, delta[1]!, delta[2]!])),
+      )
+      space.setRotation(
+        index,
+        ikProduct(space.worldRotation(source), makerEuler(delta[3]!, delta[4]!, delta[5]!)),
+      )
     }
   }
 }

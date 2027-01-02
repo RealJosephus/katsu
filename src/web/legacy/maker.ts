@@ -42,6 +42,8 @@ export { createMakerBoneList, type MakerBoneList } from '../../scene/wardrobeBon
 export { mountMakerHead } from '../../scene/makerHeadMount'
 export type { MakerSkeleton } from '../../scene/makerSkeleton'
 export type { MakerIdle } from '../../assets/makerIdle'
+export { bindMakerBodyIk, type MakerIkReach } from '../../scene/makerBodyIk'
+export type { MakerPoseTime } from '../../scene/makerPose'
 export { bindMakerIdle, type MakerIdleTime } from '../../scene/makerIdle'
 export { bindMakerFaceLines } from '../../scene/makerFaceLines'
 export { makerFaceSource } from '../../scene/makerFaceBase'

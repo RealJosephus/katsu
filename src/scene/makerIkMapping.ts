@@ -1,8 +1,8 @@
 import type { MakerIkRig } from '../assets/makerIkRig'
 import type { Quaternion, Vector } from '../assets/transforms'
-import { ikFromTo, ikLookRotation, ikProduct, ikTangent } from './ikRotation'
+import { ikFromTo, ikLookRotation, ikProduct, ikTangent, ikUnit } from './ikRotation'
 import { ikSpace, type IkSpace } from './ikSpace'
-import { add, inverse, magnitude, rotate, subtract, unitRotation } from './lookMath'
+import { add, inverse, magnitude, rotate, subtract } from './lookMath'
 import { makerBodyPaths } from './makerIdle'
 import { projectIkJoint, type MakerIkPositions } from './makerIkPositions'
 import type { MakerNode } from './makerPose'
@@ -47,10 +47,21 @@ export function bindMakerIkJoints(
             inverse(rest.worldRotation(parent)),
             subtract(rest.worldPosition(start), rest.worldPosition(parent)),
           )
+    const pivot = resolve(middle)
+    const tip = resolve(end)
+    const first = subtract(rest.worldPosition(pivot), rest.worldPosition(start))
+    const last = subtract(rest.worldPosition(tip), rest.worldPosition(pivot))
+    const line = subtract(rest.worldPosition(tip), rest.worldPosition(start))
+    const direction = rotate(
+      inverse(rest.worldRotation(start)),
+      ikTangent(first, ikTangent(line, first)),
+    )
     return {
       upper: start,
-      middle: resolve(middle),
-      end: resolve(end),
+      middle: pivot,
+      end: tip,
+      direction,
+      reach: f(magnitude(first) + magnitude(last)),
       shoulder: parent,
       swing,
       target: resolve(rig.effectors[5 + i]!),
@@ -70,7 +81,7 @@ function align(space: IkSpace, i: number, axis: Vector, direction: Vector, weigh
   else {
     const sign = q.reduce((d, x, j) => d + x * to[j]!, 0) < 0 ? -1 : 1
     const part = (j: number) => f(q[j]! * (1 - weight) + to[j]! * sign * weight)
-    space.setRotation(i, unitRotation([part(0), part(1), part(2), part(3)]))
+    space.setRotation(i, ikUnit([part(0), part(1), part(2), part(3)]))
   }
 }
 

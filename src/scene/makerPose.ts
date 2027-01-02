@@ -2,6 +2,7 @@ import type { MakerCurves } from '../assets/makerCurves'
 import type { MakerIdle } from '../assets/makerIdle'
 import { multiplyRotation, transformMatrix, type Quaternion } from '../assets/transforms'
 import { assertOrigin } from '../io/source'
+import { bindMakerBodyIk, type MakerIkReach } from './makerBodyIk'
 import { bindMakerIkTargets } from './makerIkTargets'
 import { bindMakerProportions, type MakerProportions } from './makerProportions'
 import { bindMakerIdle, type MakerIdleTime } from './makerIdle'
@@ -155,6 +156,14 @@ function calibratedCompounds(
   }
 }
 
+/** The unqualified time returns the Animator and shape pass for consumers
+ * that apply their own world-space controllers before full-body IK. */
+export type MakerPoseTime = MakerIdleTime &
+  (
+    | { readonly stage?: 'beforeIk' }
+    | { readonly stage: 'afterIk'; readonly previousReach?: MakerIkReach }
+  )
+
 /** Bind by unambiguous node name once. Neutral transforms and control
  * samples are independent of card, outfit, expression and write history. */
 export function createMakerPose(
@@ -187,6 +196,7 @@ export function createMakerPose(
   }
   const animate = idle && bindMakerIdle(nodes, idle)
   const track = idle && bindMakerIkTargets(nodes, idle.body.ik, idle.ik)
+  const solve = idle && bindMakerBodyIk(nodes, idle.body.ik, idle.ik)
   const seen = new Set<string>()
   const drives = calibration
     .map((response) => {
@@ -213,7 +223,7 @@ export function createMakerPose(
   const face = Array.from(masks, ([name, axes]) => ({ name, axes, offset: unique(name) }))
   const sampleBody = shapeSampler(curves.body, source ? 'single' : 'continuous'),
     sampleHead = shapeSampler(curves.head)
-  return (values: ShapeValues, widthLast = false, time?: MakerIdleTime) => {
+  return (values: ShapeValues, widthLast = false, time?: MakerPoseTime) => {
     if (!!animate !== !!time) throw new Error('Inconsistent Maker animation time')
     const body = sampleBody(values, widthLast)
     const head = sampleHead(values)
@@ -237,6 +247,7 @@ export function createMakerPose(
     if (source) source.apply(body, local, values)
     else calibratedCompounds(body, offsets, local)
     track?.(local, values)
+    const reach = time?.stage === 'afterIk' ? solve!(local, time.previousReach) : undefined
     const world: Float64Array[] = []
     for (const [i, node] of nodes.entries()) {
       const k = 10 * i
@@ -248,6 +259,6 @@ export function createMakerPose(
       local.set(unit, k + 3)
       world.push(makerMatrix(node, local, i, world))
     }
-    return { local, world }
+    return { local, world, reach }
   }
 }

@@ -1,5 +1,5 @@
 import { multiplyRotation, type Quaternion, type Vector } from '../assets/transforms'
-import { scale, subtract, vector } from './lookMath'
+import { add, angle, clamp, scale, subtract, vector } from './lookMath'
 
 const f = Math.fround
 
@@ -96,13 +96,46 @@ function orientation(right: Vector, up: Vector, forward: Vector): Quaternion {
     q[k] = f(f(a[k]! + c[i]!) * t)
     q[3] = f(f(b[k]! - c[j]!) * t)
   }
-  const x = q[0]!,
-    y = q[1]!,
-    z = q[2]!,
-    w = q[3]!
+  return ikUnit([q[0]!, q[1]!, q[2]!, q[3]!])
+}
+
+export function ikUnit([x, y, z, w]: Quaternion): Quaternion {
   const size = f(Math.sqrt(f(squared([x, y, z]) + f(w * w))))
   if (!size || !Number.isFinite(size)) throw new Error('Invalid IK orientation')
   return [f(x / size), f(y / size), f(z / size), f(w / size)]
+}
+
+/** Limit the bend before measuring lengths. The angular threshold uses
+ * the controller's angle, while the spherical interpolation divides the
+ * raw dot product by the product of lengths in native precision. */
+export function limitIkDirection(normal: Vector, direction: Vector) {
+  const weight = f(0.505)
+  const fraction = f(1 - angle(normal, direction) / 180)
+  if (fraction > weight) return direction
+  const bias = f(clamp(1 - (weight - fraction) / (1 - fraction)))
+  const t = f(bias * f(clamp(fraction / weight)))
+  const a = f(Math.sqrt(squared(normal))),
+    b = f(Math.sqrt(squared(direction)))
+  if (!a || !b) return add(scale(normal, 1 - t), scale(direction, t))
+  const u = divide(normal, a)
+  const cosine = clamp(f(dot(normal, direction) / f(a * b)), -1, 1)
+  const axis = cross(normal, direction)
+  const width = f(Math.sqrt(squared(axis)))
+  const [x, y, z] = width > 1e-5 ? divide(axis, width) : perpendicular(u)
+  const step = f(f(Math.acos(cosine)) * t)
+  const c = f(Math.cos(step)),
+    h = f(1 - c)
+  const [sx, sy, sz] = scale([x, y, z], f(Math.sin(step)))
+  const xy = f(f(x * y) * h),
+    xz = f(f(x * z) * h),
+    yz = f(f(y * z) * h)
+  const diagonal = (n: number) => f(c + f(f(n * n) * h))
+  const v: Vector = [
+    dot(u, vector(diagonal(x), xy - sz, xz + sy)),
+    dot(u, vector(xy + sz, diagonal(y), yz - sx)),
+    dot(u, vector(xz - sy, yz + sx, diagonal(z))),
+  ]
+  return scale(v, f(f(a * f(1 - t)) + f(b * t)))
 }
 
 /** A vanishing bend plane uses the shortest rotation from the forward
