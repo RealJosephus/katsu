@@ -1,4 +1,4 @@
-import type { Quaternion, Vector } from '../assets/transforms'
+import { transformRotation, type Quaternion, type Vector } from '../assets/transforms'
 import { add, inverse, subtract, vector } from './lookMath'
 import type { MakerNode } from './makerPose'
 
@@ -87,16 +87,7 @@ export function ikSpace(nodes: readonly MakerNode[], local: Float64Array) {
   function setRotation(index: number, q: Quaternion) {
     const ancestors = chain(index)
     for (let j = ancestors.length - 1; j >= 0; j--) q = compose(inverse(rotation(ancestors[j]!)), q)
-    // The two pairs of SIMD lanes sum the same squares in different orders.
-    const [x, y, z, w] = q
-    const a = f(x * x),
-      b = f(y * y),
-      c = f(z * z),
-      d = f(w * w)
-    const even = f(Math.sqrt(f(f(a + b) + f(c + d))))
-    const odd = f(Math.sqrt(f(f(a + d) + f(b + c))))
-    if (!even || !odd || !Number.isFinite(even + odd)) throw new Error('Invalid Maker IK rotation')
-    local.set([f(x / even), f(y / odd), f(z / even), f(w / odd)], index * 10 + 3)
+    local.set(transformRotation(q), index * 10 + 3)
   }
   function setPosition(index: number, v: Vector) {
     const ancestors = chain(index)

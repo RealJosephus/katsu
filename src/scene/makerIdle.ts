@@ -44,7 +44,7 @@ export function bindMakerIdle(
       throw new Error('Unmatched Maker animation target: ' + path)
     return index * 10 + (channel === 'rotation' ? 3 : channel === 'scale' ? 7 : 0)
   })
-  const sample = animatorSampler(state, clip, 0)
+  const sample = animatorSampler(state, clip, 0, 'single')
   return (local: Float64Array, time: MakerIdleTime) => {
     const previous = time.previousLocal
     if (

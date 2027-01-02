@@ -105,6 +105,19 @@ it('animates only the relative body path, preserving sibling transforms across s
   expect(() => apply(out.subarray(1), { normalized: 0 })).toThrow('buffer')
 })
 
+it('rounds each cubic operation and normalizes at both animation and transform writes', async () => {
+  const idle = await motion()
+  idle.clip.stream[0] = [{ time: 0, a: 3, b: 5, c: -2, d: 1 }]
+  const dense = idle.clip.dense.values
+  for (let i = 0; i < dense.length; i += 4) dense.set([0.3, 0.4, 0.5, 0.7], i)
+  const out = new Float64Array(40)
+  bindMakerIdle(nodes, idle)(out, { normalized: Math.fround(0.7) })
+  expect(out[20]).toBe(3.0789997577667236)
+  expect([...out.slice(23, 27)]).toEqual([
+    0.30151137709617615, 0.40201514959335327, 0.5025189518928528, 0.7035264372825623,
+  ])
+})
+
 it('preserves constant channels only while continuing the same bound character', async () => {
   const idle = await motion()
   expect(idle.writes).toEqual([true, true, false])

@@ -10,6 +10,20 @@ export function multiplyRotation([x, y, z, w]: Quaternion, [i, j, k, r]: Quatern
   ]
 }
 
+/** Binary32 normalization at the native Transform boundary. */
+export function transformRotation([x, y, z, w]: Quaternion): Quaternion {
+  // The two pairs of SIMD lanes sum the same squares in different orders.
+  const f = Math.fround
+  const a = f(x * x),
+    b = f(y * y),
+    c = f(z * z),
+    d = f(w * w)
+  const even = f(Math.sqrt(f(f(a + b) + f(c + d))))
+  const odd = f(Math.sqrt(f(f(a + d) + f(b + c))))
+  if (!even || !odd || !Number.isFinite(even + odd)) throw new Error('Invalid Transform rotation')
+  return [f(x / even), f(y / odd), f(z / even), f(w / odd)]
+}
+
 export interface TransformNode {
   readonly id: bigint
   readonly name: string

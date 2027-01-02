@@ -1,6 +1,6 @@
 import type { AnimatorState } from '../assets/animator'
 import type { StreamKey, TransformClip } from '../assets/animationClip'
-import type { Quaternion, Vector } from '../assets/transforms'
+import { transformRotation, type Quaternion, type Vector } from '../assets/transforms'
 import { assertOrigin } from '../io/source'
 import { progress } from './curve'
 import { unit } from './property'
@@ -33,7 +33,8 @@ export function binary32(value: number) {
     : rational(significand << BigInt(shift))
 }
 
-function streamed(keys: readonly StreamKey[], time: number) {
+const f = Math.fround
+function streamed(keys: readonly StreamKey[], time: number, single: boolean) {
   let lo = 0,
     hi = keys.length
   while (lo + 1 < hi) {
@@ -43,27 +44,41 @@ function streamed(keys: readonly StreamKey[], time: number) {
   }
   const { time: start, a, b, c, d } = keys[lo]!
   const t = time - start
+  if (single) {
+    const u = f(t)
+    return f(f(f(f(f(f(a * u) + b) * u) + c) * u) + d)
+  }
   return ((a * t + b) * t + c) * t + d
 }
 
-function pose(clip: TransformClip, time: number) {
+function pose(clip: TransformClip, seconds: number, single: boolean) {
   const { stream, dense, constant } = clip
-  const frame = Math.min(dense.frames - 1, Math.max(0, (time - dense.start) * dense.rate))
+  const time = single ? f(seconds) : seconds
+  const index = single ? f(f(time - dense.start) * dense.rate) : (time - dense.start) * dense.rate
+  const frame = Math.min(dense.frames - 1, Math.max(0, index))
   const left = Math.floor(frame)
   const right = Math.min(left + 1, dense.frames - 1)
   function component(index: number) {
-    if (index < stream.length) return streamed(stream[index]!, time)
+    if (index < stream.length) return streamed(stream[index]!, time, single)
     index -= stream.length
     if (index >= dense.count) return constant[index - dense.count]!
     const a = dense.values[left * dense.count + index]!
     const b = dense.values[right * dense.count + index]!
+    if (single) return f(a + f(f(b - a) * f(frame - left)))
     return a + (b - a) * (frame - left)
   }
   return clip.bindings.map(({ offset, channel }): Vector | Quaternion => {
     const x = component(offset),
       y = component(offset + 1),
       z = component(offset + 2)
-    if (channel === 'rotation') return Object.freeze(unit(x, y, z, component(offset + 3)))
+    if (channel === 'rotation') {
+      const w = component(offset + 3)
+      // Sampling and assigning the Transform each normalize once. Merging
+      // them shifts nearly straight limb solutions even at the same phase.
+      return Object.freeze(
+        single ? transformRotation(transformRotation([x, y, z, w])) : unit(x, y, z, w),
+      )
+    }
     if (![x, y, z].every(Number.isFinite)) throw new Error('Non-finite animation pose')
     return Object.freeze([x, y, z] as const)
   })
@@ -75,6 +90,7 @@ export function animatorSampler(
   state: Pick<AnimatorState, 'clipId' | 'loop' | 'range' | 'speed'>,
   clip: TransformClip,
   normalizedTime: number,
+  precision: 'continuous' | 'single' = 'continuous',
 ) {
   assertOrigin(state.range, clip.range)
   if (clip.id !== state.clipId || clip.loop !== state.loop) throw new Error('Stale Animator clip')
@@ -104,7 +120,7 @@ export function animatorSampler(
           ? duration
           : local
     const seconds = clip.start + progress(offset, duration) * (clip.end - clip.start)
-    return Object.freeze(pose(clip, seconds))
+    return Object.freeze(pose(clip, seconds, precision === 'single'))
   }
   let previous: { elapsed: Rational; values: ReturnType<typeof at> } | undefined
   function sample(elapsed: Rational) {
