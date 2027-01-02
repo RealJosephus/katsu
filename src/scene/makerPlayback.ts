@@ -55,7 +55,7 @@ export function nextMakerFrame(
   return { normalized, seconds, neckTime, refreshBust, body, widthLast }
 }
 
-/** Bind one actor. Rebinding its Animator rewrites the constant channels
+/** Bind one actor. An Animator rebind returns to the original binding
  * while the IK and particle histories continue. Reset starts a new entry. */
 export function createMakerPlayback(
   nodes: readonly MakerNode[],
@@ -78,10 +78,10 @@ export function createMakerPlayback(
       neckTime,
       refreshBust,
       controls: input.controls,
+      previousLocal: history && step.action !== 'rebind' ? history.local : 'prefab',
       ...(history && {
         previousReach: history.reach,
         previousDynamics: history.dynamics,
-        ...(step.action !== 'rebind' && { previousLocal: history.local }),
       }),
     })
     // Publish only after every controller and world matrix succeeded.

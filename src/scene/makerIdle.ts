@@ -8,10 +8,10 @@ import { clamp } from './lookMath'
 import type { MakerNode } from './makerPose'
 import { blendTurn } from './neckLook'
 
-/** Supply the previous frame only when continuing the same bound character.
- * Bind, seek and replay start from all of the clip's channels. */
+/** A stock character starts with the prefab's constant channels. Omit
+ * the initial pose to sample every channel of an independent clip. */
 export type MakerIdleTime = ({ readonly elapsed: Rational } | { readonly normalized: number }) & {
-  readonly previousLocal?: Float64Array
+  readonly previousLocal?: Float64Array | 'prefab'
 }
 
 export interface MakerIdleStep {
@@ -110,20 +110,25 @@ export function bindMakerIdle(
     const index = slots.get(path)
     if (!path || index === undefined || index < 0)
       throw new Error('Unmatched Maker animation target: ' + path)
-    return index * 10 + (channel === 'rotation' ? 3 : channel === 'scale' ? 7 : 0)
+    const start = channel === 'rotation' ? 3 : channel === 'scale' ? 7 : 0
+    const initial = nodes[index]!.local.subarray(start, start + (channel === 'rotation' ? 4 : 3))
+    return { offset: index * 10 + start, initial }
   })
   const sample = animatorSampler(state, clip, 0, 'single')
   return (local: Float64Array, time: MakerIdleTime) => {
     const previous = time.previousLocal
     if (
       local.length !== nodes.length * 10 ||
-      (previous && (previous.length !== local.length || !previous.every(Number.isFinite)))
+      (previous &&
+        previous !== 'prefab' &&
+        (previous.length !== local.length || !previous.every(Number.isFinite)))
     )
       throw new Error('Invalid Maker animation buffer')
     const values = 'normalized' in time ? sample.normalized(time.normalized) : sample(time.elapsed)
-    for (const [i, offset] of offsets.entries()) {
+    for (const [i, { offset, initial }] of offsets.entries()) {
       const value = values[i]!
       if (!previous || writes[i]) local.set(value, offset)
+      else if (previous === 'prefab') local.set(initial, offset)
       else for (let j = 0; j < value.length; j++) local[offset + j] = previous[offset + j]!
     }
   }

@@ -235,6 +235,8 @@ it('preserves constant channels only while continuing the same bound character',
   expect([...local.slice(20, 30)]).toEqual([0.5, 3, 5.5, 0, 1, 0, 0, 8, 8, 8])
   expect(previous.every((x) => x === 8)).toBe(true)
   expect(local[30]).toBe(17)
+  apply(local, { normalized: 0.5, previousLocal: 'prefab' })
+  expect([...local.slice(20, 30)]).toEqual([0.5, 3, 5.5, 0, 1, 0, 0, 1, 1, 1])
   apply(local, { normalized: 0.5 })
   expect([...local.slice(27, 30)]).toEqual([1, 2, 3])
   expect(() => apply(local, { normalized: 0, previousLocal: previous.subarray(1) })).toThrow(
