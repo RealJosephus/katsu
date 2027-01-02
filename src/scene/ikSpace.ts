@@ -86,11 +86,15 @@ export function ikSpace(nodes: readonly MakerNode[], local: Float64Array) {
     for (let j = ancestors.length - 1; j >= 0; j--) q = compose(inverse(rotation(ancestors[j]!)), q)
     local.set(transformRotation(q), index * 10 + 3)
   }
-  function inversePoint(index: number, v: Vector) {
+  function toLocal(index: number, v: Vector, assign: boolean) {
     if (index === -1) return v
     const ancestors = [index * 10, ...chain(index)]
     for (let j = ancestors.length - 1; j >= 0; j--) {
       const k = ancestors[j]!
+      // InverseTransformPoint substitutes unit scale on collapsed axes.
+      // An IK target needs an invertible parent to place a joint in world space.
+      if (assign && (!f(local[k + 7]!) || !f(local[k + 8]!) || !f(local[k + 9]!)))
+        throw new Error('Invalid Maker IK parent scale')
       const r = turn(inverse(rotation(k)), subtract(v, translation(k)))
       v = vector(
         r[0] * inverseScale(local[k + 7]!),
@@ -101,8 +105,11 @@ export function ikSpace(nodes: readonly MakerNode[], local: Float64Array) {
     if (!v.every(Number.isFinite)) throw new Error('Invalid Maker IK position or scale')
     return v
   }
+  function inversePoint(index: number, v: Vector) {
+    return toLocal(index, v, false)
+  }
   function setPosition(index: number, v: Vector) {
-    local.set(inversePoint(parent(index), v), index * 10)
+    local.set(toLocal(parent(index), v, true), index * 10)
   }
   return {
     worldRotation,
