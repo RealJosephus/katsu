@@ -71,11 +71,15 @@ function bend(limb: ReturnType<typeof measure>, usePole: boolean) {
 }
 
 /** Four fully weighted Maker limbs sharing a movable root. Inputs are
- * world positions after bend limiting and body pull. Recompute lengths
+ * world positions after bend limiting. Recompute lengths
  * for each pose because shape changes alter the reach of every chain. */
 export function solveMakerIkPositions(
   settings: Pick<MakerIkRig['chains'], 'iterations' | 'links'>,
-  input: { readonly root: Vector; readonly limbs: readonly MakerIkGoal[] },
+  input: {
+    readonly root: Vector
+    readonly limbs: readonly MakerIkGoal[]
+    readonly bodyOffset?: Vector
+  },
   onIteration?: (positions: MakerIkPositions) => void,
 ): MakerIkPositions {
   const { iterations, links } = settings
@@ -96,6 +100,13 @@ export function solveMakerIkPositions(
       throw new Error('Invalid Maker IK link')
     return { left, right, push, pull, rest: distance(left.upper, right.upper) }
   })
+  // Body pull offsets the root and the two child effectors. Segment
+  // lengths and coupling distances still refer to the unshifted pose.
+  if (input.bodyOffset) {
+    if (!input.bodyOffset.every(Number.isFinite)) throw new Error('Invalid Maker IK body offset')
+    root = add(root, input.bodyOffset)
+    for (const thigh of limbs.slice(2)) thigh.upper = add(thigh.upper, input.bodyOffset)
+  }
   function constrain() {
     for (const { left, right, push, pull, rest } of constraints) {
       const delta = subtract(right.upper, left.upper)

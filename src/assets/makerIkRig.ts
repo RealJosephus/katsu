@@ -72,7 +72,20 @@ function readChains(solver: ObjectFields, paths: ReadonlyMap<bigint, string>) {
       joint('effectors[' + (index + 4) + '].bone') !== end
     )
       throw new Error('Unsupported Maker IK limb: ' + i)
-    return { upper, middle, end }
+    const parentField = 'solver.' + mapping + 'parentBone'
+    const shoulder = i < 2 ? joint(mapping + 'parentBone') : null
+    const parent = solver.links.pointers.filter((p) => p.field === parentField)
+    if (
+      weight(mapping + 'weight') !== 1 ||
+      weight(mapping + 'maintainRotationWeight') !== (i < 2 ? 0 : 1) ||
+      (shoulder
+        ? !upper.startsWith(shoulder + '/')
+        : parent.length !== 1 ||
+          parent[0]!.kind !== 'null' ||
+          parent[0]!.type !== 'PPtr<$Transform>')
+    )
+      throw new Error('Unsupported Maker IK mapping: ' + i)
+    return { upper, middle, end, shoulder }
   })
   if (new Set([root, ...limbs.flatMap((l) => [l.upper, l.middle, l.end])]).size !== 13)
     throw new Error('Overlapping Maker IK chains')
@@ -88,7 +101,32 @@ function readChains(solver: ObjectFields, paths: ReadonlyMap<bigint, string>) {
     const push = i < 2 ? Math.fround(1 - stiffness) : weight(field + 'pushElasticity')
     return { a, b, push, pull: weight(field + 'pullElasticity') }
   })
-  return { root, limbs, iterations, links }
+  const spine = 'spineMapping.'
+  const passes = solver.int('solver.' + spine + 'iterations')
+  if (
+    solver.count('solver.' + spine + 'spineBones') !== 4 ||
+    passes < 1 ||
+    passes > 32 ||
+    solver.count('solver.boneMappings') !== 1 ||
+    weight('boneMappings[0].maintainRotationWeight') !== 1 ||
+    ['leftUpperArmBone', 'rightUpperArmBone', 'leftThighBone', 'rightThighBone'].some(
+      (field, i) => joint(spine + field) !== limbs[i]!.upper,
+    ) ||
+    !solver.flag('solver.effectors[0].effectChildNodes', 'UInt8') ||
+    solver.count('solver.effectors[0].childBones') !== 2 ||
+    joint('effectors[0].childBones[0]') !== limbs[2]!.upper ||
+    joint('effectors[0].childBones[1]') !== limbs[3]!.upper
+  )
+    throw new Error('Unsupported Maker IK torso mapping')
+  const bones = Array.from({ length: 4 }, (_, i) => joint(spine + 'spineBones[' + i + ']'))
+  const head = joint('boneMappings[0].bone')
+  const origin = joint('root')
+  const branch = [origin, ...bones, head]
+  if (bones[1] !== root || branch.some((p, i) => i > 0 && !p.startsWith(branch[i - 1]! + '/')))
+    throw new Error('Invalid Maker IK spine')
+  const torso = { bones, head, passes, twist: weight(spine + 'twistWeight') }
+  const pull = { vertical: weight('pullBodyVertical'), horizontal: weight('pullBodyHorizontal') }
+  return { root, limbs, iterations, links, origin, torso, pull }
 }
 
 /** Resolve the original component owner and script on the body prefab.

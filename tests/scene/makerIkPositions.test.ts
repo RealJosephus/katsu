@@ -94,6 +94,24 @@ it('shares a displaced hand with the other chains, pins the final goal and remea
   expect(magnitude(subtract(resized.middle, resized.upper))).toBeCloseTo(2, 5)
 })
 
+it('applies body pull without stretching the unshifted segments', () => {
+  const input = pose()
+  const rounds: MakerIkPositions[] = []
+  const original = solveMakerIkPositions(settings, input)
+  const moved = solveMakerIkPositions(settings, { ...input, bodyOffset: [0, 0.5, 0] }, (r) =>
+    rounds.push(r),
+  )
+  expect(moved.root).not.toEqual(original.root)
+  for (const state of rounds)
+    for (const l of state.limbs) {
+      expect(magnitude(subtract(l.upper, state.root))).toBeCloseTo(Math.sqrt(5), 5)
+      expect(magnitude(subtract(l.middle, l.upper))).toBeCloseTo(1, 5)
+    }
+  expect(() => solveMakerIkPositions(settings, { ...input, bodyOffset: [0, NaN, 0] })).toThrow(
+    'offset',
+  )
+})
+
 it('rejects invalid chain counts, weights, degenerate lengths and unbounded iteration requests', () => {
   const input = pose()
   expect(() => solveMakerIkPositions({ ...settings, iterations: Infinity }, input)).toThrow(

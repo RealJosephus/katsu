@@ -1,5 +1,5 @@
-import type { Quaternion, Vector } from '../assets/transforms'
-import { scale, vector } from './lookMath'
+import { multiplyRotation, type Quaternion, type Vector } from '../assets/transforms'
+import { scale, subtract, vector } from './lookMath'
 
 const f = Math.fround
 
@@ -15,6 +15,59 @@ function divide(v: Vector, length: number) {
 
 function cross([x, y, z]: Vector, [u, v, w]: Vector) {
   return vector(f(y * w) - f(z * v), f(z * u) - f(x * w), f(x * v) - f(y * u))
+}
+
+export function ikProduct(a: Quaternion, b: Quaternion): Quaternion {
+  const [x, y, z, w] = multiplyRotation(a, b)
+  return [f(x), f(y), f(z), f(w)]
+}
+
+function dot(a: Vector, b: Vector) {
+  return f(f(f(a[0] * b[0]) + f(a[1] * b[1])) + f(a[2] * b[2]))
+}
+
+function perpendicular([x, y, z]: Vector): Vector {
+  return Math.abs(z) > Math.SQRT1_2
+    ? divide([0, -z, y], f(Math.sqrt(f(f(y * y) + f(z * z)))))
+    : divide([-y, x, 0], f(Math.sqrt(f(f(x * x) + f(y * y)))))
+}
+
+export function ikTangent(normal: Vector, direction: Vector): Vector {
+  const length = f(Math.sqrt(squared(normal)))
+  const n: Vector = length > 1e-5 ? divide(normal, length) : [1, 0, 0]
+  const tangent = subtract(direction, scale(n, dot(n, direction)))
+  const size = f(Math.sqrt(squared(tangent)))
+  return size > 1e-5 ? divide(tangent, size) : perpendicular(n)
+}
+
+/** Resolve swing and twist separately. For an almost aligned segment
+ * the native shortest-arc rotation is exactly the identity. */
+export function ikFromTo(from: Vector, to: Vector): Quaternion {
+  const a = f(Math.sqrt(squared(from))),
+    b = f(Math.sqrt(squared(to)))
+  if (a < 1e-5 || b < 1e-5) return [0, 0, 0, 1]
+  const u = divide(from, a),
+    v = divide(to, b)
+  const e = dot(u, v)
+  if (e > f(0.999999)) return [0, 0, 0, 1]
+  if (e < f(-0.999999)) {
+    // An antiparallel pair leaves its turn axis ambiguous. Project the
+    // horizontal axis into the source plane, with vertical as its fallback.
+    const tangent: Vector = Math.abs(u[1]) + Math.abs(u[2]) < 1e-5 ? [0, 1, 0] : [1, 0, 0]
+    const axis = cross(u, cross(tangent, u))
+    return [...divide(axis, f(Math.sqrt(squared(axis)))), 0]
+  }
+  const axis = cross(u, v)
+  const [x, y, z] = axis
+  const h = f(f(1 - e) / squared(axis))
+  const xy = f(f(x * y) * h),
+    xz = f(f(x * z) * h),
+    yz = f(f(y * z) * h)
+  return orientation(
+    vector(e + f(f(h * x) * x), xy + z, xz - y),
+    vector(xy - z, e + f(f(h * y) * y), yz + x),
+    vector(xz + y, yz - x, e + f(f(h * z) * z)),
+  )
 }
 
 function orientation(right: Vector, up: Vector, forward: Vector): Quaternion {
@@ -67,7 +120,7 @@ export function ikLookRotation(direction: Vector, hint: Vector): Quaternion {
 
   const [x, y, z] = forward
   const d = f(f(x * x) + f(y * y))
-  if (!d) return z >= 0 ? [0, 0, 0, 1] : [0, 1, 0, 0]
+  if (!d) return z >= 0 ? [0, 0, 0, 1] : [1, 0, 0, 0]
   const h = f(f(1 - z) / d)
   const xy = -f(f(x * y) * h)
   return orientation(
