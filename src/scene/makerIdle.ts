@@ -9,17 +9,8 @@ export type MakerIdleTime = ({ readonly elapsed: Rational } | { readonly normali
   readonly previousLocal?: Float64Array
 }
 
-/** Sample the body Animator before shape corrections, look tracking and IK.
- * Paths are relative to its prefab root, never to the mounted head. */
-export function bindMakerIdle(
-  nodes: readonly MakerNode[],
-  { state, clip, writes }: Pick<MakerIdle, 'state' | 'clip' | 'writes'>,
-) {
-  if (
-    writes.length !== clip.bindings.length ||
-    clip.bindings.some((_, i) => typeof writes[i] !== 'boolean')
-  )
-    throw new Error('Invalid Maker animation write mask')
+/** Both the Animator and IK controls are rooted at the original body prefab. */
+export function makerBodyPaths(nodes: readonly MakerNode[]) {
   const paths = new Map<number, string>()
   const slots = new Map<string, number>()
   for (const [index, node] of nodes.entries()) {
@@ -33,6 +24,20 @@ export function bindMakerIdle(
   }
   if (!slots.has('') || slots.get('') === -1)
     throw new Error('Missing or ambiguous Maker animation root')
+  return slots
+}
+
+/** Sample the body Animator before shape corrections, look tracking and IK. */
+export function bindMakerIdle(
+  nodes: readonly MakerNode[],
+  { state, clip, writes }: Pick<MakerIdle, 'state' | 'clip' | 'writes'>,
+) {
+  if (
+    writes.length !== clip.bindings.length ||
+    clip.bindings.some((_, i) => typeof writes[i] !== 'boolean')
+  )
+    throw new Error('Invalid Maker animation write mask')
+  const slots = makerBodyPaths(nodes)
   const offsets = clip.bindings.map(({ path, channel }) => {
     const index = slots.get(path)
     if (!path || index === undefined || index < 0)

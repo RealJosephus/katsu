@@ -1,4 +1,5 @@
 import type { ShapeTable, ShapeBinding } from '../assets/makerCurves'
+import { makerLerpAngle } from './makerMath'
 
 export type ShapeValues = Float32Array | Float64Array
 export type ShapeFactors = ReadonlyMap<string, Float64Array>
@@ -29,12 +30,7 @@ function evaluate(binding: ShapeBinding, value: number, factors: Float64Array, t
       continue
     }
     if (time === 'single' && !outside) {
-      // LerpAngle first stores the positive remainder, then chooses the
-      // shorter arc. Collapsing the two steps loses the float rounding.
-      const delta = Math.fround(distance)
-      const wrapped = Math.fround(delta - 360 * Math.floor(delta / 360))
-      const step = wrapped > 180 ? Math.fround(wrapped - 360) : wrapped
-      factors[axis] = Math.fround(from + step * fraction)
+      factors[axis] = makerLerpAngle(from, keys[right + axis]!, fraction)
       continue
     }
     const step = distance - 360 * Math.floor(distance / 360 + 0.5)

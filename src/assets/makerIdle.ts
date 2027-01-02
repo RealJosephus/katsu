@@ -3,6 +3,7 @@ import { assertOrigin, type ByteSource } from '../io/source'
 import { readTransformClip, type TransformClip } from './animationClip'
 import { defaultAnimatorMotion, readAnimatorController, readAnimatorRig } from './animator'
 import { openSerializedBundle, resolveBundleObject } from './bundleObject'
+import { readMakerIkRig } from './makerIkRig'
 import { parseMakerMotionIk, selectMakerMotionIk } from './makerMotionIk'
 import { readObjectFields, type ObjectFields } from './objectFields'
 import { createRigReader } from './rig'
@@ -32,7 +33,7 @@ export function makerAnimationPaths(
     paths.set(hash, path)
   }
   if (!hierarchy.size) throw new Error('Missing Maker animation hierarchy')
-  return { paths, present }
+  return { paths, present, hierarchy }
 }
 
 async function bodyRig(base: ByteSource, decode: UnityDecoder, signal?: AbortSignal) {
@@ -56,10 +57,14 @@ async function bodyRig(base: ByteSource, decode: UnityDecoder, signal?: AbortSig
       hierarchy.nodes.get(rig.transformId)?.name !== 'p_cf_body_bone'
     )
       throw new Error('Mismatched Maker body Animator')
+    const mapping = makerAnimationPaths(hierarchy.nodes.values(), rig.paths)
+    const ik = await readMakerIkRig(stream, file, hierarchy, mapping.hierarchy, signal)
     return {
       range: rig.range,
       avatarId: rig.avatarId,
-      ...makerAnimationPaths(hierarchy.nodes.values(), rig.paths),
+      ik,
+      paths: mapping.paths,
+      present: mapping.present,
     }
   } finally {
     stream.clearCache()
@@ -165,7 +170,7 @@ export async function readMakerIdle(
       clip,
       ik: { ...ik, range: data.links.range },
       writes: channels.finish(),
-      body: { range: rig.range, avatarId: rig.avatarId },
+      body: { range: rig.range, avatarId: rig.avatarId, ik: rig.ik },
     }
   } finally {
     stream.clearCache()

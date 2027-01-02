@@ -1,6 +1,8 @@
 import type { MakerCurves } from '../assets/makerCurves'
 import type { MakerIdle } from '../assets/makerIdle'
 import { multiplyRotation, transformMatrix, type Quaternion } from '../assets/transforms'
+import { assertOrigin } from '../io/source'
+import { bindMakerIkTargets } from './makerIkTargets'
 import { bindMakerProportions, type MakerProportions } from './makerProportions'
 import { bindMakerIdle, type MakerIdleTime } from './makerIdle'
 import { makerEuler } from './makerRotation'
@@ -178,7 +180,13 @@ export function createMakerPose(
     return offsets.get(name)
   }
   const source = proportions && bindMakerProportions(nodes, curves.body, proportions)
-  const animate = proportions?.idle && bindMakerIdle(nodes, proportions.idle)
+  const idle = proportions?.idle
+  if (idle) {
+    assertOrigin(idle.ik.range, idle.state.range)
+    assertOrigin(idle.body.ik.range, idle.body.range)
+  }
+  const animate = idle && bindMakerIdle(nodes, idle)
+  const track = idle && bindMakerIkTargets(nodes, idle.body.ik, idle.ik)
   const seen = new Set<string>()
   const drives = calibration
     .map((response) => {
@@ -228,6 +236,7 @@ export function createMakerPose(
     }
     if (source) source.apply(body, local, values)
     else calibratedCompounds(body, offsets, local)
+    track?.(local, values)
     const world: Float64Array[] = []
     for (const [i, node] of nodes.entries()) {
       const k = 10 * i
