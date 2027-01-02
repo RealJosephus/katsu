@@ -2,6 +2,8 @@ import type { MakerCurves } from '../assets/makerCurves'
 import type { MakerIdle } from '../assets/makerIdle'
 import { multiplyRotation, transformMatrix, type Quaternion } from '../assets/transforms'
 import { assertOrigin } from '../io/source'
+import { bindMakerBodyDynamics, type MakerDynamicsState } from './makerBodyDynamics'
+import type { MakerDynamicControls } from './makerDynamicProfiles'
 import { bindMakerBodyIk, type MakerIkReach } from './makerBodyIk'
 import { bindMakerIkTargets } from './makerIkTargets'
 import { bindMakerProportions, type MakerProportions } from './makerProportions'
@@ -162,6 +164,15 @@ export type MakerPoseTime = MakerIdleTime &
   (
     | { readonly stage?: 'beforeIk' }
     | { readonly stage: 'afterIk'; readonly previousReach?: MakerIkReach }
+    | {
+        readonly stage: 'frameEnd'
+        /** Elapsed seconds since the last frame, independent of the clip phase. */
+        readonly seconds: number
+        readonly controls: MakerDynamicControls
+        readonly previousReach?: MakerIkReach
+        /** Omit on initial bind, rebind or seek. */
+        readonly previousDynamics?: MakerDynamicsState
+      }
   )
 
 /** Bind by unambiguous node name once. Neutral transforms and control
@@ -197,6 +208,7 @@ export function createMakerPose(
   const animate = idle && bindMakerIdle(nodes, idle)
   const track = idle && bindMakerIkTargets(nodes, idle.body.ik, idle.ik)
   const solve = idle && bindMakerBodyIk(nodes, idle.body.ik, idle.ik)
+  const simulate = idle && bindMakerBodyDynamics(nodes, idle.body, proportions!.sex)
   const seen = new Set<string>()
   const drives = calibration
     .map((response) => {
@@ -247,7 +259,16 @@ export function createMakerPose(
     if (source) source.apply(body, local, values)
     else calibratedCompounds(body, offsets, local)
     track?.(local, values)
-    const reach = time?.stage === 'afterIk' ? solve!(local, time.previousReach) : undefined
+    const reach =
+      time?.stage === 'afterIk' || time?.stage === 'frameEnd'
+        ? solve!(local, time.previousReach)
+        : undefined
+    let dynamics: MakerDynamicsState | undefined
+    if (time?.stage === 'frameEnd') {
+      if (Math.fround(time.controls.size) !== Math.fround(values[4]!))
+        throw new Error('Mismatched Maker dynamics size')
+      dynamics = simulate!(local, time.controls, time.seconds, time.previousDynamics)
+    }
     const world: Float64Array[] = []
     for (const [i, node] of nodes.entries()) {
       const k = 10 * i
@@ -259,6 +280,6 @@ export function createMakerPose(
       local.set(unit, k + 3)
       world.push(makerMatrix(node, local, i, world))
     }
-    return { local, world, reach }
+    return { local, world, reach, dynamics }
   }
 }

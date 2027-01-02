@@ -38,8 +38,10 @@ function turn([x, y, z, w]: Quaternion, [i, j, k]: Vector): Vector {
 // single Newton step. One rounding unit in hip height affects shoulder swing.
 function reciprocal(value: number) {
   const n = f(value)
-  if (n === 1 || n === -1) return n
   const exponent = 2 ** Math.floor(Math.log2(Math.abs(n)))
+  // A power-of-two scale is inverted exactly, including on a single
+  // axis of a nonuniform transform.
+  if (Math.abs(n) === exponent) return 1 / n
   const midpoint = (Math.floor((Math.abs(n) / exponent) * 2048) + 0.5) / 2048
   const estimate = (Math.sign(n) * Math.round(8192 / midpoint)) / 8192 / exponent
   return f(2 * estimate - f(f(estimate * n) * estimate))
@@ -66,8 +68,7 @@ export function ikSpace(nodes: readonly MakerNode[], local: Float64Array) {
     for (let i = index; i !== -1; i = parent(i)) q = compose(rotation(i * 10), q)
     return q
   }
-  function worldPosition(index: number) {
-    let v: Vector = [0, 0, 0]
+  function worldPoint(index: number, v: Vector) {
     for (let i = index; i !== -1; i = parent(i)) {
       const k = i * 10
       const scaled = vector(
@@ -79,6 +80,14 @@ export function ikSpace(nodes: readonly MakerNode[], local: Float64Array) {
     }
     return v
   }
+  function worldPosition(index: number) {
+    return worldPoint(index, [0, 0, 0])
+  }
+  // Combining rotations first changes the shortest-arc decision near alignment.
+  function worldDirection(index: number, direction: Vector) {
+    for (let i = index; i !== -1; i = parent(i)) direction = turn(rotation(i * 10), direction)
+    return direction
+  }
   function chain(index: number) {
     const ancestors: number[] = []
     for (let i = parent(index); i !== -1; i = parent(i)) ancestors.push(i * 10)
@@ -89,8 +98,9 @@ export function ikSpace(nodes: readonly MakerNode[], local: Float64Array) {
     for (let j = ancestors.length - 1; j >= 0; j--) q = compose(inverse(rotation(ancestors[j]!)), q)
     local.set(transformRotation(q), index * 10 + 3)
   }
-  function setPosition(index: number, v: Vector) {
-    const ancestors = chain(index)
+  function inversePoint(index: number, v: Vector) {
+    if (index === -1) return v
+    const ancestors = [index * 10, ...chain(index)]
     for (let j = ancestors.length - 1; j >= 0; j--) {
       const k = ancestors[j]!
       const r = turn(inverse(rotation(k)), subtract(v, translation(k)))
@@ -101,9 +111,20 @@ export function ikSpace(nodes: readonly MakerNode[], local: Float64Array) {
       )
     }
     if (!v.every(Number.isFinite)) throw new Error('Invalid Maker IK position or scale')
-    local.set(v, index * 10)
+    return v
   }
-  return { worldRotation, worldPosition, setRotation, setPosition }
+  function setPosition(index: number, v: Vector) {
+    local.set(inversePoint(parent(index), v), index * 10)
+  }
+  return {
+    worldRotation,
+    worldPosition,
+    worldPoint,
+    worldDirection,
+    inversePoint,
+    setRotation,
+    setPosition,
+  }
 }
 
 export type IkSpace = ReturnType<typeof ikSpace>
