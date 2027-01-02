@@ -55,23 +55,51 @@ export function nextMakerFrame(
   return { normalized, seconds, neckTime, refreshBust, body, widthLast }
 }
 
-/** Bind one actor. An Animator rebind returns to the original binding
- * while the IK and particle histories continue. Reset starts a new entry. */
-export function createMakerPlayback(
-  nodes: readonly MakerNode[],
-  curves: MakerCurves,
-  proportions: MakerProportions & { readonly idle: MakerIdle },
-) {
-  const { idle } = proportions
-  const pose = createMakerPose(nodes, curves, [], proportions)
-  let history:
-    | { frame: Frame; local: Float64Array; reach: MakerIkReach; dynamics: MakerDynamicsState }
-    | undefined
+type Binding = MakerProportions & { readonly idle: MakerIdle }
 
-  function advance(input: MakerPlaybackInput, step: MakerPlaybackStep) {
+interface History {
+  readonly frame: Frame
+  readonly local: Float64Array
+  readonly reach: MakerIkReach
+  readonly dynamics: MakerDynamicsState
+}
+
+class MakerPlayback {
+  readonly pose: ReturnType<typeof createMakerPose>
+  readonly #binding: Binding
+  readonly #length: number
+  #history: History | undefined
+
+  constructor(nodes: readonly MakerNode[], curves: MakerCurves, binding: Binding) {
+    this.pose = createMakerPose(nodes, curves, [], binding)
+    this.#binding = binding
+    this.#length = nodes.length * 10
+  }
+
+  /** A head replacement keeps the registered skeleton and its body
+   * controllers. The appended face renderers may have a different count. */
+  continueFrom(previous: MakerPlayback) {
+    const { body, idle, sex } = this.#binding
+    if (
+      this.#history ||
+      previous.#binding.body !== body ||
+      previous.#binding.idle !== idle ||
+      previous.#binding.sex !== sex
+    )
+      throw new Error('Incompatible Maker playback history')
+    const source = previous.#history
+    if (!source) return
+    const local = new Float64Array(this.#length)
+    local.set(source.local.subarray(0, body.nodeCount * 10))
+    this.#history = { ...source, local }
+  }
+
+  advance(input: MakerPlaybackInput, step: MakerPlaybackStep) {
+    const history = this.#history
+    const { idle } = this.#binding
     const frame = nextMakerFrame(idle, idle.body.neck.duration, input, step, history?.frame)
     const { normalized, seconds, neckTime, refreshBust } = frame
-    const { local, world, reach, dynamics } = pose(input.values, input.widthLast, {
+    const { local, world, reach, dynamics } = this.pose(input.values, input.widthLast, {
       stage: 'frameEnd',
       normalized,
       seconds,
@@ -86,11 +114,20 @@ export function createMakerPlayback(
     })
     // Publish only after every controller and world matrix succeeded.
     // Consumers can modify their copy for downstream look controllers.
-    history = { frame, local: local.slice(), reach: reach!, dynamics: dynamics! }
+    this.#history = { frame, local: local.slice(), reach: reach!, dynamics: dynamics! }
     return { normalized, seconds, local, world }
   }
-  function reset() {
-    history = undefined
+  reset() {
+    this.#history = undefined
   }
-  return { pose, advance, reset }
+}
+
+/** Bind one actor. An Animator rebind returns to the original binding
+ * while the IK and particle histories continue. Reset starts a new entry. */
+export function createMakerPlayback(
+  nodes: readonly MakerNode[],
+  curves: MakerCurves,
+  binding: Binding,
+) {
+  return new MakerPlayback(nodes, curves, binding)
 }

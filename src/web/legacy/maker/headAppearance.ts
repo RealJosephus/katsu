@@ -1,5 +1,5 @@
 import type { MakerIdle } from '../../../assets/makerIdle'
-import type { Workspace } from '../../../document/workspace'
+import type { Asset, Workspace } from '../../../document/workspace'
 import {
   makerBustStatus,
   makerDynamicState,
@@ -12,6 +12,7 @@ import { bindPupilControls } from '../../../document/makerPupils'
 import { bindSkinColors } from '../../../document/makerSkinColors'
 import { bindSkinLighting } from '../../../document/makerSkinLighting'
 import { bindMakerBodyTongue } from '../../../scene/makerBodyTongue'
+import { bindMakerBodySkin } from '../../../scene/makerBodySkin'
 import { makerLoadedBustMask } from '../../../scene/makerBustShape'
 import type { MakerLineSettings } from '../../../scene/makerEyeLight'
 import type { EyeRates } from '../../../scene/makerGaze'
@@ -30,7 +31,7 @@ import {
   bindMakerSpecialEyes,
   bindMakerTears,
   loadMakerAppearanceLists,
-  loadMakerBodyTongue,
+  loadMakerBodyRig,
   loadMakerCurves,
   loadMakerEyes,
   loadMakerFaceLayerLists,
@@ -109,15 +110,26 @@ export async function loadMakerHeadLibrary(
   const template = await loadMakerFaceTemplate(file('chara/mm_base.unity3d'), compressed, lifetime)
   const details = await loadMakerSkinDetails(catalog, archives, compressed, lifetime)
   const pending = new WeakMap<Workspace, AbortController>()
-  const tongues = new Map<0 | 1, ReturnType<typeof bindMakerBodyTongue>>()
+  type Actor = ReturnType<typeof createMakerPlayback>
+  const active = new WeakMap<Workspace, { id: string; asset: Asset; actor: Actor }>()
+  const bodies = new Map<
+    0 | 1,
+    {
+      tongue: ReturnType<typeof bindMakerBodyTongue>
+      skin: ReturnType<typeof bindMakerBodySkin>
+    }
+  >()
 
-  async function bodyTongue(sex: 0 | 1, signal: AbortSignal) {
-    const known = tongues.get(sex)
+  async function bodyRig(sex: 0 | 1, signal: AbortSignal) {
+    const known = bodies.get(sex)
     if (known) return known
-    const source = await loadMakerBodyTongue(base, sex, compressed, signal)
-    const mesh = bindMakerBodyTongue(source, skeleton)
-    tongues.set(sex, mesh)
-    return mesh
+    const source = await loadMakerBodyRig(base, sex, compressed, signal)
+    const rig = {
+      tongue: bindMakerBodyTongue(source.tongue, skeleton),
+      skin: bindMakerBodySkin(source.skin, skeleton),
+    }
+    bodies.set(sex, rig)
+    return rig
   }
 
   function choice(id: number) {
@@ -231,7 +243,8 @@ export async function loadMakerHeadLibrary(
     )
     if (asset.makerSex === undefined) throw new Error('Missing Maker body selection')
     const tongue = { head: slots.tongue, body: meshes.length }
-    meshes.push(await bodyTongue(asset.makerSex, signal))
+    const rigBody = await bodyRig(asset.makerSex, signal)
+    meshes.push(rigBody.tongue)
     check()
     const face = {
       data: rig.face,
@@ -250,29 +263,66 @@ export async function loadMakerHeadLibrary(
     }
     const actor = idle && createMakerPlayback(head.nodes, curves, { ...proportions, idle })
     const headPose = actor?.pose ?? createMakerPose(head.nodes, curves, [], proportions)
+    const id = selection.selected.id
+    const previous = active.get(workspace)
+    let resume =
+      action.kind === 'change' &&
+      previous?.id === id &&
+      previous.asset === workspace.selected?.asset
+        ? previous.actor
+        : undefined
+    let committed = false
+    let geometry: ReturnType<typeof rigBody.skin.sample> | undefined
+    let lastSize: number | undefined
     const playback = actor && {
-      advance(step: MakerPlaybackStep, current: MakerSelection = selection) {
+      advance(
+        step: MakerPlaybackStep,
+        current: MakerSelection = committed ? workspace : selection,
+      ) {
         lifetime.throwIfAborted()
-        if (current.selected?.id !== selection.selected.id || current.selected.asset !== asset)
-          throw new Error('Mismatched Maker playback selection')
-        return actor.advance(
-          { ...makerShapeState(current), controls: makerDynamicState(current) },
-          step,
+        if (!committed) check()
+        if (
+          (committed && active.get(workspace)?.actor !== actor) ||
+          current.selected?.id !== id ||
+          current.selected.asset !== asset
         )
+          throw new Error('Mismatched Maker playback selection')
+        // The live actor can keep advancing during asynchronous preparation.
+        // Copy its latest completed step only when the replacement starts.
+        if (resume) {
+          actor.continueFrom(resume)
+          resume = undefined
+        }
+        const controls = makerDynamicState(current)
+        const frame = actor.advance({ ...makerShapeState(current), controls }, step)
+        const size = Math.fround(controls.size)
+        if (!geometry || lastSize !== size) {
+          geometry = rigBody.skin.sample(size)
+          lastSize = size
+        }
+        return { ...frame, body: geometry }
       },
-      reset: actor.reset,
+      reset() {
+        resume = undefined
+        actor.reset()
+      },
     }
     return {
       asset,
       selection,
       changed: candidate.changed,
-      commit: candidate.commit,
+      commit() {
+        candidate.commit()
+        committed = true
+        if (actor) active.set(workspace, { id, asset, actor })
+      },
       shape,
       expression,
       state,
       head,
       curves,
       headPose,
+      bodySkin: rigBody.skin,
       playback,
       meshes,
       face,
