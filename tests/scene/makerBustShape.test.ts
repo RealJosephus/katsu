@@ -28,6 +28,13 @@ it('shares depth correction but applies separate position and yaw', () => {
   constant('hit_bust_shape2', 6, 0.75)
   const pose = createMakerPose(nodes, curves, [], { body, sex: 1 })
   const { local } = pose(values)
+  // The Transform stores a single-precision quaternion before the final
+  // pose normalization. Use the two native yaw pairs at 20 and 30 degrees.
+  function expectYaw(bone: number[], y: number, w: number) {
+    const length = Math.hypot(f(y), f(w))
+    expect(bone[4]).toBeCloseTo(f(y) / length, 12)
+    expect(bone[6]).toBeCloseTo(f(w) / length, 12)
+  }
   for (const [side, sign] of [
     ['L', 1],
     ['R', -1],
@@ -35,11 +42,11 @@ it('shares depth correction but applies separate position and yaw', () => {
     const read = (name: string) => transform(local, name + '_' + side)
     expect(read('s_bust00').slice(0, 3)).toEqual([0, 0.5, 0.375])
     expect(read('d_bust01')[0]).toBe(sign === 1 ? 0.25 : -0.5)
-    expect(read('d_bust01')[4]).toBeCloseTo(Math.sin(Math.PI / 18), 12)
+    expectYaw(read('d_bust01'), 0.1736482, 0.9848078)
     expect(read('d_bust02')[2]).toBe(0.5)
     expect(read('d_bust03')[2]).toBe(0.25)
     expect(read('s_bust01')[0]).toBe(sign * 0.125)
-    expect(read('s_bust01')[4]).toBeCloseTo(sign * Math.sin(Math.PI / 12), 12)
+    expectYaw(read('s_bust01'), sign * 0.258819073, 0.9659259)
     expect(read('s_bust01').slice(7)).toEqual([1, 1, 4])
     expect(read('s_bust02').slice(7)).toEqual([2, 3, 1])
     expect(read('s_bust03').slice(7)).toEqual([2, 3, 1])
