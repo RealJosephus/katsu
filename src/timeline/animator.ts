@@ -34,6 +34,29 @@ export function binary32(value: number) {
 }
 
 const f = Math.fround
+
+export interface AnimatorClock {
+  readonly duration: number
+  readonly stateSpeed: number
+}
+
+/** Native playback keeps whole loops in the accumulator. Multiply the
+ * two rates before scaling the interval, even when a step rounds away. */
+export function advanceAnimator(
+  clock: AnimatorClock,
+  phase: number,
+  speed: number,
+  seconds: number,
+) {
+  const duration = f(clock.duration)
+  if (!(duration > 0 && Number.isFinite(duration)) || seconds < 0)
+    throw new RangeError('Invalid Animator interval')
+  const rate = f(f(clock.stateSpeed) * f(speed))
+  const next = f(f(phase) + f(f(f(seconds) * rate) / duration))
+  if (!Number.isFinite(next)) throw new RangeError('Invalid Animator phase')
+  return next
+}
+
 function streamed(keys: readonly StreamKey[], time: number, single: boolean) {
   let lo = 0,
     hi = keys.length

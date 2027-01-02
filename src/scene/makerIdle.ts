@@ -1,5 +1,5 @@
 import type { MakerIdle } from '../assets/makerIdle'
-import { animatorSampler } from '../timeline/animator'
+import { advanceAnimator, animatorSampler } from '../timeline/animator'
 import type { Rational } from '../timeline/time'
 import type { MakerNode } from './makerPose'
 
@@ -7,6 +7,36 @@ import type { MakerNode } from './makerPose'
  * Bind, seek and replay start from all of the clip's channels. */
 export type MakerIdleTime = ({ readonly elapsed: Rational } | { readonly normalized: number }) & {
   readonly previousLocal?: Float64Array
+}
+
+export interface MakerIdleStep {
+  /** Scaled frame delta shared with the late controllers. */
+  readonly seconds: number
+  /** Animator speed applies only to the clip. */
+  readonly speed?: number
+  readonly action?: 'rebind' | { readonly play: number }
+}
+
+/** Play selects an exact phase for this update. Binding the controller
+ * instead starts at zero and consumes the first interval immediately. */
+export function advanceMakerIdle(
+  { state, clip }: Pick<MakerIdle, 'state' | 'clip'>,
+  { seconds, speed = 1, action }: MakerIdleStep,
+  previous = 0,
+) {
+  const clock = { duration: clip.end - clip.start, stateSpeed: state.speed }
+  if (
+    speed < 0 ||
+    !Number.isFinite(Math.fround(speed)) ||
+    seconds < 0 ||
+    !Number.isFinite(Math.fround(seconds))
+  )
+    throw new RangeError('Invalid Maker Animator step')
+  const play = action !== undefined && action !== 'rebind'
+  const start = play ? action.play : action === 'rebind' ? 0 : previous
+  if (start < 0) throw new RangeError('Invalid Maker Animator phase')
+  const normalized = advanceAnimator(clock, start, speed, play ? 0 : seconds)
+  return { normalized, seconds: Math.fround(seconds) }
 }
 
 /** Both the Animator and IK controls are rooted at the original body prefab. */

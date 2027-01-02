@@ -1,39 +1,21 @@
+import { advanceAnimator as advanceStudioAnimator, type AnimatorClock } from './animator'
 import { createMotion, type MotionTrack } from './motion'
 import type { Mix } from './playback'
 import type { Property } from './property'
 import type { StudioSceneStep } from './studioScenePlayback'
 import { compareTime, type Rational } from './time'
 
-const f = Math.fround
+export { advanceStudioAnimator }
 
-export interface StudioAnimator {
+export interface StudioAnimator extends AnimatorClock {
   readonly normalizedTime: number
   readonly speed: number
-  readonly stateSpeed: number
-  readonly duration: number
 }
 
 export interface StudioAnimatorBinding {
   readonly animator: StudioAnimator
   /** A null phase reads the prefab before the first Animator update. */
   readonly sample: (phase: number | null) => Property
-}
-
-/** Preserve the order of the native state and instance speed multiplications.
- * Keep whole loops in the accumulator, including when a small step rounds away. */
-export function advanceStudioAnimator(
-  animator: Pick<StudioAnimator, 'duration' | 'stateSpeed'>,
-  phase: number,
-  speed: number,
-  seconds: number,
-) {
-  const duration = f(animator.duration)
-  if (!(duration > 0 && Number.isFinite(duration)) || seconds < 0)
-    throw new RangeError('Invalid Studio Animator interval')
-  const rate = f(f(animator.stateSpeed) * f(speed))
-  const next = f(f(phase) + f(f(f(seconds) * rate) / duration))
-  if (!Number.isFinite(next)) throw new RangeError('Invalid Studio Animator phase')
-  return next
 }
 
 // All item channels and phases in a frame share the same project cursor.

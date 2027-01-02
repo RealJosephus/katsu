@@ -10,7 +10,7 @@ import { makerAnimationPaths, makerIdleWrites } from '../../src/assets/makerIdle
 import { readSerializedFile } from '../../src/assets/serialized'
 import { crc32 } from '../../src/io/crc32'
 import { memorySource } from '../../src/io/source'
-import { bindMakerIdle } from '../../src/scene/makerIdle'
+import { advanceMakerIdle, bindMakerIdle } from '../../src/scene/makerIdle'
 import { animationId, animatorFile } from '../fixtures/animator'
 
 const local = Float32Array.of(0, 0, 0, 0, 0, 0, 1, 1, 1, 1)
@@ -103,6 +103,42 @@ it('animates only the relative body path, preserving sibling transforms across s
   apply(out, { elapsed: { numerator: 1n, denominator: 1n } })
   expect(out).toEqual(middle)
   expect(() => apply(out.subarray(1), { normalized: 0 })).toThrow('buffer')
+})
+
+it('keeps the native loop count separate from the sampled pose and the particle clock', async () => {
+  const idle = await motion()
+  const sample = bindMakerIdle(nodes, idle)
+  let phase = 0
+  for (let i = 0; i < 1000; i++)
+    phase = advanceMakerIdle(idle, { seconds: 1 / 30 }, phase).normalized
+  expect(phase).toBe(16.666584014892578)
+  const held = advanceMakerIdle(idle, { seconds: 0.1, speed: 0 }, phase)
+  expect(held).toEqual({ normalized: phase, seconds: Math.fround(0.1) })
+  expect(advanceMakerIdle(idle, { seconds: 0, speed: 2 }, phase)).toEqual({
+    normalized: phase,
+    seconds: 0,
+  })
+  const first = advanceMakerIdle(idle, { seconds: 0.25, speed: 2 })
+  expect(first).toEqual({ normalized: 0.25, seconds: 0.25 })
+  expect(advanceMakerIdle(idle, { seconds: 0.25, speed: 2, action: 'rebind' }, phase)).toEqual(
+    first,
+  )
+  const played = advanceMakerIdle(idle, { seconds: 0.25, action: { play: 8.5 } }, phase)
+  expect(played).toEqual({ normalized: 8.5, seconds: 0.25 })
+  const local = new Float64Array(40)
+  sample(local, played)
+  expect(local[20]).toBe(0.5)
+  expect(advanceMakerIdle(idle, { seconds: 0.25 }, played.normalized).normalized).toBe(8.625)
+})
+
+it('rejects invalid deltas even when selecting a phase without advancing the clip', async () => {
+  const idle = await motion()
+  for (const invalid of [-1, NaN, Infinity, 1e40]) {
+    expect(() => advanceMakerIdle(idle, { seconds: invalid, action: { play: 0 } })).toThrow()
+    expect(() => advanceMakerIdle(idle, { seconds: 0, speed: invalid })).toThrow()
+    expect(() => advanceMakerIdle(idle, { seconds: 1, action: { play: invalid } })).toThrow()
+    expect(() => advanceMakerIdle(idle, { seconds: 0 }, invalid)).toThrow()
+  }
 })
 
 it('rounds each cubic operation and normalizes at both animation and transform writes', async () => {

@@ -50,7 +50,12 @@ export type { MakerIdle } from '../../assets/makerIdle'
 export { bindMakerBodyIk, type MakerIkReach } from '../../scene/makerBodyIk'
 export { bindMakerBodyDynamics, type MakerDynamicsState } from '../../scene/makerBodyDynamics'
 export type { MakerPoseTime } from '../../scene/makerPose'
-export { bindMakerIdle, type MakerIdleTime } from '../../scene/makerIdle'
+export {
+  advanceMakerIdle,
+  bindMakerIdle,
+  type MakerIdleStep,
+  type MakerIdleTime,
+} from '../../scene/makerIdle'
 export { bindMakerFaceLines } from '../../scene/makerFaceLines'
 export { makerFaceSource } from '../../scene/makerFaceBase'
 export { bindMakerHeadSkin } from '../../scene/makerHeadSkin'
