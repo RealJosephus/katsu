@@ -7,7 +7,11 @@ import type { UnityDecoder } from './unity'
 
 const signature = { field: 'neckTypeStates', type: 'NeckTypeStateVer2', script: 'NeckLookCalcVer2' }
 
-async function resolveNeck(stream: ByteSource, file: SerializedFile, signal?: AbortSignal) {
+export async function resolveMakerNeck(
+  stream: ByteSource,
+  file: SerializedFile,
+  signal?: AbortSignal,
+) {
   const candidates = controllerCandidates(file, signature)
   if (!candidates.length || candidates.length > 16)
     throw new Error('Invalid Maker neck controller count')
@@ -136,7 +140,7 @@ async function resolveNeck(stream: ByteSource, file: SerializedFile, signal?: Ab
 }
 
 export function readMakerNeck(source: ByteSource, decode: UnityDecoder, signal?: AbortSignal) {
-  return readControllerArchive(source, decode, resolveNeck, signal)
+  return readControllerArchive(source, decode, resolveMakerNeck, signal)
 }
 
 export type MakerNeckRig = Awaited<ReturnType<typeof readMakerNeck>>

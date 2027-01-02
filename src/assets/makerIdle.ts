@@ -7,6 +7,7 @@ import { makerComponentReader } from './makerComponents'
 import { readMakerDynamics } from './makerDynamics'
 import { readMakerIkRig } from './makerIkRig'
 import { parseMakerMotionIk, selectMakerMotionIk } from './makerMotionIk'
+import { resolveMakerNeck } from './makerNeck'
 import { readObjectFields, type ObjectFields } from './objectFields'
 import { createRigReader } from './rig'
 import type { UnityDecoder } from './unity'
@@ -66,11 +67,20 @@ async function bodyRig(base: ByteSource, decode: UnityDecoder, signal?: AbortSig
     const ownerScripts = await components(root)
     const ik = await readMakerIkRig(components, ownerScripts, hierarchy, mapping.hierarchy)
     const dynamics = readMakerDynamics(ownerScripts.all('DynamicBone_Ver02'), mapping.hierarchy)
+    const neck = await resolveMakerNeck(stream, file, signal)
+    if (
+      neck.states[0]?.lookType !== 3 ||
+      neck.states[3]?.lookType !== 0 ||
+      mapping.hierarchy.get(neck.neck.id) !== ik.chains.torso.bones[3] ||
+      mapping.hierarchy.get(neck.head.id) !== ik.chains.torso.head
+    )
+      throw new Error('Mismatched Maker idle neck controller')
     return {
       range: rig.range,
       avatarId: rig.avatarId,
       ik,
       dynamics,
+      neck,
       paths: mapping.paths,
       present: mapping.present,
     }
@@ -178,7 +188,13 @@ export async function readMakerIdle(
       clip,
       ik: { ...ik, range: data.links.range },
       writes: channels.finish(),
-      body: { range: rig.range, avatarId: rig.avatarId, ik: rig.ik, dynamics: rig.dynamics },
+      body: {
+        range: rig.range,
+        avatarId: rig.avatarId,
+        ik: rig.ik,
+        dynamics: rig.dynamics,
+        neck: rig.neck,
+      },
     }
   } finally {
     stream.clearCache()

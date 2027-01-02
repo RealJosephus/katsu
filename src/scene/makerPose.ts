@@ -7,7 +7,7 @@ import type { MakerDynamicControls } from './makerDynamicProfiles'
 import { bindMakerBodyIk, type MakerIkReach } from './makerBodyIk'
 import { bindMakerIkTargets } from './makerIkTargets'
 import { bindMakerProportions, type MakerProportions } from './makerProportions'
-import { bindMakerIdle, type MakerIdleTime } from './makerIdle'
+import { bindMakerEntryNeck, bindMakerIdle, type MakerIdleTime } from './makerIdle'
 import { makerEuler } from './makerRotation'
 import { shapeInterval, shapeSampler, type ShapeFactors, type ShapeValues } from './shapeCurves'
 
@@ -174,6 +174,8 @@ export type MakerPoseTime = MakerIdleTime &
         readonly previousDynamics?: MakerDynamicsState
         /** Refresh offsets before IK on character entry and body updates. */
         readonly refreshBust?: boolean
+        /** Omit for an already active animation or a separate look controller. */
+        readonly neckTime?: 'initial' | number
       }
   )
 
@@ -208,6 +210,7 @@ export function createMakerPose(
     assertOrigin(idle.body.ik.range, idle.body.range)
   }
   const animate = idle && bindMakerIdle(nodes, idle)
+  const neck = idle && bindMakerEntryNeck(nodes, idle.body.neck)
   const track = idle && bindMakerIkTargets(nodes, idle.body.ik, idle.ik)
   const solve = idle && bindMakerBodyIk(nodes, idle.body.ik, idle.ik)
   const simulate = idle && bindMakerBodyDynamics(nodes, idle.body, proportions!.sex)
@@ -273,8 +276,10 @@ export function createMakerPose(
       time?.stage === 'afterIk' || time?.stage === 'frameEnd'
         ? solve!(local, time.previousReach)
         : undefined
-    if (time?.stage === 'frameEnd')
+    if (time?.stage === 'frameEnd') {
       dynamics = simulate!(local, time.controls, time.seconds, dynamics)
+      if (time.neckTime !== undefined) neck!(local, time.neckTime, time.seconds)
+    }
     const world: Float64Array[] = []
     for (const [i, node] of nodes.entries()) {
       const k = 10 * i

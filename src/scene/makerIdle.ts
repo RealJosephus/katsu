@@ -1,7 +1,12 @@
 import type { MakerIdle } from '../assets/makerIdle'
+import type { MakerNeckRig } from '../assets/makerNeck'
+import type { Quaternion } from '../assets/transforms'
 import { advanceAnimator, animatorSampler } from '../timeline/animator'
+import { studioCurve } from '../timeline/studioCurve'
 import type { Rational } from '../timeline/time'
+import { clamp } from './lookMath'
 import type { MakerNode } from './makerPose'
+import { blendTurn } from './neckLook'
 
 /** Supply the previous frame only when continuing the same bound character.
  * Bind, seek and replay start from all of the clip's channels. */
@@ -55,6 +60,39 @@ export function makerBodyPaths(nodes: readonly MakerNode[]) {
   if (!slots.has('') || slots.get('') === -1)
     throw new Error('Missing or ambiguous Maker animation root')
   return slots
+}
+
+/** Entry starts with the fixed neck mode. The switch to animation on
+ * the following update blends both post-IK rotations from identity. */
+export function bindMakerEntryNeck(
+  nodes: readonly MakerNode[],
+  rig: Pick<MakerNeckRig, 'neck' | 'head' | 'curve' | 'duration'>,
+) {
+  const paths = makerBodyPaths(nodes)
+  function resolve(path: readonly string[]) {
+    const index = paths.get(path.slice(1).join('/'))
+    if (path[0] !== 'p_cf_body_bone' || path.length < 2 || index === undefined || index < 0)
+      throw new Error('Unmatched Maker neck joint')
+    return index
+  }
+  const neck = resolve(rig.neck.path)
+  const head = resolve(rig.head.path)
+  if (nodes[head]!.parent !== neck || !(rig.duration > 0) || !Number.isFinite(rig.duration))
+    throw new Error('Invalid Maker neck transition')
+  const transition = studioCurve(rig.curve)
+  const fixed: Quaternion = [0, 0, 0, 1]
+  const offsets = [neck * 10 + 3, head * 10 + 3]
+  return (local: Float64Array, elapsed: 'initial' | number, seconds: number) => {
+    if (elapsed !== 'initial' && (!Number.isFinite(elapsed) || elapsed < 0))
+      throw new RangeError('Invalid Maker neck time')
+    if (seconds === 0) return
+    const t = elapsed === 'initial' ? 0 : clamp(transition(Math.fround(elapsed / rig.duration)))
+    if (t === 1) return
+    for (const k of offsets) {
+      const target: Quaternion = [local[k]!, local[k + 1]!, local[k + 2]!, local[k + 3]!]
+      local.set(blendTurn(fixed, target, t), k)
+    }
+  }
 }
 
 /** Sample the body Animator before shape corrections, look tracking and IK. */

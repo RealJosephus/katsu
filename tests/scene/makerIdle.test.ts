@@ -10,7 +10,7 @@ import { makerAnimationPaths, makerIdleWrites } from '../../src/assets/makerIdle
 import { readSerializedFile } from '../../src/assets/serialized'
 import { crc32 } from '../../src/io/crc32'
 import { memorySource } from '../../src/io/source'
-import { advanceMakerIdle, bindMakerIdle } from '../../src/scene/makerIdle'
+import { advanceMakerIdle, bindMakerEntryNeck, bindMakerIdle } from '../../src/scene/makerIdle'
 import { animationId, animatorFile } from '../fixtures/animator'
 
 const local = Float32Array.of(0, 0, 0, 0, 0, 0, 1, 1, 1, 1)
@@ -139,6 +139,42 @@ it('rejects invalid deltas even when selecting a phase without advancing the cli
     expect(() => advanceMakerIdle(idle, { seconds: 1, action: { play: invalid } })).toThrow()
     expect(() => advanceMakerIdle(idle, { seconds: 0 }, invalid)).toThrow()
   }
+})
+
+it('blends the two post-IK joints on entry and leaves zero-time updates untouched', () => {
+  const rig = {
+    neck: { id: 2n, path: ['p_cf_body_bone', 'Arm'] },
+    head: { id: 3n, path: ['p_cf_body_bone', 'Arm', 'Tip'] },
+    duration: 2,
+    curve: [
+      { time: 0, value: 0.25, inTangent: 0, outTangent: 0 },
+      { time: 1, value: 1, inTangent: 0, outTangent: 0 },
+    ],
+  }
+  const apply = bindMakerEntryNeck(nodes, rig)
+  const solved = Float64Array.from(nodes.flatMap((n) => [...n.local]))
+  solved.set([1, 0, 0, 0], 13)
+  solved.set([0, 1, 0, 0], 23)
+  solved.set([0, 0, 1, 0], 33)
+  const frame = solved.slice()
+  apply(frame, 'initial', 0.5)
+  expect([...frame.slice(13, 17)]).toEqual([0, 0, 0, 1])
+  expect([...frame.slice(23, 27)]).toEqual([0, 0, 0, 1])
+  expect(frame.slice(30)).toEqual(solved.slice(30))
+  frame.set(solved)
+  apply(frame, 1, 0)
+  expect(frame).toEqual(solved)
+  apply(frame, 1, 0.5)
+  expect(frame[13]).toBeCloseTo(Math.sin((Math.PI / 2) * 0.625), 6)
+  expect(frame[24]).toBe(frame[13])
+  expect(frame[26]).toBeCloseTo(Math.cos((Math.PI / 2) * 0.625), 6)
+  frame.set(solved)
+  apply(frame, 2, 0.5)
+  expect(frame).toEqual(solved)
+  expect(() => apply(frame, NaN, 0.5)).toThrow('time')
+  expect(() => bindMakerEntryNeck(nodes, { ...rig, duration: 0 })).toThrow('transition')
+  expect(() => bindMakerEntryNeck(nodes, { ...rig, head: rig.neck })).toThrow('transition')
+  expect(() => bindMakerEntryNeck(nodes.slice(0, 2), rig)).toThrow('joint')
 })
 
 it('rounds each cubic operation and normalizes at both animation and transform writes', async () => {
